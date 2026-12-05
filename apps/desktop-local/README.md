@@ -121,12 +121,19 @@ Before running `bun run build`, replace the template placeholder `identifier` (`
 
 ## Verification
 
+Before running `bun run test:e2e` or `bun run test:mock` on a new machine, install the Playwright Chromium browser once inside `apps/desktop-local/` (add `--with-deps` on Linux if OS libraries are missing):
+
+```bash
+cd apps/desktop-local
+bunx playwright install chromium
+```
+
 ```bash
 cd apps/desktop-local
 bun run lint
-bun run check
+bun run --bun check
 bun run test:unit
-bun run build:web
+bun run --bun build:web
 bun run check:web-bundle
 bun run test:e2e
 bun run test:mock
@@ -134,6 +141,8 @@ bun run check:rust
 bun run licenses:check
 bun run check:release-seed
 ```
+
+`--bun` runs the `svelte-kit`, `svelte-check`, and `vite` shims under Bun instead of Node.js (matching CI).
 
 Test runs also write machine-readable reports under `test-reports/` (git-ignored): `test:unit` writes the Vitest JSON report to `test-reports/unit.json`, `test:e2e` writes the Playwright JSON report to `test-reports/e2e.json`, and `test:mock` writes `test-reports/mock.json` plus the screenshots under `test-reports/mock/`. For opt-in frontend unit coverage of `src/**/*.{ts,js}` (no thresholds; `test:unit` stays without coverage), run `bun run test:coverage` to write `test-reports/coverage/coverage-summary.json` (including per-file line, statement, function, and branch coverage), `coverage-final.json`, and `test-reports/coverage/lcov.info` alongside `test-reports/unit.json`; the `lcov` reporter also writes a browsable HTML report to `test-reports/coverage/lcov-report/`.
 

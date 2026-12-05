@@ -55,6 +55,8 @@ From the repository root:
 docker compose --profile standard up -d --wait postgres
 ```
 
+When finished, stop the container from the repository root with `docker compose --profile standard down` (keeps the named volume; add `-v` to wipe data and re-run `docker/postgres/initdb.d/*.sql`).
+
 ### 2. Run Embedded SQL Migrations (`--migrate-only`)
 
 Migrations run using the schema-owner `migrator` role (and do **not** require `INTERNAL_API_JWT_SECRET`):

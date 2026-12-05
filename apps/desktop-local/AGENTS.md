@@ -49,13 +49,13 @@ This file defines app-scoped UI/UX, Tauri IPC, Rust backend, security, and verif
 
 ## 4. Verification Commands
 
-Run these inside `apps/desktop-local/` before opening or updating a PR:
+Run these inside `apps/desktop-local/` before opening or updating a PR (on a new machine, install Playwright Chromium once with `bunx playwright install chromium`, adding `--with-deps` on Linux if OS libraries are missing):
 
 ```bash
 bun run lint               # Biome lint & format check (use `bun run format` to autofix)
-bun run check              # Paraglide compile + client licenses + svelte-kit sync + svelte-check
+bun run --bun check        # Paraglide compile + client licenses + svelte-kit sync + svelte-check
 bun run test:unit          # Vitest mock-store & Rust<->TS IPC contract fixture tests
-bun run build:web          # Static SPA build + bundled licenses.txt
+bun run --bun build:web    # Static SPA build + bundled licenses.txt
 bun run check:web-bundle   # Verify production bundle contains zero mock/dev-seed/mock-screen strings & safe index.html
 bun run test:e2e           # Offline Playwright E2E (override DESKTOP_LOCAL_E2E_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)
 bun run test:mock          # Mock-screen E2E & screenshots (override DESKTOP_LOCAL_E2E_MOCK_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)

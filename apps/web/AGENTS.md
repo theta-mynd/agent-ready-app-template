@@ -41,11 +41,11 @@ This file defines app-scoped UI/UX, SvelteKit, security, and verification rules 
 
 ## 4. Verification Commands
 
-Run these inside `apps/web/` before opening or updating a PR:
+Run these inside `apps/web/` before opening or updating a PR (on a new machine, install Playwright Chromium once with `bunx playwright install chromium`, adding `--with-deps` on Linux if OS libraries are missing):
 
 ```bash
 bun run lint        # Biome lint & format check (use `bun run format` to autofix)
-bun run check       # Paraglide compile + client licenses + svelte-kit sync + svelte-check
+bun run --bun check # Paraglide compile + client licenses + svelte-kit sync + svelte-check
 bun run test:unit   # Vitest unit tests
 bun run --bun build # Production build (test:e2e and test:mock also rebuild ./build automatically when missing or stale; skip with --no-build or E2E_SKIP_BUILD=true)
 bun run test:e2e    # Playwright E2E (override E2E_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)

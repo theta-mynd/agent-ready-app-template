@@ -57,6 +57,8 @@ bun install
 bun run --bun dev
 ```
 
+Stop the container from the repo root with `docker compose down` (keeps any named volume; add `-v` to wipe local data).
+
 #### AWS Light (Local PostgreSQL 18)
 
 When using the AWS Light datastore (`LIGHT_DATASTORE=dsql` with `DATABASE_AUTH=local`), apply the built-in schema migrations (`public.todos`, its index, and `public.__schema_migrations`) to the local PostgreSQL container before starting the dev server or running DB-backed E2E tests:
@@ -77,6 +79,8 @@ bun run db:migrate:local
 bun run --bun dev
 ```
 
+Stop the container from the repo root with `docker compose --profile aws-light down` (keeps the named volume; add `-v` to wipe local data).
+
 ### Standard Mode
 
 ```bash
@@ -91,6 +95,8 @@ docker compose --profile standard up -d postgres
 bun install
 bun run --bun dev
 ```
+
+Stop PostgreSQL from the repo root with `docker compose --profile standard down` (keeps the named volume; add `-v` to wipe data and re-run `docker/postgres/initdb.d/*.sql`).
 
 ### Running Several Checkouts Side by Side
 
@@ -178,8 +184,14 @@ When deployed with Amazon Cognito (`COGNITO_PASSKEY_MANAGEMENT_ENABLED=true`, se
 
 ```bash
 bun run --bun check
-bun run --bun test:unit
+bun run test:unit
 bun run --bun build
+```
+
+`--bun` runs the `svelte-kit`, `svelte-check`, and `vite` shims under Bun instead of Node.js (matching CI). Before running `bun run test:e2e` or `bun run test:mock` on a new machine, install the Playwright Chromium browser once inside `apps/web/` (add `--with-deps` on Linux if OS libraries are missing):
+
+```bash
+bunx playwright install chromium
 ```
 
 Test runs also write machine-readable reports under `test-reports/` (git-ignored), so coding agents and CI can read results without parsing console output: `test:unit` writes the Vitest JSON report to `test-reports/unit.json`, `test:e2e` writes the Playwright JSON report to `test-reports/e2e.json`, and `test:mock` writes `test-reports/mock.json` plus the screenshots under `test-reports/mock/`. For opt-in unit coverage of `src/**/*.{ts,js}` (no thresholds; `test:unit` stays without coverage), run `bun run test:coverage` to write `test-reports/coverage/coverage-summary.json` (including per-file line, statement, function, and branch coverage), `coverage-final.json`, and `test-reports/coverage/lcov.info` alongside `test-reports/unit.json`; the `lcov` reporter also writes a browsable HTML report to `test-reports/coverage/lcov-report/`.
