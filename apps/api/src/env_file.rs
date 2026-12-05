@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// Parses `.env` file content into a key-value map.
@@ -44,20 +45,53 @@ pub fn parse_dotenv(content: &str) -> BTreeMap<String, String> {
     entries
 }
 
-/// Looks up `name` in the given `.env` file path, returning `None` if the file cannot be read
-/// or does not define `name`.
+/// Looks up `name` in the given `.env` file path, returning `None` if the file does not exist,
+/// cannot be read, or does not define `name`. Non-`NotFound` read errors (for example permission
+/// denied or non-UTF-8 encoding) emit a warning on stderr so misconfigured local files are not
+/// silently ignored.
 pub fn lookup_in_file(name: &str, path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == ErrorKind::NotFound => return None,
+        Err(err) => {
+            eprintln!(
+                "[env_file] warning: failed to read {}: {err}",
+                path.display()
+            );
+            return None;
+        }
+    };
     parse_dotenv(&content).remove(name)
 }
 
 /// Reads `name` from the process environment first, falling back to `.env` in the current
 /// working directory (and `$CARGO_MANIFEST_DIR/.env` when running under Cargo from another
-/// directory, such as `cargo test --manifest-path apps/api/Cargo.toml`).
+/// directory, such as `cargo test --manifest-path apps/api/Cargo.toml`) in debug builds.
 ///
 /// Process environment variables always take precedence, even if set to an empty string.
-/// Missing `.env` files (e.g. in production containers) are silently ignored.
+/// Release builds (`#[cfg(not(debug_assertions))]`) skip `.env` file loading entirely so
+/// deployed containers always fail closed when required environment variables are missing.
 pub fn env_or_dotenv(name: &str) -> Option<String> {
+    match env::var(name) {
+        Ok(value) => Some(value),
+        Err(env::VarError::NotUnicode(_)) => None,
+        Err(env::VarError::NotPresent) => {
+            #[cfg(debug_assertions)]
+            {
+                lookup_default_dotenv(name)
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                None
+            }
+        }
+    }
+}
+
+/// Like [`env_or_dotenv`], but always checks `.env` regardless of build profile. Intended for
+/// local integration tests (`tests/rls_integration.rs`) so `cargo test --release` still reads
+/// `apps/api/.env` while release server binaries never do.
+pub fn env_or_dotenv_for_tests(name: &str) -> Option<String> {
     match env::var(name) {
         Ok(value) => Some(value),
         Err(env::VarError::NotUnicode(_)) => None,
@@ -83,14 +117,20 @@ where
 
 fn lookup_default_dotenv(name: &str) -> Option<String> {
     let cwd_env = Path::new(".env");
+    let manifest_env = env::var("CARGO_MANIFEST_DIR")
+        .ok()
+        .map(|dir| Path::new(&dir).join(".env"));
+    lookup_in_candidates(name, cwd_env, manifest_env.as_deref())
+}
+
+fn lookup_in_candidates(name: &str, cwd_env: &Path, manifest_env: Option<&Path>) -> Option<String> {
     if let Some(value) = lookup_in_file(name, cwd_env) {
         return Some(value);
     }
 
-    if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
-        let manifest_env = Path::new(&manifest_dir).join(".env");
-        if !same_path(cwd_env, &manifest_env) {
-            return lookup_in_file(name, &manifest_env);
+    if let Some(manifest_path) = manifest_env {
+        if !same_path(cwd_env, manifest_path) {
+            return lookup_in_file(name, manifest_path);
         }
     }
 
@@ -290,5 +330,42 @@ DUP=second
             resolve_with("PORT", |_| Err(env::VarError::NotPresent), &missing),
             None
         );
+    }
+
+    #[test]
+    fn candidates_check_cwd_before_manifest_fallback() {
+        let cwd_env = temp_env_path("cwd");
+        let manifest_env = temp_env_path("manifest");
+        fs::write(&cwd_env, "PORT=8081\n").expect("write cwd .env");
+        fs::write(&manifest_env, "PORT=8082\nRUST_LOG=debug\n").expect("write manifest .env");
+
+        assert_eq!(
+            lookup_in_candidates("PORT", &cwd_env, Some(&manifest_env)).as_deref(),
+            Some("8081")
+        );
+        assert_eq!(
+            lookup_in_candidates("RUST_LOG", &cwd_env, Some(&manifest_env)).as_deref(),
+            Some("debug")
+        );
+        assert_eq!(
+            lookup_in_candidates("MISSING", &cwd_env, Some(&manifest_env)),
+            None
+        );
+        // Same path deduplicates cleanly.
+        assert_eq!(
+            lookup_in_candidates("PORT", &cwd_env, Some(&cwd_env)).as_deref(),
+            Some("8081")
+        );
+
+        let _ = fs::remove_file(&cwd_env);
+        let _ = fs::remove_file(&manifest_env);
+    }
+
+    #[test]
+    fn invalid_utf8_file_returns_none_without_panicking() {
+        let bad_utf8 = temp_env_path("bad-utf8");
+        fs::write(&bad_utf8, [0xff, 0xfe, 0x00, 0x50]).expect("write invalid utf-8 bytes");
+        assert_eq!(lookup_in_file("PORT", &bad_utf8), None);
+        let _ = fs::remove_file(&bad_utf8);
     }
 }

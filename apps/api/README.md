@@ -67,7 +67,7 @@ DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app
 
 ### 3. Run the API Server (`app_user`, `NOBYPASSRLS`)
 
-Copy [`.env.example`](./.env.example) to `.env` (read automatically by `apps/api` and `cargo test`; shell environment variables always take precedence) or pass the variables inline:
+Copy [`.env.example`](./.env.example) to `.env` (read automatically by debug `cargo run` and `cargo test`; shell environment variables always take precedence, and release binaries ignore `.env` files) or pass the variables inline:
 
 ```bash
 cd apps/api

@@ -15,7 +15,7 @@ use agent_ready_app_api::auth::{
     JwtVerifier, UserClaims, EXPECTED_AUDIENCE, EXPECTED_ISSUER, USER_TOKEN_HEADER,
 };
 use agent_ready_app_api::connect::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO};
-use agent_ready_app_api::env_file::env_or_dotenv;
+use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::proto::tenant::v1::{
     EnsurePersonalTenantRequest, EnsurePersonalTenantResponse, ListTenantsRequest,
     ListTenantsResponse, TenantRole,
@@ -36,7 +36,7 @@ const MIGRATOR_CONNECT_HINT: &str = concat!(
 /// the port with, read from the process environment or `apps/api/.env`), or 5432. Keeps the default
 /// URLs below on this checkout's database when another checkout or worktree owns the default port.
 fn postgres_port() -> u16 {
-    match env_or_dotenv("POSTGRES_PORT") {
+    match env_or_dotenv_for_tests("POSTGRES_PORT") {
         Some(raw) => {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -63,19 +63,19 @@ fn local_database_url(user: &str, password: &str) -> String {
 }
 
 fn migrator_database_url() -> String {
-    env_or_dotenv("TEST_MIGRATOR_DATABASE_URL")
+    env_or_dotenv_for_tests("TEST_MIGRATOR_DATABASE_URL")
         .filter(|raw| !raw.trim().is_empty())
         .unwrap_or_else(|| local_database_url("migrator", "local-dev-migrator-password"))
 }
 
 fn app_database_url() -> String {
-    env_or_dotenv("TEST_APP_DATABASE_URL")
+    env_or_dotenv_for_tests("TEST_APP_DATABASE_URL")
         .filter(|raw| !raw.trim().is_empty())
         .unwrap_or_else(|| local_database_url("app_user", "local-dev-app-password"))
 }
 
 fn auth_database_url() -> String {
-    env_or_dotenv("TEST_AUTH_DATABASE_URL")
+    env_or_dotenv_for_tests("TEST_AUTH_DATABASE_URL")
         .filter(|raw| !raw.trim().is_empty())
         .unwrap_or_else(|| local_database_url("auth_user", "local-dev-auth-password"))
 }
