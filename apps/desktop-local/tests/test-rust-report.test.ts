@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
 	hasHelpFlag,
+	resolveJunitSourcePath,
 	resolveNextestProfile,
-	resolveTargetDir,
 	runRustTestReport,
 	type SpawnCommand
 } from '../scripts/test-rust-report.js';
@@ -57,22 +57,22 @@ describe('test-rust-report helpers', () => {
 			explicit: true
 		});
 		expect(resolveNextestProfile(['-P=fast'])).toEqual({ profile: 'fast', explicit: true });
+		expect(resolveNextestProfile(['-Pfast'])).toEqual({ profile: 'fast', explicit: true });
+		expect(resolveNextestProfile(['-P', 'fast'])).toEqual({ profile: 'fast', explicit: true });
 		expect(resolveNextestProfile(['--', '--profile', 'ignored'])).toEqual({
 			profile: 'ci',
 			explicit: false
 		});
 	});
 
-	it('resolves target dir from CLI flag, CARGO_TARGET_DIR, or default', () => {
-		const cargoCwd = resolve('repo', 'src-tauri');
-		const envTarget = resolve('custom-target');
-		expect(resolveTargetDir(cargoCwd, [], {})).toBe(join(cargoCwd, 'target'));
-		expect(resolveTargetDir(cargoCwd, [], { CARGO_TARGET_DIR: envTarget })).toBe(envTarget);
-		expect(
-			resolveTargetDir(cargoCwd, ['--target-dir', './alt-target'], {
-				CARGO_TARGET_DIR: envTarget
-			})
-		).toBe(resolve(cargoCwd, './alt-target'));
+	it('resolves the JUnit source under the nextest store dir of the crate', () => {
+		const cargoCwd = join('repo', 'src-tauri');
+		expect(resolveJunitSourcePath(cargoCwd, 'ci')).toBe(
+			join(cargoCwd, 'target', 'nextest', 'ci', 'junit.xml')
+		);
+		expect(resolveJunitSourcePath(cargoCwd, 'custom')).toBe(
+			join(cargoCwd, 'target', 'nextest', 'custom', 'junit.xml')
+		);
 	});
 });
 
@@ -192,6 +192,60 @@ describe('runRustTestReport', () => {
 		expect(existsSync(sourceJunitPath)).toBe(false);
 		expect(errors.join('\n')).toContain('cargo-nextest is not installed');
 		expect(errors.join('\n')).toContain('cargo install --locked cargo-nextest');
+	});
+
+	it('copies the report from the crate store dir when CARGO_TARGET_DIR or --target-dir moves the build output', () => {
+		const { rootDir, cargoCwd, reportPath, sourceJunitPath } = makeTempWorkspace();
+		const freshXml = '<?xml version="1.0"?><testsuites name="fresh" tests="1" skipped="0"/>';
+
+		const spawn: SpawnCommand = (_cmd, args) => {
+			if (args[1] === '--version') {
+				return { status: 0, signal: null, error: undefined };
+			}
+			// nextest keeps its store dir under the workspace root whatever the target dir is.
+			mkdirSync(join(sourceJunitPath, '..'), { recursive: true });
+			writeFileSync(sourceJunitPath, freshXml, 'utf8');
+			return { status: 0, signal: null, error: undefined };
+		};
+
+		for (const [env, extraArgs] of [
+			[{ CARGO_TARGET_DIR: join(rootDir, 'shared-target') }, []],
+			[{}, ['--target-dir', join(rootDir, 'alt-target')]]
+		] as const) {
+			rmSync(reportPath, { force: true });
+			const exitCode = runRustTestReport({
+				cargoCwd,
+				reportPath,
+				extraArgs,
+				env,
+				spawn,
+				log: { info: () => {}, error: () => {} }
+			});
+
+			expect(exitCode).toBe(0);
+			expect(readFileSync(reportPath, 'utf8')).toBe(freshXml);
+		}
+	});
+
+	it('returns 1 with an explanation when nextest succeeds without writing a JUnit report', () => {
+		const { cargoCwd, reportPath } = makeTempWorkspace();
+
+		const errors: string[] = [];
+		const spawn: SpawnCommand = () => ({ status: 0, signal: null, error: undefined });
+
+		const exitCode = runRustTestReport({
+			cargoCwd,
+			reportPath,
+			extraArgs: ['--profile', 'default'],
+			env: {},
+			spawn,
+			log: { info: () => {}, error: (msg) => errors.push(msg) }
+		});
+
+		expect(exitCode).toBe(1);
+		expect(existsSync(reportPath)).toBe(false);
+		expect(errors.join('\n')).toContain('wrote no JUnit report');
+		expect(errors.join('\n')).toContain('[profile.default.junit]');
 	});
 
 	it('prints help and exits 0 without touching existing reports or spawning cargo', () => {

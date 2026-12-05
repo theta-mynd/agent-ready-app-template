@@ -66,6 +66,8 @@ export function resolveNextestProfile(args: readonly string[]): {
 			explicitProfile = arg.slice('--profile='.length);
 		} else if (arg.startsWith('-P=')) {
 			explicitProfile = arg.slice('-P='.length);
+		} else if (arg.startsWith('-P') && arg.length > 2) {
+			explicitProfile = arg.slice('-P'.length);
 		}
 	}
 	if (explicitProfile) {
@@ -74,27 +76,12 @@ export function resolveNextestProfile(args: readonly string[]): {
 	return { profile: 'ci', explicit: false };
 }
 
-export function resolveTargetDir(
-	cargoCwd: string,
-	args: readonly string[],
-	env: NodeJS.ProcessEnv = process.env
-): string {
-	const beforeSep = argsBeforeSeparator(args);
-	let cliTargetDir: string | undefined;
-	for (let i = 0; i < beforeSep.length; i += 1) {
-		const arg = beforeSep[i];
-		if (arg === '--target-dir') {
-			const next = beforeSep[i + 1];
-			if (next) {
-				cliTargetDir = next;
-				i += 1;
-			}
-		} else if (arg.startsWith('--target-dir=')) {
-			cliTargetDir = arg.slice('--target-dir='.length);
-		}
-	}
-	const raw = cliTargetDir?.trim() || env.CARGO_TARGET_DIR?.trim();
-	return raw ? resolve(cargoCwd, raw) : join(cargoCwd, 'target');
+/**
+ * nextest writes the JUnit report under its store directory, `<workspace root>/target/nextest/<profile>/`
+ * (`store.dir`), which stays put when `CARGO_TARGET_DIR` or `--target-dir` moves the build output.
+ */
+export function resolveJunitSourcePath(cargoCwd: string, profile: string): string {
+	return join(cargoCwd, 'target', 'nextest', profile, 'junit.xml');
 }
 
 export function runRustTestReport(options: RunRustTestReportOptions = {}): number {
@@ -114,8 +101,7 @@ export function runRustTestReport(options: RunRustTestReportOptions = {}): numbe
 	}
 
 	const { profile, explicit: hasExplicitProfile } = resolveNextestProfile(extraArgs);
-	const targetDir = resolveTargetDir(cargoCwd, extraArgs, env);
-	const sourceJunitPath = join(targetDir, 'nextest', profile, 'junit.xml');
+	const sourceJunitPath = resolveJunitSourcePath(cargoCwd, profile);
 
 	// Always clear previous reports first so build or setup failures never leave stale XML.
 	rmSync(reportPath, { force: true });
@@ -153,6 +139,13 @@ export function runRustTestReport(options: RunRustTestReportOptions = {}): numbe
 	if (existsSync(sourceJunitPath)) {
 		mkdirSync(dirname(reportPath), { recursive: true });
 		copyFileSync(sourceJunitPath, reportPath);
+	} else if (result.status === 0) {
+		// Never report success without the report this command exists to produce.
+		log.error(`cargo nextest succeeded but wrote no JUnit report to ${sourceJunitPath}.`);
+		log.error(
+			`Check that profile "${profile}" sets \`[profile.${profile}.junit] path = "junit.xml"\` in .config/nextest.toml.`
+		);
+		return 1;
 	}
 
 	return result.status ?? 1;
