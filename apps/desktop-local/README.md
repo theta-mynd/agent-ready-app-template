@@ -42,7 +42,7 @@ DESKTOP_LOCAL_DEV_PORT=5175 DESKTOP_LOCAL_DATA_DIR=./.local-dev-data bun run dev
 ```
 
 - `DESKTOP_LOCAL_DEV_PORT` is forwarded to **both** Vite (`strictPort: true`) and Tauri's `devUrl`.
-- `DESKTOP_LOCAL_E2E_PORT` (default `4175`) and `DESKTOP_LOCAL_E2E_MOCK_PORT` (default `4176`) move the dev servers that `bun run test:e2e` and `bun run test:mock` start.
+- `DESKTOP_LOCAL_E2E_PORT` (default `4175`) and `DESKTOP_LOCAL_E2E_MOCK_PORT` (default `4176`) move the dev servers that `bun run test:e2e` and `bun run test:mock` start; both fail fast when the port is already in use instead of silently reusing another server (opt in explicitly with `E2E_REUSE_SERVER=true` outside CI/coverage).
 - Setting `DESKTOP_LOCAL_DATA_DIR` in a debug build isolates `app.db` and skips `tauri-plugin-single-instance` so multiple worktrees can run concurrently (both overrides are compiled out of release builds).
 
 ## Adding an IPC Command
