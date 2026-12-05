@@ -1,6 +1,6 @@
 [package]
 name = "agent-ready-app-desktop-local"
-version = "0.10.4"
+version = "0.10.5"
 description = "Cloud-free standalone local Tauri v2 desktop application for agent-ready-app"
 authors = ["theta-mynd"]
 edition = "2021"
