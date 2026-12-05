@@ -190,6 +190,7 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 	const playwrightArgs = parseRunnerArgs(argv);
 	const scriptName: TargetPortInfo['scriptName'] =
 		env.E2E_MOCK_SCREENS === 'true' ? 'test:mock' : 'test:e2e';
+	let playwrightEnv = env;
 
 	if (!isPlaywrightInfoRequest(playwrightArgs)) {
 		let target: TargetPortInfo;
@@ -211,16 +212,23 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 				`[${target.scriptName}] E2E_REUSE_SERVER=true: reusing the server already listening on port ${target.port}.`
 			);
 		}
+		// This script starts with `--no-env-file`, and `playwright.config.ts` takes the port from the
+		// process environment. Hand over the port resolved here (shell, then `.env`), so the port that
+		// was checked is the port Playwright serves on.
+		playwrightEnv = { ...env, [target.envVar]: String(target.port) };
 	}
 
 	const bunBin = 'bun' in process.versions ? process.execPath : 'bun';
 	const playwrightResult =
 		process.platform === 'win32'
-			? runCommand(bunBin, ['x', 'playwright', 'test', ...playwrightArgs], { cwd: appDir, env })
+			? runCommand(bunBin, ['x', 'playwright', 'test', ...playwrightArgs], {
+					cwd: appDir,
+					env: playwrightEnv
+				})
 			: runCommand(
 					join(appDir, 'node_modules', '.bin', 'playwright'),
 					['test', ...playwrightArgs],
-					{ cwd: appDir, env }
+					{ cwd: appDir, env: playwrightEnv }
 				);
 
 	if (playwrightResult.error) {

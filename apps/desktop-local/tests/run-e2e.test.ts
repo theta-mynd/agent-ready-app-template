@@ -195,6 +195,37 @@ describe('apps/desktop-local scripts/run-e2e.ts', () => {
 			expect(commands).toEqual([['test', '--list']]);
 		});
 
+		it('hands the port resolved from .env to Playwright (the config reads process.env)', async () => {
+			const seen: Array<Record<string, string | undefined>> = [];
+			const run = (env: NodeJS.ProcessEnv) =>
+				runE2e({
+					argv: [],
+					env,
+					readEnvFile: (name) =>
+						({ DESKTOP_LOCAL_E2E_PORT: '14501', DESKTOP_LOCAL_E2E_MOCK_PORT: '14502' })[name],
+					probePort: async () => false,
+					runCommand: (_command, _args, options) => {
+						seen.push({
+							e2e: options.env.DESKTOP_LOCAL_E2E_PORT,
+							mock: options.env.DESKTOP_LOCAL_E2E_MOCK_PORT
+						});
+						return { status: 0 };
+					},
+					log: () => {}
+				});
+
+			expect(await run({})).toBe(0);
+			expect(await run({ E2E_MOCK_SCREENS: 'true' })).toBe(0);
+			// A value from the shell still wins over `.env`.
+			expect(await run({ DESKTOP_LOCAL_E2E_PORT: '14503' })).toBe(0);
+
+			expect(seen).toEqual([
+				{ e2e: '14501', mock: undefined },
+				{ e2e: undefined, mock: '14502' },
+				{ e2e: '14503', mock: undefined }
+			]);
+		});
+
 		it('formats invalid port errors and exits 1 without throwing', async () => {
 			const logs: string[] = [];
 			const exitCode = await runE2e({
