@@ -51,7 +51,8 @@ Options:
 
 Any other arguments (or everything after \`--\`) are forwarded to \`playwright test\`.
 
-Environment overrides (process env takes precedence over .env files):
+Environment overrides (shell env takes precedence over .env files; the secret and the
+database URLs are taken from the shell only, never from apps/web/.env):
   POSTGRES_PORT             Host PostgreSQL port (default: root .env or 5432)
   API_PORT / PORT           Rust API port (default: apps/api/.env PORT or 8080)
   E2E_PORT                  Playwright web server port (default: apps/web/.env or 4173)
@@ -195,6 +196,11 @@ export function parsePort(raw: string | undefined, source: string): number | und
 /**
  * Resolves ports, database URLs, and the shared internal JWT secret for a Standard E2E run.
  * Process environment variables always take precedence over `.env` files.
+ *
+ * `env` must hold shell values only: `package.json` starts this script with `bun --no-env-file`,
+ * because Bun would otherwise merge `apps/web/.env` into `process.env`, and its
+ * `INTERNAL_API_JWT_SECRET`, `AUTH_DATABASE_URL`, or `PORT` would then pass for explicit overrides
+ * (a fixed secret on every run, or Better Auth on a database other than the `POSTGRES_PORT` one).
  */
 export function resolveStandardE2eConfig(options: {
 	repoRoot: string;
@@ -664,6 +670,7 @@ async function stopChildProcess(child: ChildProcess, timeoutMs: number): Promise
 	}
 	await new Promise<void>((resolvePromise) => {
 		let finished = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		const done = () => {
 			if (finished) return;
 			finished = true;
@@ -677,7 +684,7 @@ async function stopChildProcess(child: ChildProcess, timeoutMs: number): Promise
 			done();
 			return;
 		}
-		const timer = setTimeout(() => {
+		timer = setTimeout(() => {
 			if (child.exitCode === null && child.signalCode === null) {
 				try {
 					child.kill('SIGKILL');
@@ -867,6 +874,13 @@ export async function runStandardE2e(
 					`[test:e2e:standard] PostgreSQL container already running (port ${config.postgresPort}); will leave it running after exit.`
 				);
 			} else {
+				// Another checkout's container or a host PostgreSQL on this port would otherwise surface
+				// as a `docker compose up` failure with the same exit code as a test failure.
+				await assertPortAvailable(
+					config.postgresPort,
+					'the PostgreSQL container (127.0.0.1)',
+					'POSTGRES_PORT=<port>'
+				);
 				console.log(
 					`[test:e2e:standard] Starting PostgreSQL container (port ${config.postgresPort})...`
 				);

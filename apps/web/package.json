@@ -28,7 +28,7 @@
 		"test:coverage": "bun scripts/compile-i18n.ts && vitest run --coverage",
 		"test:coverage:screens": "bun scripts/coverage-screens.ts",
 		"test:e2e": "playwright test",
-		"test:e2e:standard": "bun scripts/test-e2e-standard.ts",
+		"test:e2e:standard": "bun --no-env-file scripts/test-e2e-standard.ts",
 		"test:mock": "E2E_MOCK_SCREENS=true playwright test"
 	},
 	"devDependencies": {

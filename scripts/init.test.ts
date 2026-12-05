@@ -415,7 +415,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
-			expect(appPkg.scripts['test:e2e:standard']).toBe('bun scripts/test-e2e-standard.ts');
+			expect(appPkg.scripts['test:e2e:standard']).toBe(
+				'bun --no-env-file scripts/test-e2e-standard.ts'
+			);
 			expect(appPkg.dependencies.pg).toBeDefined();
 			expect(existsSync(join(tempRoot, 'apps/web/certs'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/api/certs'))).toBe(false);
@@ -983,7 +985,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
-			expect(appPkg.scripts['test:e2e:standard']).toBe('bun scripts/test-e2e-standard.ts');
+			expect(appPkg.scripts['test:e2e:standard']).toBe(
+				'bun --no-env-file scripts/test-e2e-standard.ts'
+			);
 
 			// Compose & env template
 			const compose = readFileSync(join(tempRoot, 'compose.yaml'), 'utf8');
@@ -1344,7 +1348,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
-			expect(appPkg.scripts['test:e2e:standard']).toBe('bun scripts/test-e2e-standard.ts');
+			expect(appPkg.scripts['test:e2e:standard']).toBe(
+				'bun --no-env-file scripts/test-e2e-standard.ts'
+			);
 
 			// Compose & env template
 			const compose = readFileSync(join(tempRoot, 'compose.yaml'), 'utf8');

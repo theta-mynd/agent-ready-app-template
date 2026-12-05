@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -227,6 +227,15 @@ describe('resolveStandardE2eConfig', () => {
 				env: { API_PORT: '14173', E2E_PORT: '14173' }
 			})
 		).toThrow(PrerequisiteError);
+	});
+});
+
+describe('package.json test:e2e:standard script', () => {
+	it('starts the runner with --no-env-file so apps/web/.env values never pass for shell overrides', () => {
+		const pkg = JSON.parse(
+			readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
+		) as { scripts: Record<string, string> };
+		expect(pkg.scripts['test:e2e:standard']).toBe('bun --no-env-file scripts/test-e2e-standard.ts');
 	});
 });
 
