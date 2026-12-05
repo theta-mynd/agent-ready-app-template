@@ -91,7 +91,8 @@ cargo test --lib
 cargo test
 
 # When PostgreSQL is published on another host port (e.g. a second checkout or worktree),
-# set the same POSTGRES_PORT in apps/api/.env or in the shell (shell env takes precedence):
+# give `cargo test` the same POSTGRES_PORT, in apps/api/.env or in the shell (the shell wins).
+# `docker compose` does not read apps/api/.env: pass it the port in the shell or in the root .env.
 #   POSTGRES_PORT=55432 docker compose --profile standard up -d --wait postgres
 #   POSTGRES_PORT=55432 cargo test
 # (TEST_MIGRATOR_DATABASE_URL / TEST_APP_DATABASE_URL / TEST_AUTH_DATABASE_URL override the full URLs.)
