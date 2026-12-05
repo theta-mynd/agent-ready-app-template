@@ -3,22 +3,20 @@
 // collide with each other or with `apps/web` (port 5173).
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { pickUnsetEnvFileValues, resolvePort } from '../e2e/env-file.js';
 
 const appDir = resolve(import.meta.dir, '..');
 
-function resolvePort(): number {
-	const raw = process.env.DESKTOP_LOCAL_DEV_PORT?.trim();
-	if (!raw) return 5174;
-	const port = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-	if (!(port >= 1 && port <= 65535)) {
-		throw new Error(
-			`DESKTOP_LOCAL_DEV_PORT must be a TCP port (1-65535), got ${JSON.stringify(raw)}`
-		);
-	}
-	return port;
-}
+const FORWARDED_DOTENV_KEYS = [
+	'DESKTOP_LOCAL_DATA_DIR',
+	'DESKTOP_LOCAL_DEV_EMAIL',
+	'DESKTOP_LOCAL_DEV_PASSWORD',
+	'DESKTOP_LOCAL_PETSTORE_API_URL',
+	'DESKTOP_LOCAL_PETSTORE_PORT'
+] as const;
 
-const port = resolvePort();
+const port = resolvePort('DESKTOP_LOCAL_DEV_PORT', 5174);
+const forwardedDotenv = pickUnsetEnvFileValues(FORWARDED_DOTENV_KEYS);
 const tauriConfigOverride = JSON.stringify({
 	build: {
 		devUrl: `http://localhost:${port}`,
@@ -31,6 +29,7 @@ const result = spawnSync('bunx', ['tauri', 'dev', '--config', tauriConfigOverrid
 	cwd: appDir,
 	stdio: 'inherit',
 	env: {
+		...forwardedDotenv,
 		...process.env,
 		DESKTOP_LOCAL_DEV_PORT: String(port)
 	}

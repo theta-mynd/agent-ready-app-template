@@ -10,7 +10,7 @@ use tracing_subscriber::EnvFilter;
 
 use agent_ready_app_api::auth::JwtVerifier;
 use agent_ready_app_api::config::AppConfig;
-use agent_ready_app_api::{build_router, db, AppState, SERVICE_NAME};
+use agent_ready_app_api::{build_router, db, env_file, AppState, SERVICE_NAME};
 
 enum CliMode {
     Serve,
@@ -34,7 +34,10 @@ fn parse_cli_mode() -> Result<CliMode, String> {
 }
 
 fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = env_file::env_or_dotenv("RUST_LOG")
+        .filter(|raw| !raw.trim().is_empty())
+        .and_then(|raw| EnvFilter::try_new(raw).ok())
+        .unwrap_or_else(|| EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(filter)

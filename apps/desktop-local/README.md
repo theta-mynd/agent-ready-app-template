@@ -35,7 +35,7 @@ bun run dev:web
 
 ### Parallel Checkouts / Worktrees
 
-Copy `.env.example` to `.env` or pass environment variables to avoid colliding with `apps/web` (port `5173`) or another `apps/desktop-local` checkout:
+Copy `.env.example` to `.env` (read automatically by `bun run dev`, `bun run dev:web`, `bun run test:e2e`, and `bun run test:mock`; shell environment variables always take precedence) or pass environment variables inline to avoid colliding with `apps/web` (port `5173`) or another `apps/desktop-local` checkout:
 
 ```bash
 DESKTOP_LOCAL_DEV_PORT=5175 DESKTOP_LOCAL_DATA_DIR=./.local-dev-data bun run dev

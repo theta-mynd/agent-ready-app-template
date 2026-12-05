@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod connect;
 pub mod db;
+pub mod env_file;
 pub mod proto;
 pub mod service;
 
