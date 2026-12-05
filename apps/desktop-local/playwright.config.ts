@@ -66,7 +66,9 @@ export default defineConfig({
 	webServer: {
 		command: 'bun run dev:web -- --bypass-lock',
 		url: BASE_URL,
-		reuseExistingServer: !process.env.CI && !E2E_COVERAGE,
+		// Opt-in only (`E2E_REUSE_SERVER=true`) so another checkout's or leftover server is never reused silently.
+		reuseExistingServer:
+			process.env.E2E_REUSE_SERVER === 'true' && !process.env.CI && !E2E_COVERAGE,
 		timeout: 30_000,
 		env: {
 			DESKTOP_LOCAL_DEV_PORT: String(PORT),

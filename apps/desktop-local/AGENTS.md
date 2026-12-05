@@ -57,8 +57,8 @@ bun run check              # Paraglide compile + client licenses + svelte-kit sy
 bun run test:unit          # Vitest mock-store & Rust<->TS IPC contract fixture tests
 bun run build:web          # Static SPA build + bundled licenses.txt
 bun run check:web-bundle   # Verify production bundle contains zero mock/dev-seed/mock-screen strings & safe index.html
-bun run test:e2e           # Offline Playwright E2E (override DESKTOP_LOCAL_E2E_PORT for parallel checkouts)
-bun run test:mock          # Mock-screen E2E & screenshots (override DESKTOP_LOCAL_E2E_MOCK_PORT for parallel checkouts)
+bun run test:e2e           # Offline Playwright E2E (override DESKTOP_LOCAL_E2E_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)
+bun run test:mock          # Mock-screen E2E & screenshots (override DESKTOP_LOCAL_E2E_MOCK_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)
 bun run check:rust         # cargo fmt --check + clippy -D warnings + cargo test --all-targets
 bun run licenses:check     # Verify src-tauri/resources/licenses.html matches Cargo.lock
 bun run check:release-seed # Verify placeholder guard & zero dev_seed literals in release binary

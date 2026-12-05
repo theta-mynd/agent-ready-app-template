@@ -77,7 +77,9 @@ export default defineConfig({
 	webServer: {
 		command: E2E_COVERAGE ? 'bun ./.svelte-kit/coverage-build' : 'bun ./build',
 		url: `${BASE_URL}/api/health`,
-		reuseExistingServer: !process.env.CI && !E2E_COVERAGE,
+		// Opt-in only (`E2E_REUSE_SERVER=true`) so another checkout's or leftover server is never reused silently.
+		reuseExistingServer:
+			process.env.E2E_REUSE_SERVER === 'true' && !process.env.CI && !E2E_COVERAGE,
 		timeout: 30_000,
 		env: {
 			NODE_ENV: 'production',

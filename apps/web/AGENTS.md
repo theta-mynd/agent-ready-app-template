@@ -47,10 +47,10 @@ Run these inside `apps/web/` before opening or updating a PR:
 bun run lint        # Biome lint & format check (use `bun run format` to autofix)
 bun run check       # Paraglide compile + client licenses + svelte-kit sync + svelte-check
 bun run test:unit   # Vitest unit tests
-bun run --bun build # Production build; both Playwright runs below serve ./build, so rebuild after every change
-bun run test:e2e    # Playwright E2E (override E2E_PORT if running parallel checkouts)
+bun run --bun build # Production build (test:e2e and test:mock also rebuild ./build automatically when missing or stale; skip with --no-build or E2E_SKIP_BUILD=true)
+bun run test:e2e    # Playwright E2E (override E2E_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)
 bun run test:e2e:standard # Full-stack Standard E2E (PostgreSQL + Rust API + BFF; Standard variant only)
-bun run test:mock   # Mock-screen E2E (override E2E_MOCK_PORT if running parallel checkouts)
+bun run test:mock   # Mock-screen E2E (override E2E_MOCK_PORT for parallel checkouts; fails fast if the port is in use unless E2E_REUSE_SERVER=true)
 ```
 
 Optional coverage (no thresholds): `bun run test:coverage` runs the Vitest suite with `@vitest/coverage-v8` for `src/**/*.{ts,js}` (plus `lambda/**` when present) and writes `test-reports/coverage/coverage-summary.json` (including per-file branch coverage), `coverage-final.json`, and `test-reports/coverage/lcov.info` alongside `test-reports/unit.json`. For `.svelte` screen branch coverage in the same `test-reports/coverage/` directory and format, run `bun run test:coverage:screens` (pass `-- --suite=e2e` or `-- --suite=mock` for a single suite, or `bun run test:coverage && bun run test:coverage:screens -- --merge` to combine unit and screen coverage; override `E2E_PORT` / `E2E_MOCK_PORT` for parallel checkouts). Import `{ expect, test }` from `./fixtures` in new `e2e/*.spec.ts` files so screen coverage collects them automatically.
