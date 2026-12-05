@@ -6,7 +6,8 @@
  *    explicitly opts in via `E2E_REUSE_SERVER=true` (ignored in CI and coverage runs).
  * 2. Checks whether `./build/index.js` is missing or older than tracked build inputs and runs
  *    `bun run --bun build` automatically when stale (bypassable with `--no-build` or
- *    `E2E_SKIP_BUILD=true`, and skipped during coverage or opt-in server reuse).
+ *    `E2E_SKIP_BUILD=true`, and skipped during coverage or when an opted-in server that is already
+ *    listening is reused).
  * 3. Forwards all remaining arguments to `playwright test` and exits with its exact status code.
  */
 import { spawnSync } from 'node:child_process';
@@ -102,12 +103,7 @@ export function shouldSkipBuild(options: {
 	env?: NodeJS.ProcessEnv;
 }): boolean {
 	const env = options.env ?? process.env;
-	return (
-		options.noBuildFlag ||
-		env.E2E_SKIP_BUILD === 'true' ||
-		env.E2E_COVERAGE === 'true' ||
-		shouldReuseExistingServer(env)
-	);
+	return options.noBuildFlag || env.E2E_SKIP_BUILD === 'true' || env.E2E_COVERAGE === 'true';
 }
 
 export function resolveTargetPort(
@@ -132,6 +128,17 @@ export function resolveTargetPort(
 
 function normalizeRel(appDir: string, fullPath: string): string {
 	return relative(appDir, fullPath).replace(/\\/g, '/');
+}
+
+/**
+ * A directory that directly holds a generated directory. `compile-i18n` and `generate-licenses`
+ * rewrite its entries on every `check`, `test:unit`, and `build`, so its own mtime says nothing.
+ */
+function holdsGeneratedDir(relDir: string): boolean {
+	for (const excluded of EXCLUDED_INPUT_DIRS) {
+		if (excluded.slice(0, excluded.lastIndexOf('/')) === relDir) return true;
+	}
+	return false;
 }
 
 function findNewestInputInDir(
@@ -164,6 +171,20 @@ function findNewestInputInDir(
 			} else if (stat.isFile() && (!newest || stat.mtimeMs > newest.mtimeMs)) {
 				newest = { path: relPath, mtimeMs: stat.mtimeMs };
 			}
+		}
+	}
+
+	// A directory's own mtime moves when an entry is added, removed, or renamed. It is the only trace
+	// a deleted or `mv`-ed input leaves (`mv` keeps the file's mtime), so it counts as an input too.
+	const relDir = normalizeRel(appDir, dirPath);
+	if (!holdsGeneratedDir(relDir)) {
+		try {
+			const dirStat = statSync(dirPath);
+			if (!newest || dirStat.mtimeMs > newest.mtimeMs) {
+				newest = { path: `${relDir}/`, mtimeMs: dirStat.mtimeMs };
+			}
+		} catch {
+			// Removed while scanning; the parent directory's mtime covers it.
 		}
 	}
 
@@ -315,22 +336,34 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 	const { skipBuild: noBuildFlag, playwrightArgs } = parseRunnerArgs(argv);
 	const target = resolveTargetPort(env, options.readEnvFile);
 
-	try {
-		await assertPortAvailable({ target, env, probe: options.probePort });
-	} catch (err) {
-		log(err instanceof Error ? err.message : String(err));
+	const portInUse = await (options.probePort ?? isPortListening)(target.port);
+	const reuseRequested = shouldReuseExistingServer(env);
+	if (portInUse && !reuseRequested) {
+		log(formatPortInUseError(target));
 		return 1;
+	}
+	// Only a server that is actually listening gets reused. With nothing on the port Playwright starts
+	// `bun ./build` itself, so `E2E_REUSE_SERVER=true` alone must not skip the freshness check.
+	const reusingRunningServer = portInUse && reuseRequested;
+	if (reusingRunningServer) {
+		log(
+			`[${target.scriptName}] E2E_REUSE_SERVER=true: reusing the server already listening on port ${target.port}; ./build is not checked.`
+		);
 	}
 
 	const bunBin = 'bun' in process.versions ? process.execPath : 'bun';
 
-	if (!shouldSkipBuild({ noBuildFlag, env })) {
+	if (!reusingRunningServer && !shouldSkipBuild({ noBuildFlag, env })) {
 		const freshness = checkBuildFreshness(appDir);
 		if (freshness.status !== 'fresh') {
 			const reason =
 				freshness.status === 'missing'
 					? `./${freshness.buildEntryPath} is missing`
-					: `./${freshness.buildEntryPath} is stale (${freshness.newestInput.path} is newer)`;
+					: `./${freshness.buildEntryPath} is stale (${freshness.newestInput.path} ${
+							freshness.newestInput.path.endsWith('/')
+								? 'had an entry added, removed, or renamed'
+								: 'is newer'
+						})`;
 			log(
 				`[${target.scriptName}] ${reason}. Running \`bun run --bun build\`... ` +
 					'(pass --no-build or E2E_SKIP_BUILD=true to skip)'

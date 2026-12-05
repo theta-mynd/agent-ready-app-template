@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { type AddressInfo, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,12 +23,29 @@ function createTempAppDir(): string {
 	return dir;
 }
 
+/**
+ * Writes `relPath` with the given mtime and gives the directories the same mtimes a real file system
+ * would: a directory changes when an entry is created in it, not when an existing file is rewritten.
+ */
 function writeFileWithMtime(appDir: string, relPath: string, mtimeMs: number): void {
 	const fullPath = join(appDir, relPath);
+	const mtime = new Date(mtimeMs);
+	const changedDirs = new Set<string>();
+	for (let child = fullPath; child !== appDir && !existsSync(child); child = dirname(child)) {
+		if (child !== fullPath) changedDirs.add(child);
+		if (dirname(child) !== appDir) changedDirs.add(dirname(child));
+	}
 	mkdirSync(dirname(fullPath), { recursive: true });
 	writeFileSync(fullPath, `// ${relPath}\n`);
-	const mtime = new Date(mtimeMs);
 	utimesSync(fullPath, mtime, mtime);
+	for (const dir of changedDirs) utimesSync(dir, mtime, mtime);
+}
+
+function removeWithMtime(appDir: string, relPath: string, mtimeMs: number): void {
+	const fullPath = join(appDir, relPath);
+	rmSync(fullPath, { recursive: true });
+	const mtime = new Date(mtimeMs);
+	utimesSync(dirname(fullPath), mtime, mtime);
 }
 
 async function startEphemeralServer(host = '127.0.0.1'): Promise<{ server: Server; port: number }> {
@@ -93,15 +110,15 @@ describe('apps/web scripts/run-e2e.ts', () => {
 			);
 		});
 
-		it('skips build on --no-build, E2E_SKIP_BUILD=true, E2E_COVERAGE=true, or opt-in reuse', () => {
+		it('skips build on --no-build, E2E_SKIP_BUILD=true, or E2E_COVERAGE=true, not on opt-in reuse alone', () => {
 			expect(shouldSkipBuild({ noBuildFlag: false, env: {} })).toBe(false);
 			expect(shouldSkipBuild({ noBuildFlag: true, env: {} })).toBe(true);
 			expect(shouldSkipBuild({ noBuildFlag: false, env: { E2E_SKIP_BUILD: 'true' } })).toBe(true);
 			expect(shouldSkipBuild({ noBuildFlag: false, env: { E2E_COVERAGE: 'true' } })).toBe(true);
-			expect(shouldSkipBuild({ noBuildFlag: false, env: { E2E_REUSE_SERVER: 'true' } })).toBe(true);
-			expect(
-				shouldSkipBuild({ noBuildFlag: false, env: { E2E_REUSE_SERVER: 'true', CI: 'true' } })
-			).toBe(false);
+			// Whether a reused server is actually listening is decided in runE2e, with the port probe.
+			expect(shouldSkipBuild({ noBuildFlag: false, env: { E2E_REUSE_SERVER: 'true' } })).toBe(
+				false
+			);
 		});
 	});
 
@@ -191,13 +208,43 @@ describe('apps/web scripts/run-e2e.ts', () => {
 		it('ignores generated directories src/lib/paraglide, src/lib/generated, and node_modules', () => {
 			const appDir = createTempAppDir();
 			writeFileWithMtime(appDir, 'src/routes/+page.svelte', baseTime);
+			writeFileWithMtime(appDir, 'src/lib/utils.ts', baseTime);
+			writeFileWithMtime(appDir, 'src/node_modules/pkg/index.js', baseTime);
 			writeFileWithMtime(appDir, 'build/index.js', baseTime + 5_000);
+			// Generation creates or rewrites these after the build; `src/lib` itself changes with them.
 			writeFileWithMtime(appDir, 'src/lib/paraglide/messages.js', baseTime + 50_000);
 			writeFileWithMtime(appDir, 'src/lib/generated/licenses.json', baseTime + 60_000);
 			writeFileWithMtime(appDir, 'src/node_modules/pkg/index.js', baseTime + 70_000);
 
 			const result = checkBuildFreshness(appDir);
 			expect(result.status).toBe('fresh');
+		});
+
+		it('reports stale when an input is deleted or renamed after the build', () => {
+			const appDir = createTempAppDir();
+			writeFileWithMtime(appDir, 'src/routes/+page.svelte', baseTime);
+			writeFileWithMtime(appDir, 'src/routes/old/+page.svelte', baseTime);
+			writeFileWithMtime(appDir, 'static/logo.svg', baseTime);
+			writeFileWithMtime(appDir, 'build/index.js', baseTime + 5_000);
+			expect(checkBuildFreshness(appDir).status).toBe('fresh');
+
+			// No remaining file is newer than the build: only the directory records the removal.
+			removeWithMtime(appDir, 'static/logo.svg', baseTime + 10_000);
+			const deleted = checkBuildFreshness(appDir);
+			expect(deleted.status).toBe('stale');
+			if (deleted.status === 'stale') {
+				expect(deleted.newestInput.path).toBe('static/');
+			}
+
+			writeFileWithMtime(appDir, 'build/index.js', baseTime + 15_000);
+			expect(checkBuildFreshness(appDir).status).toBe('fresh');
+
+			removeWithMtime(appDir, 'src/routes/old', baseTime + 20_000);
+			const routeRemoved = checkBuildFreshness(appDir);
+			expect(routeRemoved.status).toBe('stale');
+			if (routeRemoved.status === 'stale') {
+				expect(routeRemoved.newestInput.path).toBe('src/routes/');
+			}
 		});
 	});
 
@@ -255,6 +302,54 @@ describe('apps/web scripts/run-e2e.ts', () => {
 			expect(commands).toEqual([]);
 			expect(logs.join('\n')).toContain(String(port));
 			expect(logs.join('\n')).toContain('E2E_REUSE_SERVER=true');
+		});
+
+		it('still rebuilds a stale build under E2E_REUSE_SERVER=true when no server is listening', async () => {
+			const appDir = createTempAppDir();
+			writeFileWithMtime(appDir, 'build/index.js', baseTime);
+			writeFileWithMtime(appDir, 'src/routes/+page.svelte', baseTime + 5_000);
+
+			const calls: string[][] = [];
+			expect(
+				await runE2e({
+					appDir,
+					argv: [],
+					env: { E2E_PORT: '14294', E2E_REUSE_SERVER: 'true' },
+					readEnvFile: () => undefined,
+					probePort: async () => false,
+					runCommand: (_command, args) => {
+						calls.push(args);
+						return { status: 0 };
+					},
+					log: () => {}
+				})
+			).toBe(0);
+			expect(calls).toEqual([['run', '--bun', 'build'], ['test']]);
+		});
+
+		it('reuses a listening server under E2E_REUSE_SERVER=true without building, and says so', async () => {
+			const appDir = createTempAppDir();
+			writeFileWithMtime(appDir, 'build/index.js', baseTime);
+			writeFileWithMtime(appDir, 'src/routes/+page.svelte', baseTime + 5_000);
+
+			const calls: string[][] = [];
+			const logs: string[] = [];
+			expect(
+				await runE2e({
+					appDir,
+					argv: [],
+					env: { E2E_PORT: '14294', E2E_REUSE_SERVER: 'true' },
+					readEnvFile: () => undefined,
+					probePort: async () => true,
+					runCommand: (_command, args) => {
+						calls.push(args);
+						return { status: 0 };
+					},
+					log: (msg) => logs.push(msg)
+				})
+			).toBe(0);
+			expect(calls).toEqual([['test']]);
+			expect(logs.join('\n')).toContain('reusing the server already listening on port 14294');
 		});
 
 		it('rebuilds stale builds, forwards Playwright args, and preserves Playwright exit code', async () => {
