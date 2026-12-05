@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { envFileValue } from './e2e/env-file';
 
 function parsePort(raw: string | undefined, source: string): number | undefined {
 	const trimmed = raw?.trim();
@@ -19,9 +20,20 @@ const MOCK_SCREENS = process.env.E2E_MOCK_SCREENS === 'true';
 const E2E_COVERAGE = process.env.E2E_COVERAGE === 'true';
 
 // Separate ports, so the two runs (and a checkout running next to another one) do not share a server.
+// Reads shell env first, then `apps/desktop-local/.env`, then the default.
 const PORT = MOCK_SCREENS
-	? (parsePort(process.env.DESKTOP_LOCAL_E2E_MOCK_PORT, 'DESKTOP_LOCAL_E2E_MOCK_PORT') ?? 4176)
-	: (parsePort(process.env.DESKTOP_LOCAL_E2E_PORT, 'DESKTOP_LOCAL_E2E_PORT') ?? 4175);
+	? (parsePort(process.env.DESKTOP_LOCAL_E2E_MOCK_PORT, 'DESKTOP_LOCAL_E2E_MOCK_PORT') ??
+		parsePort(
+			envFileValue('DESKTOP_LOCAL_E2E_MOCK_PORT'),
+			'DESKTOP_LOCAL_E2E_MOCK_PORT in apps/desktop-local/.env'
+		) ??
+		4176)
+	: (parsePort(process.env.DESKTOP_LOCAL_E2E_PORT, 'DESKTOP_LOCAL_E2E_PORT') ??
+		parsePort(
+			envFileValue('DESKTOP_LOCAL_E2E_PORT'),
+			'DESKTOP_LOCAL_E2E_PORT in apps/desktop-local/.env'
+		) ??
+		4175);
 const BASE_URL = `http://localhost:${PORT}`;
 // Separate report files so the two runs do not overwrite each other.
 const REPORT = `test-reports/${MOCK_SCREENS ? 'mock' : 'e2e'}.json`;

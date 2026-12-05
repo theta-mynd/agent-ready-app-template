@@ -67,6 +67,8 @@ DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app
 
 ### 3. Run the API Server (`app_user`, `NOBYPASSRLS`)
 
+Copy [`.env.example`](./.env.example) to `.env` (read automatically by `apps/api` and `cargo test`; shell environment variables always take precedence) or pass the variables inline:
+
 ```bash
 cd apps/api
 DATABASE_URL="postgres://app_user:local-dev-app-password@127.0.0.1:5432/app" \
@@ -89,7 +91,7 @@ cargo test --lib
 cargo test
 
 # When PostgreSQL is published on another host port (e.g. a second checkout or worktree),
-# pass the same POSTGRES_PORT to both commands so the tests reach this checkout's database:
+# set the same POSTGRES_PORT in apps/api/.env or in the shell (shell env takes precedence):
 #   POSTGRES_PORT=55432 docker compose --profile standard up -d --wait postgres
 #   POSTGRES_PORT=55432 cargo test
 # (TEST_MIGRATOR_DATABASE_URL / TEST_APP_DATABASE_URL / TEST_AUTH_DATABASE_URL override the full URLs.)

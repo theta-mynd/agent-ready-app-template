@@ -4,21 +4,10 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { loadEnv } from 'vite';
 import { configDefaults, defineConfig } from 'vitest/config';
+import { resolvePort } from './e2e/env-file.js';
 import { paraglideOptions } from './paraglide.config.js';
 
-function resolveDevPort(): number {
-	const raw = process.env.DESKTOP_LOCAL_DEV_PORT?.trim();
-	if (!raw) return 5174;
-	const port = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-	if (!(port >= 1 && port <= 65535)) {
-		throw new Error(
-			`DESKTOP_LOCAL_DEV_PORT must be a TCP port (1-65535), got ${JSON.stringify(raw)}`
-		);
-	}
-	return port;
-}
-
-const devPort = resolveDevPort();
+const devPort = resolvePort('DESKTOP_LOCAL_DEV_PORT', 5174);
 
 /**
  * Mock screens (`ENABLE_MOCK_SCREENS=true`, see "Mock Screens" in README.md) exist only in the
