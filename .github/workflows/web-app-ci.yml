@@ -189,54 +189,10 @@ jobs:
 
       - name: Run Playwright Standard E2E Tests
         if: steps.check-api.outputs.exists == 'true'
+        working-directory: apps/web
         env:
-          ARCHITECTURE_VARIANT: standard
-          AUTH_DATABASE_URL: postgres://auth_user:local-dev-auth-password@127.0.0.1:5432/app
-          API_BASE_URL: http://127.0.0.1:8080
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
-          STANDARD_E2E_REQUIRED: "true"
-        run: |
-          set -euo pipefail
-          API_LOG="${RUNNER_TEMP:-/tmp}/rust-api.log"
-          API_PID=""
-          cleanup() {
-            local status=$?
-            if [ -n "$API_PID" ]; then
-              kill "$API_PID" 2>/dev/null || true
-              wait "$API_PID" 2>/dev/null || true
-            fi
-            if [ "$status" -ne 0 ] && [ -f "$API_LOG" ]; then
-              echo "::group::Rust API logs"
-              cat "$API_LOG"
-              echo "::endgroup::"
-            fi
-          }
-          trap cleanup EXIT
-
-          API_BIN=$(cd apps/api && cargo metadata --no-deps --format-version 1 | bun -e 'const m = JSON.parse(await Bun.stdin.text()); console.log(m.packages[0].name);')
-          DATABASE_URL="postgres://app_user:local-dev-app-password@127.0.0.1:5432/app" \
-            INTERNAL_API_JWT_SECRET="$INTERNAL_API_JWT_SECRET" \
-            PORT="8080" \
-            "./apps/api/target/debug/${API_BIN}" </dev/null >"$API_LOG" 2>&1 &
-          API_PID=$!
-
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
-              break
-            fi
-            if ! kill -0 "$API_PID" 2>/dev/null; then
-              echo "Rust API exited before becoming healthy."
-              exit 1
-            fi
-            if [ "$i" -eq 60 ]; then
-              echo "Timed out waiting for Rust API /healthz."
-              exit 1
-            fi
-            sleep 1
-          done
-
-          cd apps/web
-          bun run test:e2e
+        run: bun run test:e2e:standard -- --no-db --no-migrate --no-build
 
   docker-build:
     name: Docker Distroless Build

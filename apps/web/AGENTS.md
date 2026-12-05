@@ -49,6 +49,7 @@ bun run check       # Paraglide compile + client licenses + svelte-kit sync + sv
 bun run test:unit   # Vitest unit tests
 bun run --bun build # Production build; both Playwright runs below serve ./build, so rebuild after every change
 bun run test:e2e    # Playwright E2E (override E2E_PORT if running parallel checkouts)
+bun run test:e2e:standard # Full-stack Standard E2E (PostgreSQL + Rust API + BFF; Standard variant only)
 bun run test:mock   # Mock-screen E2E (override E2E_MOCK_PORT if running parallel checkouts)
 ```
 

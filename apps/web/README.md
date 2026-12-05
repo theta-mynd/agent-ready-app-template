@@ -188,17 +188,36 @@ For opt-in `.svelte` screen branch coverage (also without thresholds, written to
 
 ### Standard Full-Stack E2E Tests (BFF + Rust API + PostgreSQL)
 
-By default, `bun run test:e2e` (and `bun run test:mock`) back E2E password auth with an in-memory SQLite database (no external services required) and skip `e2e/standard.spec.ts`, whatever `apps/web/.env` says: a Standard project whose `.env` sets `ARCHITECTURE_VARIANT=standard`, `AUTH_DATABASE_URL` and `API_BASE_URL` still runs the default suite without PostgreSQL or the Rust API. Only a run started with `STANDARD_E2E_REQUIRED=true` (CI's `standard-e2e` job, or the commands below) switches to the Standard stack. To run the full Standard suite — exercising browser sign-in against the PostgreSQL `auth` schema, internal HS256 JWT forwarding, Rust Connect RPC TODO CRUD, and cross-tenant PostgreSQL RLS isolation:
+By default, `bun run test:e2e` (and `bun run test:mock`) back E2E password auth with an in-memory SQLite database (no external services required) and skip `e2e/standard.spec.ts`, whatever `apps/web/.env` says: a Standard project whose `.env` sets `ARCHITECTURE_VARIANT=standard`, `AUTH_DATABASE_URL` and `API_BASE_URL` still runs the default suite without PostgreSQL or the Rust API. Only a run started with `STANDARD_E2E_REQUIRED=true` switches to the Standard stack.
+
+To run the full Standard suite locally in one command — starting local PostgreSQL 18 (`--wait`), building and migrating the Rust API, starting it with a synchronized random `INTERNAL_API_JWT_SECRET`, building `apps/web`, running Playwright (exercising browser sign-in against the PostgreSQL `auth` schema, internal HS256 JWT forwarding, Rust Connect RPC TODO CRUD, and cross-tenant PostgreSQL RLS isolation), verifying `e2e/standard.spec.ts` actually executed, and cleaning up on exit:
+
+```bash
+# Run from apps/web/
+bun run test:e2e:standard
+
+# Common flags (extra args or args after `--` are forwarded to Playwright):
+bun run test:e2e:standard -- --no-build --keep-db
+bun run test:e2e:standard -- e2e/standard.spec.ts
+bun run test:e2e:standard -- --no-db --no-migrate --no-build  # CI / externally managed DB
+```
+
+- **Flags:** `--no-build` skips `bun run --bun build`; `--keep-db` leaves PostgreSQL running if this script started it (an already-running PostgreSQL container is never stopped); `--no-db` skips Docker Compose start/stop; `--no-migrate` skips `cargo build` + `--migrate-only` (building only if the debug binary is absent).
+- **Port & env overrides (process env beats `.env`):** `POSTGRES_PORT` (default root `.env` or `5432`), `API_PORT` / `PORT` (default `apps/api/.env` `PORT` or `8080`, never leaked to Playwright), `E2E_PORT` (default `apps/web/.env` or `4173`), `INTERNAL_API_JWT_SECRET` (>= 32 bytes; defaults to a fresh 32-byte hex secret per run), plus optional `AUTH_DATABASE_URL`, `MIGRATOR_DATABASE_URL`, and `APP_DATABASE_URL`. The secret and the database URLs are taken from the shell only: the script runs with `bun --no-env-file`, so the values `apps/web/.env` holds for `bun run dev` never replace the per-run secret or point Better Auth at a database other than the `POSTGRES_PORT` one. A `POSTGRES_PORT` already in use by something other than this checkout's container fails with exit code `2`.
+- **Exit codes:** `0` (passed and `e2e/standard.spec.ts` executed), `1` (Playwright or runtime failure), `2` (prerequisite check failed: missing scaffold/tools, invalid config, or occupied port), `3` (Playwright exited `0` but no test in `e2e/standard.spec.ts` actually ran).
+
+<details>
+<summary>Manual multi-terminal fallback</summary>
 
 ```bash
 # 1. Start local PostgreSQL 18 (from repo root)
-docker compose --profile standard up -d postgres
+docker compose --profile standard up -d --wait postgres
 
 # 2. Run migrations & start the Rust API in another terminal (from apps/api/)
 DATABASE_URL=postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app \
   cargo run -- --migrate-only
 DATABASE_URL=postgres://app_user:local-dev-app-password@127.0.0.1:5432/app \
-  INTERNAL_API_JWT_SECRET=local-e2e-internal-jwt-secret-minimum-32-bytes \
+  INTERNAL_API_JWT_SECRET=CHANGE_ME_LOCAL_DEV_INTERNAL_API_JWT_SECRET_32_BYTES_MIN \
   PORT=8080 \
   cargo run
 
@@ -207,10 +226,12 @@ bun run --bun build
 ARCHITECTURE_VARIANT=standard \
   AUTH_DATABASE_URL=postgres://auth_user:local-dev-auth-password@127.0.0.1:5432/app \
   API_BASE_URL=http://127.0.0.1:8080 \
-  INTERNAL_API_JWT_SECRET=local-e2e-internal-jwt-secret-minimum-32-bytes \
+  INTERNAL_API_JWT_SECRET=CHANGE_ME_LOCAL_DEV_INTERNAL_API_JWT_SECRET_32_BYTES_MIN \
   STANDARD_E2E_REQUIRED=true \
   bun run test:e2e
 ```
+
+</details>
 
 With `STANDARD_E2E_REQUIRED=true`, `playwright.config.ts` passes `ARCHITECTURE_VARIANT=standard` and `E2E_AUTH_STORE=postgres` (plus the second E2E account) to the server it starts. Only with `E2E_AUTH_STORE=postgres`, `ENABLE_E2E_PASSWORD_AUTH=true`, `ARCHITECTURE_VARIANT=standard` and `AUTH_DATABASE_URL` together does `src/lib/server/auth.ts` connect Better Auth to the PostgreSQL `auth` schema (instead of `:memory:` SQLite), run Better Auth schema migrations there, and seed both fixed E2E test accounts (`e2e@example.com` and `e2e-2@example.com`, with the public passwords in `e2e/test-account.ts` and `playwright.config.ts`) so `e2e/standard.spec.ts` can verify tenant isolation across two distinct users. `E2E_AUTH_STORE=postgres` without `ARCHITECTURE_VARIANT=standard` and `AUTH_DATABASE_URL` stops the server with an error instead of falling back to SQLite.
 

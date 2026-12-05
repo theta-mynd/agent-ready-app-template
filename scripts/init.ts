@@ -2338,7 +2338,12 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				const src = readFileSync(fullPath, 'utf8');
 				writeFileSync(
 					fullPath,
-					src.replaceAll('docker compose --profile standard up -d postgres', 'docker compose up -d'),
+					src
+						.replaceAll(
+							'docker compose --profile standard up -d --wait postgres',
+							'docker compose up -d --wait'
+						)
+						.replaceAll('docker compose --profile standard up -d postgres', 'docker compose up -d'),
 					'utf8'
 				);
 			});
@@ -2491,6 +2496,14 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 		);
 		addDelete('apps/web/src/lib/gen', 'Remove generated Connect RPC / Protobuf stubs');
 		addDelete('apps/web/tests/server/standard', 'Remove Standard-only BFF unit tests');
+		addDelete(
+			'apps/web/scripts/test-e2e-standard.ts',
+			'Remove Standard full-stack E2E runner script'
+		);
+		addDelete(
+			'apps/web/tests/scripts/test-e2e-standard.test.ts',
+			'Remove Standard full-stack E2E runner unit tests'
+		);
 		pruneUnusedCloudCerts();
 
 		if (options.cloud === 'aws') {
@@ -2691,11 +2704,14 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				() => {
 					updateJsonFile(appPkgPath, (pkg) => {
 						const scripts = pkg.scripts as Record<string, string> | undefined;
-						if (options.cloud !== 'aws' && scripts) {
-							delete scripts['build:lambda'];
-							delete scripts['bundle:lambda'];
-							delete scripts['smoke:lambda'];
-							delete scripts['db:migrate:local'];
+						if (scripts) {
+							delete scripts['test:e2e:standard'];
+							if (options.cloud !== 'aws') {
+								delete scripts['build:lambda'];
+								delete scripts['bundle:lambda'];
+								delete scripts['smoke:lambda'];
+								delete scripts['db:migrate:local'];
+							}
 						}
 						const deps = pkg.dependencies as Record<string, string> | undefined;
 						if (deps) {

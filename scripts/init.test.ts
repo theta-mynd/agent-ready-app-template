@@ -374,6 +374,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/lambda'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(true);
+			expect(
+				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
+			).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			const stdEnvExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
 			expect(stdEnvExample).toContain('ENABLE_MOCK_SCREENS=false');
@@ -411,6 +415,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
+			expect(appPkg.scripts['test:e2e:standard']).toBe(
+				'bun --no-env-file scripts/test-e2e-standard.ts'
+			);
 			expect(appPkg.dependencies.pg).toBeDefined();
 			expect(existsSync(join(tempRoot, 'apps/web/certs'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/api/certs'))).toBe(false);
@@ -572,6 +579,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/lambda'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(false);
+			expect(
+				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
+			).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/tests/server/light/firestore.test.ts'))).toBe(
 				true
 			);
@@ -640,6 +651,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
+			expect(appPkg.scripts['test:e2e:standard']).toBeUndefined();
 
 			// Real bun install (--frozen-lockfile) + check + unit tests + build
 			const appDir = join(tempRoot, 'apps/web');
@@ -694,6 +706,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/lambda/index.ts'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(false);
+			expect(
+				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
+			).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/tests/server/light/dsql.test.ts'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/tests/server/light/migrate-local.test.ts'))).toBe(
 				true
@@ -735,6 +751,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeDefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBe('bun scripts/migrate-local.ts');
+			expect(appPkg.scripts['test:e2e:standard']).toBeUndefined();
 			expect(appPkg.dependencies['@google-cloud/firestore']).toBeUndefined();
 			expect(appPkg.dependencies.pg).toBeUndefined();
 			expect(appPkg.dependencies['@connectrpc/connect']).toBeUndefined();
@@ -940,6 +957,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/lambda'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(true);
+			expect(
+				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
+			).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/api/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/certs/rds-global-bundle.pem'))).toBe(true);
@@ -964,6 +985,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
+			expect(appPkg.scripts['test:e2e:standard']).toBe(
+				'bun --no-env-file scripts/test-e2e-standard.ts'
+			);
 
 			// Compose & env template
 			const compose = readFileSync(join(tempRoot, 'compose.yaml'), 'utf8');
@@ -1091,6 +1115,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/lambda'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(false);
+			expect(
+				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
+			).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/certs'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/tests/server/light/cosmos.test.ts'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/tests/server/light/firestore.test.ts'))).toBe(
@@ -1142,6 +1170,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
+			expect(appPkg.scripts['test:e2e:standard']).toBeUndefined();
 
 			// Compose switched to Azure Cosmos DB Linux vNext Emulator
 			const compose = readFileSync(join(tempRoot, 'compose.yaml'), 'utf8');
@@ -1277,6 +1306,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/lambda'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(true);
+			expect(
+				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
+			).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/api/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/certs/azure-pg-root-ca.pem'))).toBe(true);
@@ -1315,6 +1348,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(appPkg.scripts['smoke:lambda']).toBeUndefined();
 			expect(appPkg.scripts['smoke:bun']).toBeDefined();
 			expect(appPkg.scripts['db:migrate:local']).toBeUndefined();
+			expect(appPkg.scripts['test:e2e:standard']).toBe(
+				'bun --no-env-file scripts/test-e2e-standard.ts'
+			);
 
 			// Compose & env template
 			const compose = readFileSync(join(tempRoot, 'compose.yaml'), 'utf8');
