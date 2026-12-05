@@ -326,6 +326,16 @@ export interface RunE2eOptions {
 	log?: (message: string) => void;
 }
 
+const PLAYWRIGHT_INFO_FLAGS = new Set(['--help', '-h', '--version', '-v', '--list']);
+
+export function isPlaywrightInfoRequest(args: readonly string[]): boolean {
+	for (const arg of args) {
+		if (arg === '--') break;
+		if (PLAYWRIGHT_INFO_FLAGS.has(arg)) return true;
+	}
+	return false;
+}
+
 export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 	const appDir = options.appDir ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
 	const argv = options.argv ?? process.argv.slice(2);
@@ -334,47 +344,65 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 	const log = options.log ?? ((message: string) => console.error(message));
 
 	const { skipBuild: noBuildFlag, playwrightArgs } = parseRunnerArgs(argv);
-	const target = resolveTargetPort(env, options.readEnvFile);
-
-	const portInUse = await (options.probePort ?? isPortListening)(target.port);
-	const reuseRequested = shouldReuseExistingServer(env);
-	if (portInUse && !reuseRequested) {
-		log(formatPortInUseError(target));
-		return 1;
-	}
-	// Only a server that is actually listening gets reused. With nothing on the port Playwright starts
-	// `bun ./build` itself, so `E2E_REUSE_SERVER=true` alone must not skip the freshness check.
-	const reusingRunningServer = portInUse && reuseRequested;
-	if (reusingRunningServer) {
-		log(
-			`[${target.scriptName}] E2E_REUSE_SERVER=true: reusing the server already listening on port ${target.port}; ./build is not checked.`
-		);
-	}
-
+	const scriptName: TargetPortInfo['scriptName'] =
+		env.E2E_MOCK_SCREENS === 'true' ? 'test:mock' : 'test:e2e';
 	const bunBin = 'bun' in process.versions ? process.execPath : 'bun';
 
-	if (!reusingRunningServer && !shouldSkipBuild({ noBuildFlag, env })) {
-		const freshness = checkBuildFreshness(appDir);
-		if (freshness.status !== 'fresh') {
-			const reason =
-				freshness.status === 'missing'
-					? `./${freshness.buildEntryPath} is missing`
-					: `./${freshness.buildEntryPath} is stale (${freshness.newestInput.path} ${
-							freshness.newestInput.path.endsWith('/')
-								? 'had an entry added, removed, or renamed'
-								: 'is newer'
-						})`;
+	if (!isPlaywrightInfoRequest(playwrightArgs)) {
+		let target: TargetPortInfo;
+		try {
+			target = resolveTargetPort(env, options.readEnvFile);
+		} catch (err) {
+			log(`[${scriptName}] ${err instanceof Error ? err.message : String(err)}`);
+			return 1;
+		}
+
+		const portInUse = await (options.probePort ?? isPortListening)(target.port);
+		const reuseRequested = shouldReuseExistingServer(env);
+		if (portInUse && !reuseRequested) {
+			log(formatPortInUseError(target));
+			return 1;
+		}
+		// Only a server that is actually listening gets reused. With nothing on the port Playwright starts
+		// `bun ./build` itself, so `E2E_REUSE_SERVER=true` alone must not skip the freshness check.
+		const reusingRunningServer = portInUse && reuseRequested;
+		if (reusingRunningServer) {
 			log(
-				`[${target.scriptName}] ${reason}. Running \`bun run --bun build\`... ` +
-					'(pass --no-build or E2E_SKIP_BUILD=true to skip)'
+				`[${target.scriptName}] E2E_REUSE_SERVER=true: reusing the server already listening on port ${target.port}; ./build is not checked.`
 			);
-			const buildResult = runCommand(bunBin, ['run', '--bun', 'build'], { cwd: appDir, env });
-			if (buildResult.error) {
-				log(`[${target.scriptName}] Failed to run build: ${buildResult.error.message}`);
+		}
+
+		if (!reusingRunningServer && !shouldSkipBuild({ noBuildFlag, env })) {
+			let freshness: BuildFreshnessResult;
+			try {
+				freshness = checkBuildFreshness(appDir);
+			} catch (err) {
+				log(
+					`[${target.scriptName}] Failed to inspect ./build freshness: ${err instanceof Error ? err.message : String(err)}`
+				);
 				return 1;
 			}
-			if ((buildResult.status ?? 1) !== 0) {
-				return buildResult.status ?? 1;
+			if (freshness.status !== 'fresh') {
+				const reason =
+					freshness.status === 'missing'
+						? `./${freshness.buildEntryPath} is missing`
+						: `./${freshness.buildEntryPath} is stale (${freshness.newestInput.path} ${
+								freshness.newestInput.path.endsWith('/')
+									? 'had an entry added, removed, or renamed'
+									: 'is newer'
+							})`;
+				log(
+					`[${target.scriptName}] ${reason}. Running \`bun run --bun build\`... ` +
+						'(pass --no-build or E2E_SKIP_BUILD=true to skip)'
+				);
+				const buildResult = runCommand(bunBin, ['run', '--bun', 'build'], { cwd: appDir, env });
+				if (buildResult.error) {
+					log(`[${target.scriptName}] Failed to run build: ${buildResult.error.message}`);
+					return 1;
+				}
+				if ((buildResult.status ?? 1) !== 0) {
+					return buildResult.status ?? 1;
+				}
 			}
 		}
 	}
@@ -389,7 +417,7 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 				);
 
 	if (playwrightResult.error) {
-		log(`[${target.scriptName}] Failed to launch Playwright: ${playwrightResult.error.message}`);
+		log(`[${scriptName}] Failed to launch Playwright: ${playwrightResult.error.message}`);
 		return 1;
 	}
 	return playwrightResult.status ?? 1;

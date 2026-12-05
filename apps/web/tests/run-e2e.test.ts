@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	utimesSync,
+	writeFileSync
+} from 'node:fs';
 import { type AddressInfo, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -440,6 +448,57 @@ describe('apps/web scripts/run-e2e.ts', () => {
 				})
 			).toBe(0);
 			expect(skipEnvCalls).toEqual([['test', 'e2e/smoke.spec.ts']]);
+		});
+
+		it('skips port probe and build check for Playwright info flags (--list / --help)', async () => {
+			const appDir = createTempAppDir();
+			const calls: string[][] = [];
+			let probed = false;
+
+			const exitCode = await runE2e({
+				appDir,
+				argv: ['--list'],
+				env: { E2E_PORT: '14294' },
+				readEnvFile: () => undefined,
+				probePort: async () => {
+					probed = true;
+					return true;
+				},
+				runCommand: (_command, args) => {
+					calls.push(args);
+					return { status: 0 };
+				},
+				log: () => {}
+			});
+
+			expect(exitCode).toBe(0);
+			expect(probed).toBe(false);
+			expect(calls).toEqual([['test', '--list']]);
+		});
+
+		it('formats invalid port errors and exits 1 without throwing', async () => {
+			const logs: string[] = [];
+			const exitCode = await runE2e({
+				argv: [],
+				env: { E2E_PORT: 'not-a-port' },
+				readEnvFile: () => undefined,
+				log: (msg) => logs.push(msg)
+			});
+
+			expect(exitCode).toBe(1);
+			expect(logs.join('\n')).toContain('E2E_PORT must be a TCP port');
+		});
+	});
+
+	describe('package.json scripts', () => {
+		it('starts run-e2e.ts with --no-env-file so apps/web/.env does not leak switches into Playwright', () => {
+			const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+				scripts: Record<string, string>;
+			};
+			expect(pkg.scripts['test:e2e']).toBe('bun --no-env-file scripts/run-e2e.ts');
+			expect(pkg.scripts['test:mock']).toBe(
+				'E2E_MOCK_SCREENS=true bun --no-env-file scripts/run-e2e.ts'
+			);
 		});
 	});
 });

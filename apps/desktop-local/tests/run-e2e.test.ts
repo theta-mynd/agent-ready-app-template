@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { type AddressInfo, createServer, type Server } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -168,6 +169,55 @@ describe('apps/desktop-local scripts/run-e2e.ts', () => {
 
 			expect(exitCode).toBe(3);
 			expect(commands).toEqual([['test', 'e2e/smoke.spec.ts', '--headed']]);
+		});
+
+		it('skips port probe for Playwright info flags (--list / --help)', async () => {
+			const commands: string[][] = [];
+			let probed = false;
+
+			const exitCode = await runE2e({
+				argv: ['--list'],
+				env: { DESKTOP_LOCAL_E2E_PORT: '14494' },
+				readEnvFile: () => undefined,
+				probePort: async () => {
+					probed = true;
+					return true;
+				},
+				runCommand: (_command, args) => {
+					commands.push(args);
+					return { status: 0 };
+				},
+				log: () => {}
+			});
+
+			expect(exitCode).toBe(0);
+			expect(probed).toBe(false);
+			expect(commands).toEqual([['test', '--list']]);
+		});
+
+		it('formats invalid port errors and exits 1 without throwing', async () => {
+			const logs: string[] = [];
+			const exitCode = await runE2e({
+				argv: [],
+				env: { DESKTOP_LOCAL_E2E_PORT: '99999' },
+				readEnvFile: () => undefined,
+				log: (msg) => logs.push(msg)
+			});
+
+			expect(exitCode).toBe(1);
+			expect(logs.join('\n')).toContain('DESKTOP_LOCAL_E2E_PORT must be a TCP port');
+		});
+	});
+
+	describe('package.json scripts', () => {
+		it('starts run-e2e.ts with --no-env-file so apps/desktop-local/.env does not leak switches into Playwright', () => {
+			const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+				scripts: Record<string, string>;
+			};
+			expect(pkg.scripts['test:e2e']).toBe('bun --no-env-file scripts/run-e2e.ts');
+			expect(pkg.scripts['test:mock']).toBe(
+				'E2E_MOCK_SCREENS=true bun --no-env-file scripts/run-e2e.ts'
+			);
 		});
 	});
 });

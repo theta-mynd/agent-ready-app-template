@@ -31,8 +31,8 @@
 		"test:unit": "bun scripts/compile-i18n.ts && bun scripts/generate-licenses.ts && vitest run",
 		"test:coverage": "bun scripts/compile-i18n.ts && bun scripts/generate-licenses.ts && vitest run --coverage",
 		"test:coverage:screens": "bun scripts/coverage-screens.ts",
-		"test:e2e": "bun scripts/run-e2e.ts",
-		"test:mock": "E2E_MOCK_SCREENS=true bun scripts/run-e2e.ts",
+		"test:e2e": "bun --no-env-file scripts/run-e2e.ts",
+		"test:mock": "E2E_MOCK_SCREENS=true bun --no-env-file scripts/run-e2e.ts",
 		"test:rust:report": "bun scripts/test-rust-report.ts"
 	},
 	"dependencies": {

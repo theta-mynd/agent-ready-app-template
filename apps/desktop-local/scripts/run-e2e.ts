@@ -169,6 +169,16 @@ export interface RunE2eOptions {
 	log?: (message: string) => void;
 }
 
+const PLAYWRIGHT_INFO_FLAGS = new Set(['--help', '-h', '--version', '-v', '--list']);
+
+export function isPlaywrightInfoRequest(args: readonly string[]): boolean {
+	for (const arg of args) {
+		if (arg === '--') break;
+		if (PLAYWRIGHT_INFO_FLAGS.has(arg)) return true;
+	}
+	return false;
+}
+
 export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 	const appDir = options.appDir ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
 	const argv = options.argv ?? process.argv.slice(2);
@@ -178,13 +188,29 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 	const readEnvFile = options.readEnvFile ?? ((name: string) => readEnvFileValue(appDir, name));
 
 	const playwrightArgs = parseRunnerArgs(argv);
-	const target = resolveTargetPort(env, readEnvFile);
+	const scriptName: TargetPortInfo['scriptName'] =
+		env.E2E_MOCK_SCREENS === 'true' ? 'test:mock' : 'test:e2e';
 
-	try {
-		await assertPortAvailable({ target, env, probe: options.probePort });
-	} catch (err) {
-		log(err instanceof Error ? err.message : String(err));
-		return 1;
+	if (!isPlaywrightInfoRequest(playwrightArgs)) {
+		let target: TargetPortInfo;
+		try {
+			target = resolveTargetPort(env, readEnvFile);
+		} catch (err) {
+			log(`[${scriptName}] ${err instanceof Error ? err.message : String(err)}`);
+			return 1;
+		}
+
+		const portInUse = await (options.probePort ?? isPortListening)(target.port);
+		const reuseRequested = shouldReuseExistingServer(env);
+		if (portInUse && !reuseRequested) {
+			log(formatPortInUseError(target));
+			return 1;
+		}
+		if (portInUse && reuseRequested) {
+			log(
+				`[${target.scriptName}] E2E_REUSE_SERVER=true: reusing the server already listening on port ${target.port}.`
+			);
+		}
 	}
 
 	const bunBin = 'bun' in process.versions ? process.execPath : 'bun';
@@ -198,7 +224,7 @@ export async function runE2e(options: RunE2eOptions = {}): Promise<number> {
 				);
 
 	if (playwrightResult.error) {
-		log(`[${target.scriptName}] Failed to launch Playwright: ${playwrightResult.error.message}`);
+		log(`[${scriptName}] Failed to launch Playwright: ${playwrightResult.error.message}`);
 		return 1;
 	}
 	return playwrightResult.status ?? 1;
