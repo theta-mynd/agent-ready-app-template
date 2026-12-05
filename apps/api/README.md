@@ -102,11 +102,13 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-For a machine-readable JUnit XML report (`target/nextest/ci/junit.xml`, configured in [`.config/nextest.toml`](./.config/nextest.toml)), run the same suite with optional `cargo-nextest`:
+For a machine-readable JUnit XML report (`test-reports/api.xml`, git-ignored, configured in [`.config/nextest.toml`](./.config/nextest.toml) with `report-skipped = "ignored"` so `#[ignore]` tests are recorded as `<skipped>`), run the same suite with optional [`cargo-nextest`](https://nexte.st/):
 
 ```bash
-cargo nextest run --profile ci
+bun scripts/test-report.ts
 ```
+
+The wrapper clears any previous report before running `cargo nextest run --profile ci` (so a build failure cannot leave a stale `test-reports/api.xml` behind) and forwards extra arguments (for example `bun scripts/test-report.ts --lib` for unit tests without PostgreSQL). `cargo-nextest` does not run doctests; run `cargo test --doc` separately when doctest verification is needed.
 
 For an opt-in machine-readable coverage summary (`target/llvm-cov/coverage-summary.json`, git-ignored under `target/`), run the suite with optional [`cargo-llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) (requires the `llvm-tools` rustup component on the pinned toolchain):
 

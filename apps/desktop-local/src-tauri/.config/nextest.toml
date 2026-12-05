@@ -1,0 +1,10 @@
+# cargo-nextest profile for a machine-readable report (optional; `cargo test` and `bun run check:rust` keep working without it).
+# Run `bun run test:rust:report` in `apps/desktop-local/` to clear stale reports, run
+# `cargo nextest run --profile ci` inside `src-tauri/`, and copy `target/nextest/ci/junit.xml`
+# to `apps/desktop-local/test-reports/rust.xml`.
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"
+report-skipped = "ignored"

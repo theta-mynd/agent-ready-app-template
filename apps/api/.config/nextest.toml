@@ -1,7 +1,9 @@
 # cargo-nextest profile for a machine-readable report (optional; `cargo test` keeps working without it).
-# `cargo nextest run --profile ci` writes JUnit XML to target/nextest/ci/junit.xml.
+# Run `bun scripts/test-report.ts` to clear stale reports, run `cargo nextest run --profile ci`,
+# and copy `target/nextest/ci/junit.xml` to `test-reports/api.xml`.
 [profile.ci]
 fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+report-skipped = "ignored"

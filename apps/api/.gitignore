@@ -1,6 +1,9 @@
 # Rust build output
 target/
 
+# Machine-readable test reports (`bun scripts/test-report.ts`)
+test-reports/
+
 # Environment variables & secrets
 .env
 .env.*

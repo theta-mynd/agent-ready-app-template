@@ -32,7 +32,8 @@
 		"test:coverage": "bun scripts/compile-i18n.ts && bun scripts/generate-licenses.ts && vitest run --coverage",
 		"test:coverage:screens": "bun scripts/coverage-screens.ts",
 		"test:e2e": "playwright test",
-		"test:mock": "E2E_MOCK_SCREENS=true playwright test"
+		"test:mock": "E2E_MOCK_SCREENS=true playwright test",
+		"test:rust:report": "bun scripts/test-rust-report.ts"
 	},
 	"dependencies": {
 		"@tauri-apps/api": "^2.9.1",
