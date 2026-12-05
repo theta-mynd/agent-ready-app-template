@@ -124,6 +124,7 @@ Before running `bun run build`, replace the template placeholder `identifier` (`
 Before running `bun run test:e2e` or `bun run test:mock` on a new machine, install the Playwright Chromium browser once inside `apps/desktop-local/` (add `--with-deps` on Linux if OS libraries are missing):
 
 ```bash
+cd apps/desktop-local
 bunx playwright install chromium
 ```
 
