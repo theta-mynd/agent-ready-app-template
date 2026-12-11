@@ -74,7 +74,7 @@
 		"@connectrpc/connect": "^2.3.0",
 		"@connectrpc/connect-web": "^2.3.0",
 		"@google-cloud/firestore": "^9.4.1",
-		"better-auth": "^1.7.29",
+		"better-auth": "^1.7.30",
 		"mode-watcher": "^1.1.0",
 		"pg": "^8.23.1",
 		"postgres": "^4.2.0"
