@@ -61,10 +61,7 @@ export interface PasskeyCredentialSummary {
 }
 
 export type CognitoPasskeyErrorKind =
-	| 'reauth_required'
-	| 'not_found'
-	| 'rate_limited'
-	| 'unavailable';
+	'reauth_required' | 'not_found' | 'rate_limited' | 'unavailable';
 
 export class CognitoPasskeyApiError extends Error {
 	readonly kind: CognitoPasskeyErrorKind;
