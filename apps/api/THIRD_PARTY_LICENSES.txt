@@ -5010,10 +5010,10 @@ Used by:
 - quote 1.0.47 (https://github.com/dtolnay/quote)
 - rand 0.10.4 (https://github.com/rust-random/rand)
 - ryu 1.0.23 (https://github.com/dtolnay/ryu)
-- serde 1.0.229 (https://github.com/serde-rs/serde)
-- serde_core 1.0.229 (https://github.com/serde-rs/serde)
-- serde_derive 1.0.229 (https://github.com/serde-rs/serde)
-- serde_json 1.0.154 (https://github.com/serde-rs/json)
+- serde 1.0.230 (https://github.com/serde-rs/serde)
+- serde_core 1.0.230 (https://github.com/serde-rs/serde)
+- serde_derive 1.0.230 (https://github.com/serde-rs/serde)
+- serde_json 1.0.157 (https://github.com/serde-rs/json)
 - serde_path_to_error 0.1.20 (https://github.com/dtolnay/path-to-error)
 - serde_urlencoded 0.7.1 (https://github.com/nox/serde_urlencoded)
 - syn 2.0.119 (https://github.com/dtolnay/syn)
@@ -5104,7 +5104,7 @@ Apache License 2.0 (Apache-2.0)
 ================================================================================
 
 Used by:
-- chrono 0.4.45 (https://github.com/chronotope/chrono)
+- chrono 0.4.46 (https://github.com/chronotope/chrono)
 
 Rust-chrono is dual-licensed under The MIT License [1] and
 Apache 2.0 License [2]. Copyright (c) 2014--2026, Kang Seonghoon and
@@ -6374,7 +6374,7 @@ Used by:
 - tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
 - tracing-log 0.2.0 (https://github.com/tokio-rs/tracing)
 - tracing-serde 0.2.0 (https://github.com/tokio-rs/tracing)
-- tracing-subscriber 0.3.23 (https://github.com/tokio-rs/tracing)
+- tracing-subscriber 0.3.24 (https://github.com/tokio-rs/tracing)
 - tracing 0.1.44 (https://github.com/tokio-rs/tracing)
 
 Copyright (c) 2019 Tokio Contributors
@@ -6747,7 +6747,7 @@ MIT License (MIT)
 
 Used by:
 - tokio-stream 0.1.19 (https://github.com/tokio-rs/tokio)
-- tokio 1.54.1 (https://github.com/tokio-rs/tokio)
+- tokio 1.54.2 (https://github.com/tokio-rs/tokio)
 
 MIT License
 
