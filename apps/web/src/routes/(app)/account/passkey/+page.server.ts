@@ -26,11 +26,7 @@ import type { Actions, PageServerLoad } from './$types';
 
 export type PasskeyLoadError = 'rate_limited' | 'unavailable';
 export type PasskeyActionError =
-	| 'reauth_required'
-	| 'rate_limited'
-	| 'invalid_credential'
-	| 'not_found'
-	| 'unavailable';
+	'reauth_required' | 'rate_limited' | 'invalid_credential' | 'not_found' | 'unavailable';
 export type PasskeyActionSuccess = 'deleted' | 'already_deleted';
 
 async function requireCognitoPasskeyContext(locals: App.Locals, headers: Headers) {
