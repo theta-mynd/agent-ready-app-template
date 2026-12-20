@@ -77,7 +77,8 @@ test.describe('mock screens (test:mock)', () => {
 		const required = new Set((screen.items ?? []).filter((i) => i.required).map((i) => i.id));
 
 		test.describe(`${screen.id} ${screen.name}`, () => {
-			if (scaffolded) {
+			// A screen overlaid on another (`overlay_of`) shares its path, so the first state there is the other screen's.
+			if (scaffolded && !screen.overlay_of) {
 				test('serves the first state without ?state=', async ({ page }) => {
 					await page.goto(signedOut(screen, screen.path));
 					await expect(page.locator('html')).toHaveAttribute(

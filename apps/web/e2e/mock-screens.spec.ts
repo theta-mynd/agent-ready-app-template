@@ -79,7 +79,8 @@ test.describe('mock screens (test:mock)', () => {
 		test.describe(`${screen.id} ${screen.name}`, () => {
 			if (screen.auth ?? true) test.use({ storageState: MOCK_SESSION_FILE });
 
-			if (scaffolded) {
+			// A screen overlaid on another (`overlay_of`) shares its path, so the first state there is the other screen's.
+			if (scaffolded && !screen.overlay_of) {
 				test('serves the first state without ?state=', async ({ page }) => {
 					const response = await page.goto(screen.path);
 					expect(response?.status()).toBe(200);

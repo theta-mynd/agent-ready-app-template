@@ -43,6 +43,8 @@ export type MockScreen = {
 	auth?: boolean;
 	/** The page load uses `mockState`, so `?state=` switches its data (default `true`). `false` = screenshot only. */
 	scaffolded?: boolean;
+	/** A screen opened over another screen (dialog, sheet) at that screen's path: the other screen's id. */
+	overlay_of?: string;
 	items?: MockItem[];
 	states: MockState[];
 };
