@@ -2,6 +2,7 @@ import { isHttpError } from '@sveltejs/kit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	MOCK_SIGNED_OUT_PARAM,
+	type MockScreen,
 	mockEnabled,
 	mockIndex,
 	mockServedState,
@@ -10,6 +11,14 @@ import {
 } from '../src/lib/mock.js';
 
 const states = { filled: { message: 'Saved' }, empty: { message: '' } };
+
+const overlayScreen: MockScreen = {
+	id: 'order-dialog',
+	name: 'Order Dialog',
+	path: '/orders',
+	overlay_of: 'orders',
+	states: [{ id: 'confirm-delete', title: 'Confirm delete' }]
+};
 
 const manifest = {
 	version: 1,
@@ -25,6 +34,7 @@ const manifest = {
 			],
 			unknownField: 'ignored'
 		},
+		overlayScreen,
 		{
 			id: 'setup',
 			name: 'First-time setup',
@@ -175,6 +185,17 @@ describe('mockIndex', () => {
 				states: [
 					{ id: 'filled', label: 'Filled', href: '/orders?state=filled' },
 					{ id: 'empty', label: 'First visit Empty', href: '/orders?state=empty' }
+				]
+			},
+			{
+				id: 'order-dialog',
+				name: 'Order Dialog',
+				states: [
+					{
+						id: 'confirm-delete',
+						label: 'Confirm delete',
+						href: '/orders?state=confirm-delete'
+					}
 				]
 			},
 			{

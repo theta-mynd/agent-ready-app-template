@@ -26,6 +26,7 @@ afterEach(() => {
 import { assertMockScreensAllowed, getServerConfig } from '#lib/server/env.js';
 import {
 	MOCK_STATE_HEADER,
+	type MockScreen,
 	mockEnabled,
 	mockIndex,
 	mockNoStore,
@@ -33,6 +34,14 @@ import {
 } from '#lib/server/mock.js';
 
 const states = { filled: { message: 'Saved' }, empty: { message: '' } };
+
+const overlayScreen: MockScreen = {
+	id: 'order-dialog',
+	name: 'Order Dialog',
+	path: '/orders',
+	overlay_of: 'orders',
+	states: [{ id: 'confirm-delete', title: 'Confirm delete' }]
+};
 
 const manifest = {
 	version: 1,
@@ -47,7 +56,8 @@ const manifest = {
 				{ id: 'empty', title: 'Empty', group: 'First visit' }
 			],
 			unknownField: 'ignored'
-		}
+		},
+		overlayScreen
 	]
 };
 
@@ -242,6 +252,12 @@ describe('mockIndex', () => {
 					{ id: 'filled', label: 'Filled' },
 					{ id: 'empty', label: 'First visit Empty' }
 				]
+			},
+			{
+				id: 'order-dialog',
+				name: 'Order Dialog',
+				path: '/orders',
+				states: [{ id: 'confirm-delete', label: 'Confirm delete' }]
 			}
 		]);
 		expect(mockIndex(undefined, true)).toEqual([]);

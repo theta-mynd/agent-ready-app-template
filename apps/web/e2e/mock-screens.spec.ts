@@ -6,6 +6,7 @@
 //   `missing` URL (an ID that does not exist) is 404.
 import path from 'node:path';
 import { type BrowserContext, expect, test } from './fixtures';
+import { overlayErrors } from './mock-screens.overlay';
 import {
 	MOCK_SESSION_FILE,
 	MOCK_SHOTS_DIR,
@@ -50,6 +51,11 @@ test.describe('mock screens (test:mock)', () => {
 	test.skip(!MOCK_ON, 'Runs with `bun run test:mock`');
 	test.use({ colorScheme: 'light' });
 
+	// A wrong `overlay_of` would drop the path-level checks below without a failure.
+	test('every overlay_of names the underlying screen at the same path', () => {
+		expect(overlayErrors(screens)).toEqual([]);
+	});
+
 	test.describe('index', () => {
 		test.use({ storageState: MOCK_SESSION_FILE });
 
@@ -79,7 +85,8 @@ test.describe('mock screens (test:mock)', () => {
 		test.describe(`${screen.id} ${screen.name}`, () => {
 			if (screen.auth ?? true) test.use({ storageState: MOCK_SESSION_FILE });
 
-			if (scaffolded) {
+			// A screen overlaid on another (`overlay_of`) shares its path, so the first state there is the other screen's.
+			if (scaffolded && !screen.overlay_of) {
 				test('serves the first state without ?state=', async ({ page }) => {
 					const response = await page.goto(screen.path);
 					expect(response?.status()).toBe(200);

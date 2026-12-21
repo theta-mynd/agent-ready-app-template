@@ -8,6 +8,7 @@
 import path from 'node:path';
 import type { MockScreen } from '../src/lib/mock';
 import { expect, type Page, test } from './fixtures';
+import { overlayErrors } from './mock-screens.overlay';
 import {
 	MOCK_SHOTS_DIR,
 	MOCK_SIGNED_OUT_PARAM,
@@ -58,6 +59,11 @@ test.describe('mock screens (test:mock)', () => {
 	test.skip(!MOCK_ON, 'Runs with `bun run test:mock`');
 	test.use({ colorScheme: 'light' });
 
+	// A wrong `overlay_of` would drop the path-level checks below without a failure.
+	test('every overlay_of names the underlying screen at the same path', () => {
+		expect(overlayErrors(screens)).toEqual([]);
+	});
+
 	test('index lists every screen × state', async ({ page }) => {
 		await page.goto(INDEX_PATH);
 		if (screens.length === 0) {
@@ -77,7 +83,8 @@ test.describe('mock screens (test:mock)', () => {
 		const required = new Set((screen.items ?? []).filter((i) => i.required).map((i) => i.id));
 
 		test.describe(`${screen.id} ${screen.name}`, () => {
-			if (scaffolded) {
+			// A screen overlaid on another (`overlay_of`) shares its path, so the first state there is the other screen's.
+			if (scaffolded && !screen.overlay_of) {
 				test('serves the first state without ?state=', async ({ page }) => {
 					await page.goto(signedOut(screen, screen.path));
 					await expect(page.locator('html')).toHaveAttribute(
