@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.6] - 2026-12-21
+
+Fixes mock-screen E2E handling for overlay screens (`overlay_of`) with manifest reference validation across both `apps/web` and `apps/desktop-local` ([#344](https://github.com/theta-mynd/agent-ready-app-template/issues/344), [#355](https://github.com/theta-mynd/agent-ready-app-template/pull/355)), updates Bun, Cargo, AWS CDK, and GitHub Actions dependencies across the repository ([#345](https://github.com/theta-mynd/agent-ready-app-template/issues/345)–[#349](https://github.com/theta-mynd/agent-ready-app-template/issues/349), [#350](https://github.com/theta-mynd/agent-ready-app-template/pull/350)–[#354](https://github.com/theta-mynd/agent-ready-app-template/pull/354), [#317](https://github.com/theta-mynd/agent-ready-app-template/pull/317), [#324](https://github.com/theta-mynd/agent-ready-app-template/pull/324), [#330](https://github.com/theta-mynd/agent-ready-app-template/pull/330), [#335](https://github.com/theta-mynd/agent-ready-app-template/pull/335)), and updates the `LICENSE` copyright holder ([#306](https://github.com/theta-mynd/agent-ready-app-template/pull/306)).
+
+### Fixed
+
+- **Mock-Screen E2E Support & Validation for `overlay_of` Screens (`apps/web/`, `apps/desktop-local/`, [#344](https://github.com/theta-mynd/agent-ready-app-template/issues/344), [#355](https://github.com/theta-mynd/agent-ready-app-template/pull/355)):**
+  - Added optional `overlay_of?: string` to `MockScreen` (`apps/web/src/lib/server/mock.ts`, `apps/desktop-local/src/lib/mock.ts`) and guarded path-level checks (`serves the first state without ?state=` and unknown `?state=` 404/not-found) in `e2e/mock-screens.spec.ts` with `!screen.overlay_of` so overlay screens (dialogs, sheets) sharing an underlying screen's path still run per-state checks, screenshots, `/mock` index listing, and flag-off checks without false failures.
+  - Added `overlayErrors(screens)` (`e2e/mock-screens.overlay.ts`) and a `test:mock` assertion in both apps so `bun run test:mock` fails if `overlay_of` names a missing screen, another overlay (including self-references and chains), a screen at another path (ignoring query strings), or a `scaffolded: false` screen under a scaffolded overlay, backed by unit tests (`tests/mock-screens-overlay.test.ts`, `tests/server/mock.test.ts`, `tests/mock.test.ts`) and updated `README.md` documentation.
+
+### Changed
+
+- **Dependency & GitHub Actions Updates:**
+  - `apps/web` ([#346](https://github.com/theta-mynd/agent-ready-app-template/issues/346), [#354](https://github.com/theta-mynd/agent-ready-app-template/pull/354)): updated `@aws-sdk/client-ssm` (`^3.1179.0` → `^3.1186.0`), `@biomejs/biome` (`2.6.9` → `2.6.11`), `@fontsource-variable/geist` (`^5.3.0` → `^5.3.1`), `@sveltejs/vite-plugin-svelte` (`^7.3.1` → `^7.3.3`), and `better-auth` (`^1.7.29` → `^1.7.30`).
+  - `apps/desktop-local` ([#347](https://github.com/theta-mynd/agent-ready-app-template/issues/347), [#353](https://github.com/theta-mynd/agent-ready-app-template/pull/353)): updated `@inlang/paraglide-js` (`^3.2.2` → `^3.5.0`), `@lucide/svelte` (`^1.83.0` → `^1.88.0`), `@sveltejs/kit` (`^3.2.0` → `^3.5.1`), `bits-ui` (`^2.20.0` → `^2.24.0`), `svelte` (`^5.57.3` → `^5.60.2`), and Cargo crates (`serde` `1.0.230`, `serde_json` `1.0.157`, `tauri` `2.13.1`, `tauri-build` `2.8.1`, `tokio` `1.54.2`) with regenerated `resources/licenses.html`.
+  - `apps/api` ([#348](https://github.com/theta-mynd/agent-ready-app-template/issues/348), [#350](https://github.com/theta-mynd/agent-ready-app-template/pull/350)): updated Cargo crates (`chrono` `0.4.46`, `serde` `1.0.230`, `serde_json` `1.0.157`, `tokio` `1.54.2`, `tracing-subscriber` `0.3.24`) with regenerated `THIRD_PARTY_LICENSES.txt`.
+  - `apps/desktop` ([#349](https://github.com/theta-mynd/agent-ready-app-template/issues/349), [#352](https://github.com/theta-mynd/agent-ready-app-template/pull/352), [#324](https://github.com/theta-mynd/agent-ready-app-template/pull/324)): updated Cargo crates (`serde` `1.0.230`, `serde_json` `1.0.157`) with regenerated `resources/licenses.html`, and `@tauri-apps/cli` (`2.13.0` → `2.13.1`).
+  - `infra/aws/{light,standard}` ([#345](https://github.com/theta-mynd/agent-ready-app-template/issues/345), [#351](https://github.com/theta-mynd/agent-ready-app-template/pull/351)): updated `aws-cdk-lib` (`2.278.0` → `2.279.0`), `aws-cdk` (`2.1149.0` → `2.1150.0`), `@biomejs/biome` (`2.6.9` → `2.6.11`), and `@types/node` (`26.6.11` → `26.6.12`).
+  - GitHub Actions: updated SHA-pinned `dtolnay/rust-toolchain` ([#317](https://github.com/theta-mynd/agent-ready-app-template/pull/317)), `taiki-e/install-action` (`2.90.12` → `2.91.1`, [#330](https://github.com/theta-mynd/agent-ready-app-template/pull/330)), and `aws-actions/amazon-ecr-login` (`2.2.0` → `2.2.1`, [#335](https://github.com/theta-mynd/agent-ready-app-template/pull/335)).
+- **License Copyright Holder (`LICENSE`, [#306](https://github.com/theta-mynd/agent-ready-app-template/pull/306)):**
+  - Updated the `LICENSE` copyright line to `Copyright (c) 2026 agent-ready-app-template contributors`.
+
 ## [0.10.5] - 2026-12-06
 
 Adds a single-command Standard full-stack E2E runner (`bun run test:e2e:standard`) shared with CI ([#293](https://github.com/theta-mynd/agent-ready-app-template/issues/293), [#298](https://github.com/theta-mynd/agent-ready-app-template/pull/298)), makes Playwright E2E/mock runs detect stale or deleted `./build` inputs and require opt-in server reuse via `E2E_REUSE_SERVER=true` ([#294](https://github.com/theta-mynd/agent-ready-app-template/issues/294), [#299](https://github.com/theta-mynd/agent-ready-app-template/pull/299)), aligns Rust `cargo-nextest` JUnit reports (including `#[ignore]` tests) under `test-reports/` across `apps/api` and `apps/desktop-local` ([#295](https://github.com/theta-mynd/agent-ready-app-template/issues/295), [#300](https://github.com/theta-mynd/agent-ready-app-template/pull/300)), loads local `.env` files with shell precedence in `apps/api` (debug & integration tests, release-gated) and `apps/desktop-local` configs ([#296](https://github.com/theta-mynd/agent-ready-app-template/issues/296), [#301](https://github.com/theta-mynd/agent-ready-app-template/pull/301)), and fills local-run documentation gaps across READMEs and `AGENTS.md` ([#297](https://github.com/theta-mynd/agent-ready-app-template/issues/297), [#302](https://github.com/theta-mynd/agent-ready-app-template/pull/302)).
@@ -424,7 +446,8 @@ First public release establishing both **Light** (`<$10/month`, scale-to-zero) a
   - GitHub Actions workflows for Web App CI (check, unit tests, build, Playwright E2E, Docker), Rust API CI (fmt, clippy, RLS integration tests against PostgreSQL 18), Terraform Validate matrix, Gitleaks secret scanning, and keyless GCP deploys (`deploy-gcp.yml`, `deploy-gcp-standard.yml`).
   - Architecture diagrams (`docs/architecture/gcp/`), OKF v0.3 ADRs (`ADR-0001`, `ADR-0002`), synchronized Japanese documentation (`docs/jp/`), `.github/release.yml`, and repository release policy (`AGENTS.md §7`).
 
-[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.5...HEAD
+[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.6...HEAD
+[0.10.6]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.2...v0.10.3
