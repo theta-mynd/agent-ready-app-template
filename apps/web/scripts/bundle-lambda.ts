@@ -8,8 +8,16 @@
  * - `.lambda/package/build/`       `@sveltejs/adapter-node` build output (self-contained ESM)
  * - `.lambda/app.zip`              Uploadable deployment zip for S3 code bucket
  */
-import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync
+} from 'node:fs';
+import { join, relative } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const buildDir = join(root, 'build');
@@ -54,18 +62,42 @@ writeFileSync(
 	'utf8'
 );
 
-// -q: quiet, -r: recursive, -X: strip macOS extended attributes (._* / AppleDouble)
-const zipResult = Bun.spawnSync(['zip', '-qrX', zipPath, '.'], {
-	cwd: pkgDir,
-	stdout: 'inherit',
-	stderr: 'inherit'
-});
+function collectArchiveEntries(rootDir: string): Record<string, ReturnType<typeof Bun.file>> {
+	const paths: string[] = [];
 
-if (zipResult.exitCode !== 0) {
-	throw new Error(
-		`Failed to package ${zipPath} (zip exited with code ${zipResult.exitCode}). Ensure the 'zip' CLI is installed.`
-	);
+	const walk = (dir: string): void => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			// Skip macOS AppleDouble / extended attribute metadata files.
+			if (entry.name.startsWith('._')) {
+				continue;
+			}
+			const fullPath = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				walk(fullPath);
+			} else if (entry.isFile()) {
+				paths.push(fullPath);
+			}
+		}
+	};
+
+	walk(rootDir);
+
+	const entries: Record<string, ReturnType<typeof Bun.file>> = {};
+	const pairs = paths
+		.map((fullPath) => ({
+			archivePath: relative(rootDir, fullPath).replaceAll('\\', '/'),
+			fullPath
+		}))
+		.sort((a, b) => a.archivePath.localeCompare(b.archivePath));
+
+	for (const { archivePath, fullPath } of pairs) {
+		entries[archivePath] = Bun.file(fullPath);
+	}
+	return entries;
 }
+
+const archiveEntries = collectArchiveEntries(pkgDir);
+await Bun.Archive.write(zipPath, archiveEntries, { format: 'zip', compress: 'deflate' });
 
 const sizeMiB = (statSync(zipPath).size / 1024 / 1024).toFixed(2);
 console.log(`Packaged ${zipPath} (${sizeMiB} MiB)`);

@@ -8,7 +8,7 @@ Frontend and BFF application supporting both **Light** and **Standard** architec
 - **Data Loading & Mutations:** Prefer SvelteKit `load()` and form `actions` in `+page.server.ts`; reserve `+server.ts` API routes for health checks (`/api/health`), auth handlers (`/api/auth/*`), async jobs, or external webhooks
 - **Auth:** `better-auth` + Google OAuth 2.0 (Stateless encrypted JWE Cookie in Light GCP mode; PostgreSQL `auth` schema DB sessions in Standard mode; env-gated `bun:sqlite :memory:` email/password mode for local/E2E testing, switched to the PostgreSQL `auth` schema only by the opt-in Standard full-stack E2E run)
 - **Access Control:** `AUTH_ACCESS_MODE` (`allowlist` | `open`), `ALLOWED_EMAILS`, `ALLOWED_DOMAINS`
-- **Container:** Multi-stage `Dockerfile` targeting `oven/bun:1.4.5-distroless` (`USER nonroot`, `PORT=8080`)
+- **Container:** Multi-stage `Dockerfile` targeting `oven/bun:1.5.0-distroless` (`USER nonroot`, `PORT=8080`)
 
 ## BFF Server Layout (`src/lib/server/`)
 
