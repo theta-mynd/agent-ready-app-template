@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.7] - 2026-12-21
+
+Updates the pinned Bun toolchain to `1.5.0` across the repository and migrates AWS Light Lambda ZIP packaging from the external `zip` CLI to native `Bun.Archive` ([#358](https://github.com/theta-mynd/agent-ready-app-template/issues/358), [#359](https://github.com/theta-mynd/agent-ready-app-template/pull/359)).
+
+### Changed
+
+- **Bun `1.5.0` Toolchain Update (`.bun-version`, `apps/web/Dockerfile`, `apps/web/README.md`, [#358](https://github.com/theta-mynd/agent-ready-app-template/issues/358), [#359](https://github.com/theta-mynd/agent-ready-app-template/pull/359)):**
+  - Bumped pinned Bun toolchain from `1.4.5` to `1.5.0` across `.bun-version`, all four `apps/web/Dockerfile` stages (`oven/bun:1.5.0` / `oven/bun:1.5.0-distroless`), and `apps/web/README.md`.
+- **Native `Bun.Archive` Lambda ZIP Packaging (`apps/web/scripts/bundle-lambda.ts`, [#358](https://github.com/theta-mynd/agent-ready-app-template/issues/358), [#359](https://github.com/theta-mynd/agent-ready-app-template/pull/359)):**
+  - Replaced the external `zip -qrX` CLI invocation with `Bun.Archive.write(..., { format: 'zip', compress: 'deflate' })` so `bun run bundle:lambda` runs natively across Windows, macOS, and Linux without requiring an external `zip` binary.
+  - Added a fail-fast Bun `>= 1.5.0` version guard before clearing `.lambda/`, preserved symbolic link targets (`statSync`) and empty directory entries (matching `zip -r`), skipped macOS `._*` AppleDouble files, and rejected broken links, symlink loops (`realpathSync`), and unsupported file types.
+
 ## [0.10.6] - 2026-12-21
 
 Fixes mock-screen E2E handling for overlay screens (`overlay_of`) with manifest reference validation across both `apps/web` and `apps/desktop-local` ([#344](https://github.com/theta-mynd/agent-ready-app-template/issues/344), [#355](https://github.com/theta-mynd/agent-ready-app-template/pull/355)), updates Bun, Cargo, AWS CDK, and GitHub Actions dependencies across the repository ([#345](https://github.com/theta-mynd/agent-ready-app-template/issues/345)–[#349](https://github.com/theta-mynd/agent-ready-app-template/issues/349), [#350](https://github.com/theta-mynd/agent-ready-app-template/pull/350)–[#354](https://github.com/theta-mynd/agent-ready-app-template/pull/354), [#317](https://github.com/theta-mynd/agent-ready-app-template/pull/317), [#324](https://github.com/theta-mynd/agent-ready-app-template/pull/324), [#330](https://github.com/theta-mynd/agent-ready-app-template/pull/330), [#335](https://github.com/theta-mynd/agent-ready-app-template/pull/335)), and updates the `LICENSE` copyright holder ([#306](https://github.com/theta-mynd/agent-ready-app-template/pull/306)).
@@ -446,7 +458,8 @@ First public release establishing both **Light** (`<$10/month`, scale-to-zero) a
   - GitHub Actions workflows for Web App CI (check, unit tests, build, Playwright E2E, Docker), Rust API CI (fmt, clippy, RLS integration tests against PostgreSQL 18), Terraform Validate matrix, Gitleaks secret scanning, and keyless GCP deploys (`deploy-gcp.yml`, `deploy-gcp-standard.yml`).
   - Architecture diagrams (`docs/architecture/gcp/`), OKF v0.3 ADRs (`ADR-0001`, `ADR-0002`), synchronized Japanese documentation (`docs/jp/`), `.github/release.yml`, and repository release policy (`AGENTS.md §7`).
 
-[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.6...HEAD
+[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.7...HEAD
+[0.10.7]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.3...v0.10.4
