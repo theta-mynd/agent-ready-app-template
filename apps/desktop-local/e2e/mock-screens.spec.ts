@@ -8,6 +8,7 @@
 import path from 'node:path';
 import type { MockScreen } from '../src/lib/mock';
 import { expect, type Page, test } from './fixtures';
+import { overlayErrors } from './mock-screens.overlay';
 import {
 	MOCK_SHOTS_DIR,
 	MOCK_SIGNED_OUT_PARAM,
@@ -57,6 +58,11 @@ function screenshotPath(stateId: string, screenId: string, width: number): strin
 test.describe('mock screens (test:mock)', () => {
 	test.skip(!MOCK_ON, 'Runs with `bun run test:mock`');
 	test.use({ colorScheme: 'light' });
+
+	// A wrong `overlay_of` would drop the path-level checks below without a failure.
+	test('every overlay_of names the underlying screen at the same path', () => {
+		expect(overlayErrors(screens)).toEqual([]);
+	});
 
 	test('index lists every screen × state', async ({ page }) => {
 		await page.goto(INDEX_PATH);

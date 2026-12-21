@@ -6,6 +6,7 @@
 //   `missing` URL (an ID that does not exist) is 404.
 import path from 'node:path';
 import { type BrowserContext, expect, test } from './fixtures';
+import { overlayErrors } from './mock-screens.overlay';
 import {
 	MOCK_SESSION_FILE,
 	MOCK_SHOTS_DIR,
@@ -49,6 +50,11 @@ function screenshotPath(stateId: string, screenId: string, width: number): strin
 test.describe('mock screens (test:mock)', () => {
 	test.skip(!MOCK_ON, 'Runs with `bun run test:mock`');
 	test.use({ colorScheme: 'light' });
+
+	// A wrong `overlay_of` would drop the path-level checks below without a failure.
+	test('every overlay_of names the underlying screen at the same path', () => {
+		expect(overlayErrors(screens)).toEqual([]);
+	});
 
 	test.describe('index', () => {
 		test.use({ storageState: MOCK_SESSION_FILE });
