@@ -20,11 +20,68 @@ export interface StandardTodoItem {
 	updatedAt: string;
 }
 
+export const DEFAULT_API_CALL_TIMEOUT_MS = 10_000;
+export const DEFAULT_API_REQUEST_BUDGET_MS = 15_000;
+export const API_TIMEOUT_ERROR_MESSAGE = 'The API request timed out. Please try again later.';
+
+export interface ApiCallOptions {
+	timeoutMs?: number;
+	deadlineMs?: number;
+	signal?: AbortSignal;
+	nowMs?: () => number;
+	fetch?: typeof fetch;
+}
+
 export class ApiUnavailableError extends Error {
-	constructor(message: string) {
-		super(message);
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
 		this.name = 'ApiUnavailableError';
 	}
+}
+
+export function createRequestDeadline(
+	budgetMs = DEFAULT_API_REQUEST_BUDGET_MS,
+	nowMs: () => number = Date.now
+): number {
+	return nowMs() + budgetMs;
+}
+
+export function resolveRemainingTimeoutMs(options?: ApiCallOptions): number {
+	const rawPerCall = options?.timeoutMs ?? DEFAULT_API_CALL_TIMEOUT_MS;
+	const perCall = Math.floor(rawPerCall);
+	if (!Number.isFinite(perCall) || perCall <= 0) {
+		throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE);
+	}
+
+	if (options?.deadlineMs === undefined) {
+		return perCall;
+	}
+
+	const nowMs = (options.nowMs ?? Date.now)();
+	const remaining = Math.floor(options.deadlineMs - nowMs);
+	if (!Number.isFinite(remaining) || remaining <= 0) {
+		throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE);
+	}
+
+	return Math.min(perCall, remaining);
+}
+
+async function runApiCall<T>(call: () => Promise<T>): Promise<T> {
+	try {
+		return await call();
+	} catch (err) {
+		if (err instanceof ConnectError && err.code === Code.DeadlineExceeded) {
+			throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE, { cause: err });
+		}
+		throw err;
+	}
+}
+
+function buildCallOptions(timeoutMs: number, options?: ApiCallOptions) {
+	return {
+		timeoutMs,
+		...(options?.signal ? { signal: options.signal } : {})
+	};
 }
 
 function formatTimestamp(ts: Timestamp | undefined): string {
@@ -92,7 +149,7 @@ export function createApiAuthInterceptor(
 
 		const audience =
 			config.apiAudience || (config.apiBaseUrl.startsWith('https://') ? config.apiBaseUrl : '');
-		const idToken = await getGcpIdToken(audience);
+		const idToken = await getGcpIdToken(audience, req.signal ? { signal: req.signal } : undefined);
 		if (idToken) {
 			req.header.set('Authorization', `Bearer ${idToken}`);
 		}
@@ -104,13 +161,17 @@ export function createApiAuthInterceptor(
 export function createApiClients(
 	caller: ApiCaller,
 	tenantId?: string | null,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options: Pick<ApiCallOptions, 'timeoutMs' | 'fetch'> = {}
 ) {
 	const validated = requireApiConfig(config);
+	const defaultTimeoutMs = options.timeoutMs ?? DEFAULT_API_CALL_TIMEOUT_MS;
 	const transport = createConnectTransport({
 		baseUrl: validated.apiBaseUrl,
 		useBinaryFormat: false,
-		interceptors: [createApiAuthInterceptor(caller, tenantId, validated)]
+		defaultTimeoutMs,
+		interceptors: [createApiAuthInterceptor(caller, tenantId, validated)],
+		...(options.fetch ? { fetch: options.fetch } : {})
 	});
 
 	return {
@@ -122,12 +183,22 @@ export function createApiClients(
 export async function ensurePersonalTenant(
 	caller: ApiCaller,
 	displayName?: string,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<{ tenant: TenantSummary; created: boolean }> {
-	const { tenant } = createApiClients(caller, null, config);
-	const response = await tenant.ensurePersonalTenant({
-		displayName: displayName?.trim() || caller.name?.trim() || ''
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, null, config, {
+		timeoutMs,
+		fetch: options?.fetch
 	});
+	const response = await runApiCall(() =>
+		tenant.ensurePersonalTenant(
+			{
+				displayName: displayName?.trim() || caller.name?.trim() || ''
+			},
+			buildCallOptions(timeoutMs, options)
+		)
+	);
 	if (!response.tenant) {
 		throw new ApiUnavailableError('API did not return a personal tenant.');
 	}
@@ -139,21 +210,35 @@ export async function ensurePersonalTenant(
 
 export async function listTenants(
 	caller: ApiCaller,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<TenantSummary[]> {
-	const { tenant } = createApiClients(caller, null, config);
-	const response = await tenant.listTenants({});
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, null, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		tenant.listTenants({}, buildCallOptions(timeoutMs, options))
+	);
 	return response.tenants.map(mapTenant);
 }
 
 export async function getActiveTenant(
 	caller: ApiCaller,
 	preferredTenantId?: string | null,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<TenantSummary> {
+	const timeoutMs = resolveRemainingTimeoutMs(options);
 	const tenantId = preferredTenantId?.trim() || '';
-	const { tenant } = createApiClients(caller, tenantId || null, config);
-	const response = await tenant.getActiveTenant({ tenantId });
+	const { tenant } = createApiClients(caller, tenantId || null, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		tenant.getActiveTenant({ tenantId }, buildCallOptions(timeoutMs, options))
+	);
 	if (!response.tenant) {
 		throw new ApiUnavailableError('API did not return an active tenant.');
 	}
@@ -163,14 +248,18 @@ export async function getActiveTenant(
 export async function resolveActiveTenantContext(
 	caller: ApiCaller,
 	preferredTenantId?: string | null,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<ActiveTenantContext> {
+	const deadlineMs =
+		options?.deadlineMs ?? createRequestDeadline(DEFAULT_API_REQUEST_BUDGET_MS, options?.nowMs);
+	const sharedOptions: ApiCallOptions = { ...options, deadlineMs };
 	const trimmedPreferred = preferredTenantId?.trim() || '';
 	let activeTenant: TenantSummary;
 
 	if (trimmedPreferred) {
 		try {
-			activeTenant = await getActiveTenant(caller, trimmedPreferred, config);
+			activeTenant = await getActiveTenant(caller, trimmedPreferred, config, sharedOptions);
 		} catch (err) {
 			if (
 				err instanceof ConnectError &&
@@ -178,18 +267,28 @@ export async function resolveActiveTenantContext(
 					err.code === Code.PermissionDenied ||
 					err.code === Code.InvalidArgument)
 			) {
-				const ensured = await ensurePersonalTenant(caller, caller.name ?? undefined, config);
+				const ensured = await ensurePersonalTenant(
+					caller,
+					caller.name ?? undefined,
+					config,
+					sharedOptions
+				);
 				activeTenant = ensured.tenant;
 			} else {
 				throw err;
 			}
 		}
 	} else {
-		const ensured = await ensurePersonalTenant(caller, caller.name ?? undefined, config);
+		const ensured = await ensurePersonalTenant(
+			caller,
+			caller.name ?? undefined,
+			config,
+			sharedOptions
+		);
 		activeTenant = ensured.tenant;
 	}
 
-	const tenants = await listTenants(caller, config);
+	const tenants = await listTenants(caller, config, sharedOptions);
 	const mergedTenants =
 		tenants.length > 0 && tenants.some((t) => t.id === activeTenant.id)
 			? tenants
@@ -205,10 +304,17 @@ export async function listApiTodos(
 	caller: ApiCaller,
 	tenantId: string,
 	pageSize = 50,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<StandardTodoItem[]> {
-	const { todo } = createApiClients(caller, tenantId, config);
-	const response = await todo.listTodos({ tenantId, pageSize });
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { todo } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		todo.listTodos({ tenantId, pageSize }, buildCallOptions(timeoutMs, options))
+	);
 	return response.todos.map(mapTodo);
 }
 
@@ -216,10 +322,17 @@ export async function createApiTodo(
 	caller: ApiCaller,
 	tenantId: string,
 	title: string,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<StandardTodoItem> {
-	const { todo } = createApiClients(caller, tenantId, config);
-	const response = await todo.createTodo({ tenantId, title });
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { todo } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		todo.createTodo({ tenantId, title }, buildCallOptions(timeoutMs, options))
+	);
 	if (!response.todo) {
 		throw new ApiUnavailableError('API did not return the created task.');
 	}
@@ -231,10 +344,17 @@ export async function updateApiTodo(
 	tenantId: string,
 	id: string,
 	title: string,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<StandardTodoItem> {
-	const { todo } = createApiClients(caller, tenantId, config);
-	const response = await todo.updateTodo({ tenantId, id, title });
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { todo } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		todo.updateTodo({ tenantId, id, title }, buildCallOptions(timeoutMs, options))
+	);
 	if (!response.todo) {
 		throw new ApiUnavailableError('API did not return the updated task.');
 	}
@@ -246,10 +366,17 @@ export async function toggleApiTodo(
 	tenantId: string,
 	id: string,
 	completed: boolean,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<StandardTodoItem> {
-	const { todo } = createApiClients(caller, tenantId, config);
-	const response = await todo.toggleTodo({ tenantId, id, completed });
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { todo } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		todo.toggleTodo({ tenantId, id, completed }, buildCallOptions(timeoutMs, options))
+	);
 	if (!response.todo) {
 		throw new ApiUnavailableError('API did not return the updated task.');
 	}
@@ -260,8 +387,13 @@ export async function deleteApiTodo(
 	caller: ApiCaller,
 	tenantId: string,
 	id: string,
-	config: ServerConfig = getServerConfig()
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
 ): Promise<void> {
-	const { todo } = createApiClients(caller, tenantId, config);
-	await todo.deleteTodo({ tenantId, id });
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { todo } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	await runApiCall(() => todo.deleteTodo({ tenantId, id }, buildCallOptions(timeoutMs, options)));
 }

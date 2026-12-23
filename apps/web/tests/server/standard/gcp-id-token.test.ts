@@ -94,4 +94,24 @@ describe('gcp-id-token', () => {
 			})
 		).rejects.toThrow('HTTP 403');
 	});
+
+	it('forwards AbortSignal to fetchImpl when provided', async () => {
+		const controller = new AbortController();
+		const token = makeFakeJwt(Math.floor(Date.now() / 1000) + 3600);
+		const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(token));
+
+		const result = await getGcpIdToken('https://agent-ready-api-xyz.a.run.app', {
+			fetchImpl: fetchMock,
+			envVars: {},
+			signal: controller.signal
+		});
+
+		expect(result).toBe(token);
+		expect(fetchMock).toHaveBeenCalledWith(
+			expect.stringContaining('audience=https%3A%2F%2Fagent-ready-api-xyz.a.run.app'),
+			expect.objectContaining({
+				signal: controller.signal
+			})
+		);
+	});
 });
