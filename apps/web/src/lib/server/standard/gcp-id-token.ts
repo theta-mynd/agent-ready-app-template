@@ -13,6 +13,7 @@ export interface GcpIdTokenOptions {
 	fetchImpl?: typeof fetch;
 	nowMs?: () => number;
 	envVars?: Record<string, string | undefined>;
+	signal?: AbortSignal;
 }
 
 const tokenCache = new Map<string, CachedIdToken>();
@@ -81,7 +82,8 @@ export async function getGcpIdToken(
 		method: 'GET',
 		headers: {
 			'Metadata-Flavor': 'Google'
-		}
+		},
+		...(options.signal ? { signal: options.signal } : {})
 	});
 
 	if (!response.ok) {

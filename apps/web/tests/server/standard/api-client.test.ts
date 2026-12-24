@@ -1,14 +1,34 @@
+import { createServer, type Socket } from 'node:net';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '#lib/server/env.js';
 import { verifyInternalUserToken } from '#lib/server/standard/internal-jwt.js';
 
-const getGcpIdTokenMock = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
+const getGcpIdTokenMock = vi.hoisted(() =>
+	vi.fn<(audience: string, options?: { signal?: AbortSignal }) => Promise<string | null>>()
+);
 
 vi.mock('#lib/server/standard/gcp-id-token.js', () => ({
 	getGcpIdToken: getGcpIdTokenMock
 }));
 
-import { createApiAuthInterceptor } from '#lib/server/standard/api-client.js';
+import {
+	API_TIMEOUT_ERROR_MESSAGE,
+	ApiUnavailableError,
+	createApiAuthInterceptor,
+	createApiClients,
+	createApiTodo,
+	createRequestDeadline,
+	DEFAULT_API_CALL_TIMEOUT_MS,
+	DEFAULT_API_REQUEST_BUDGET_MS,
+	deleteApiTodo,
+	getActiveTenant,
+	listApiTodos,
+	resolveActiveTenantContext,
+	resolveRemainingTimeoutMs,
+	toggleApiTodo,
+	updateApiTodo
+} from '#lib/server/standard/api-client.js';
 
 function makeStandardConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
 	return {
@@ -89,5 +109,348 @@ describe('createApiAuthInterceptor', () => {
 
 		expect(headers.get('Authorization')).toBeNull();
 		expect(headers.get('x-app-user-token')).toBeTruthy();
+	});
+
+	it('forwards req.signal to getGcpIdToken when present', async () => {
+		getGcpIdTokenMock.mockResolvedValueOnce('gcp-oidc-token-signal');
+		const controller = new AbortController();
+		const config = makeStandardConfig();
+		const interceptor = createApiAuthInterceptor(
+			{ id: 'user-7', email: 'dev@example.com' },
+			null,
+			config
+		);
+
+		const headers = new Headers();
+		const next = vi.fn(async (req: unknown) => req);
+		await interceptor(next as never)({ header: headers, signal: controller.signal } as never);
+
+		expect(getGcpIdTokenMock).toHaveBeenCalledWith(config.apiAudience, {
+			signal: controller.signal
+		});
+	});
+});
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json' }
+	});
+}
+
+function makeTenantJson(id: string, name: string) {
+	return {
+		id,
+		name,
+		slug: id,
+		role: 'TENANT_ROLE_OWNER',
+		isPersonal: true,
+		createdAt: '2026-01-01T00:00:00.000Z'
+	};
+}
+
+function asFetch(
+	fn: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+): typeof fetch {
+	return fn as typeof fetch;
+}
+
+function makeHangingFetch(): typeof fetch {
+	return asFetch(
+		(_input, init) =>
+			new Promise<Response>((_resolve, reject) => {
+				const signal = init?.signal;
+				if (signal?.aborted) {
+					reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+					return;
+				}
+				signal?.addEventListener(
+					'abort',
+					() => {
+						reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+					},
+					{ once: true }
+				);
+			})
+	);
+}
+
+async function withHangingTcpServer(run: (baseUrl: string) => Promise<void>): Promise<void> {
+	const sockets = new Set<Socket>();
+	const server = createServer((socket) => {
+		sockets.add(socket);
+		socket.on('close', () => sockets.delete(socket));
+		// Accept TCP connection and intentionally never respond.
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once('error', reject);
+		server.listen(0, '127.0.0.1', () => resolve());
+	});
+	const address = server.address();
+	if (!address || typeof address === 'string') {
+		server.close();
+		throw new Error('Failed to resolve hanging TCP server port');
+	}
+	try {
+		await run(`http://127.0.0.1:${address.port}`);
+	} finally {
+		for (const socket of sockets) {
+			socket.destroy();
+		}
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+}
+
+describe('API deadlines and request budgets', () => {
+	const caller = { id: 'user-7', email: 'dev@example.com', name: 'Dev User' };
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		getGcpIdTokenMock.mockResolvedValue(null);
+	});
+
+	it('caps timeoutMs to per-call default and remaining request deadline', () => {
+		expect(resolveRemainingTimeoutMs()).toBe(DEFAULT_API_CALL_TIMEOUT_MS);
+		expect(resolveRemainingTimeoutMs({ timeoutMs: 2_500 })).toBe(2_500);
+		expect(
+			resolveRemainingTimeoutMs({
+				timeoutMs: 10_000,
+				deadlineMs: 13_000,
+				nowMs: () => 10_000
+			})
+		).toBe(3_000);
+		expect(
+			resolveRemainingTimeoutMs({
+				timeoutMs: 2_000,
+				deadlineMs: 13_000,
+				nowMs: () => 10_000
+			})
+		).toBe(2_000);
+		expect(createRequestDeadline(5_000, () => 1_000)).toBe(6_000);
+	});
+
+	it('throws ApiUnavailableError immediately when timeoutMs or remaining budget is exhausted', () => {
+		for (const opts of [
+			{ timeoutMs: 0 },
+			{ timeoutMs: -100 },
+			{ timeoutMs: Number.NaN },
+			{ deadlineMs: 1_000, nowMs: () => 1_000 },
+			{ deadlineMs: 900, nowMs: () => 1_000 }
+		]) {
+			expect(() => resolveRemainingTimeoutMs(opts)).toThrowError(ApiUnavailableError);
+			expect(() => resolveRemainingTimeoutMs(opts)).toThrowError(API_TIMEOUT_ERROR_MESSAGE);
+		}
+	});
+
+	it('carries a cause when no RPC is started, so formatError can log the reason', () => {
+		const causeOf = (opts: Parameters<typeof resolveRemainingTimeoutMs>[0]) => {
+			try {
+				resolveRemainingTimeoutMs(opts);
+			} catch (err) {
+				return (err as ApiUnavailableError).cause;
+			}
+			return undefined;
+		};
+
+		expect(causeOf({ deadlineMs: 900, nowMs: () => 1_000 })).toMatchObject({
+			message: expect.stringContaining('budget')
+		});
+		expect(causeOf({ timeoutMs: 0 })).toMatchObject({
+			message: expect.stringContaining('timeoutMs')
+		});
+	});
+
+	it('sets defaultTimeoutMs in createApiClients so stalled calls fail with DeadlineExceeded', async () => {
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const { tenant } = createApiClients(caller, null, config, {
+			timeoutMs: 40,
+			fetch: makeHangingFetch()
+		});
+
+		const started = Date.now();
+		await expect(tenant.getActiveTenant({ tenantId: '' })).rejects.toMatchObject({
+			name: 'ConnectError',
+			code: Code.DeadlineExceeded
+		});
+		expect(Date.now() - started).toBeLessThan(1_000);
+	});
+
+	it('aborts getActiveTenant and resolveActiveTenantContext against a hanging TCP server', async () => {
+		await withHangingTcpServer(async (baseUrl) => {
+			const config = makeStandardConfig({
+				apiBaseUrl: baseUrl,
+				apiAudience: ''
+			});
+
+			const singleStart = Date.now();
+			let singleErr: unknown;
+			try {
+				await getActiveTenant(caller, 'tenant-1', config, { timeoutMs: 120 });
+			} catch (err) {
+				singleErr = err;
+			}
+			expect(singleErr).toBeInstanceOf(ApiUnavailableError);
+			expect((singleErr as ApiUnavailableError).message).toBe(API_TIMEOUT_ERROR_MESSAGE);
+			expect((singleErr as ApiUnavailableError).cause).toBeInstanceOf(ConnectError);
+			expect(((singleErr as ApiUnavailableError).cause as ConnectError).code).toBe(
+				Code.DeadlineExceeded
+			);
+			expect(Date.now() - singleStart).toBeLessThan(1_500);
+
+			const ctxStart = Date.now();
+			await expect(
+				resolveActiveTenantContext(caller, 'tenant-1', config, {
+					timeoutMs: 120,
+					deadlineMs: createRequestDeadline(200)
+				})
+			).rejects.toMatchObject({
+				name: 'ApiUnavailableError',
+				message: API_TIMEOUT_ERROR_MESSAGE
+			});
+			expect(Date.now() - ctxStart).toBeLessThan(1_500);
+		});
+	});
+
+	it('propagates shrinking Connect-Timeout-Ms across sequential calls in resolveActiveTenantContext', async () => {
+		let now = 100_000;
+		const seen: Array<{ url: string; timeoutHeader: string | null }> = [];
+		const fetchMock = asFetch(async (input, init) => {
+			const url = String(input);
+			const headers = new Headers(init?.headers);
+			seen.push({ url, timeoutHeader: headers.get('Connect-Timeout-Ms') });
+
+			if (url.endsWith('/GetActiveTenant')) {
+				now += 4_000;
+				return makeJsonResponse({ code: 'not_found', message: 'tenant not found' }, 404);
+			}
+			if (url.endsWith('/EnsurePersonalTenant')) {
+				now += 5_000;
+				return makeJsonResponse({
+					tenant: makeTenantJson('t-personal', 'Personal'),
+					created: true
+				});
+			}
+			if (url.endsWith('/ListTenants')) {
+				return makeJsonResponse({
+					tenants: [makeTenantJson('t-personal', 'Personal')]
+				});
+			}
+			throw new Error(`Unexpected URL: ${url}`);
+		});
+
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const context = await resolveActiveTenantContext(caller, 'missing-tenant', config, {
+			nowMs: () => now,
+			fetch: fetchMock
+		});
+
+		expect(context.activeTenant.id).toBe('t-personal');
+		expect(seen).toHaveLength(3);
+		expect(DEFAULT_API_REQUEST_BUDGET_MS).toBe(15_000);
+		// Call 1: min(10s per-call cap, 15s budget) = 10000
+		// Call 2: min(10s per-call cap, 15s - 4s = 11s remaining) = 10000
+		// Call 3: min(10s per-call cap, 15s - 9s = 6s remaining) = 6000
+		expect(seen.map((s) => Number(s.timeoutHeader))).toEqual([10_000, 10_000, 6_000]);
+	});
+
+	it('skips subsequent RPCs when the shared request budget is exhausted', async () => {
+		let now = 50_000;
+		const calledUrls: string[] = [];
+		const fetchMock = asFetch(async (input) => {
+			const url = String(input);
+			calledUrls.push(url);
+			if (url.endsWith('/GetActiveTenant')) {
+				now += 8_000;
+				return makeJsonResponse({ code: 'not_found', message: 'missing' }, 404);
+			}
+			if (url.endsWith('/EnsurePersonalTenant')) {
+				now += 7_000;
+				return makeJsonResponse({
+					tenant: makeTenantJson('t-personal', 'Personal'),
+					created: true
+				});
+			}
+			throw new Error(`Unexpected call after budget exhaustion: ${url}`);
+		});
+
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+
+		await expect(
+			resolveActiveTenantContext(caller, 'missing-tenant', config, {
+				nowMs: () => now,
+				fetch: fetchMock
+			})
+		).rejects.toMatchObject({
+			name: 'ApiUnavailableError',
+			message: API_TIMEOUT_ERROR_MESSAGE
+		});
+
+		expect(calledUrls).toHaveLength(2);
+		expect(calledUrls.some((url) => url.endsWith('/ListTenants'))).toBe(false);
+	});
+
+	it('does not fall back to ensurePersonalTenant when getActiveTenant times out', async () => {
+		const calledUrls: string[] = [];
+		const fetchMock = asFetch(async (input) => {
+			calledUrls.push(String(input));
+			return makeJsonResponse({ code: 'deadline_exceeded', message: 'timed out' }, 408);
+		});
+
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+
+		await expect(
+			resolveActiveTenantContext(caller, 'tenant-1', config, { fetch: fetchMock })
+		).rejects.toMatchObject({
+			name: 'ApiUnavailableError',
+			message: API_TIMEOUT_ERROR_MESSAGE
+		});
+
+		expect(calledUrls).toHaveLength(1);
+		expect(calledUrls[0]).toMatch(/\/GetActiveTenant$/);
+	});
+
+	it('maps Code.DeadlineExceeded to ApiUnavailableError across all Todo RPC wrappers', async () => {
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const timeoutFetch = asFetch(async () =>
+			makeJsonResponse({ code: 'deadline_exceeded', message: 'timed out' }, 408)
+		);
+
+		const calls = [
+			() => listApiTodos(caller, 't-1', 50, config, { fetch: timeoutFetch }),
+			() => createApiTodo(caller, 't-1', 'Title', config, { fetch: timeoutFetch }),
+			() => updateApiTodo(caller, 't-1', 'todo-1', 'Updated', config, { fetch: timeoutFetch }),
+			() => toggleApiTodo(caller, 't-1', 'todo-1', true, config, { fetch: timeoutFetch }),
+			() => deleteApiTodo(caller, 't-1', 'todo-1', config, { fetch: timeoutFetch })
+		];
+
+		for (const call of calls) {
+			let caught: unknown;
+			try {
+				await call();
+			} catch (err) {
+				caught = err;
+			}
+			expect(caught).toBeInstanceOf(ApiUnavailableError);
+			expect((caught as ApiUnavailableError).message).toBe(API_TIMEOUT_ERROR_MESSAGE);
+			expect((caught as ApiUnavailableError).cause).toBeInstanceOf(ConnectError);
+			expect(((caught as ApiUnavailableError).cause as ConnectError).code).toBe(
+				Code.DeadlineExceeded
+			);
+		}
 	});
 });

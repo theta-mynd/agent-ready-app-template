@@ -9,8 +9,11 @@ import {
 	UNCONFIGURED_LIGHT_DATASTORE
 } from '../types.js';
 import {
+	API_TIMEOUT_ERROR_MESSAGE,
+	type ApiCallOptions,
 	ApiUnavailableError,
 	createApiTodo,
+	createRequestDeadline,
 	deleteApiTodo,
 	getActiveTenant,
 	listApiTodos,
@@ -27,9 +30,15 @@ function isLocalApiUrl(url: string): boolean {
 async function resolveMutationTenantId(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
-	config: ServerConfig
+	config: ServerConfig,
+	options?: ApiCallOptions
 ): Promise<string> {
-	const { activeTenant } = await resolveActiveTenantContext(user, preferredTenantId, config);
+	const { activeTenant } = await resolveActiveTenantContext(
+		user,
+		preferredTenantId,
+		config,
+		options
+	);
 	return activeTenant.id;
 }
 
@@ -73,10 +82,18 @@ export const standardBackend: BackendAdapter = {
 			return null;
 		}
 		try {
-			const context = await resolveActiveTenantContext(user, preferredTenantId, config);
+			const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+			const context = await resolveActiveTenantContext(
+				user,
+				preferredTenantId,
+				config,
+				callOptions
+			);
 			return context.activeTenant;
-		} catch {
-			// Allow shell layout to render even if the backend API is temporarily unavailable.
+		} catch (err) {
+			// Allow shell layout to render even if the backend API is temporarily unavailable. Pages
+			// that load no other API data show no error, so this log is the only trace of a stall.
+			console.error('[api] active tenant unavailable:', err);
 			return null;
 		}
 	},
@@ -99,12 +116,14 @@ export const standardBackend: BackendAdapter = {
 		}
 
 		try {
+			const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
 			const { activeTenant, tenants } = await resolveActiveTenantContext(
 				user,
 				preferredTenantId,
-				config
+				config,
+				callOptions
 			);
-			const todos = await listApiTodos(user, activeTenant.id, 50, config);
+			const todos = await listApiTodos(user, activeTenant.id, 50, config, callOptions);
 			return {
 				architecture: 'standard',
 				firestore: UNCONFIGURED_LIGHT_DATASTORE,
@@ -133,8 +152,9 @@ export const standardBackend: BackendAdapter = {
 		preferredTenantId: string | null | undefined,
 		config: ServerConfig
 	): Promise<TodoItem> {
-		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config);
-		return createApiTodo(user, tenantId, title, config);
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		return createApiTodo(user, tenantId, title, config, callOptions);
 	},
 
 	async toggleTodo(
@@ -144,8 +164,9 @@ export const standardBackend: BackendAdapter = {
 		preferredTenantId: string | null | undefined,
 		config: ServerConfig
 	): Promise<void> {
-		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config);
-		await toggleApiTodo(user, tenantId, id, completed, config);
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		await toggleApiTodo(user, tenantId, id, completed, config, callOptions);
 	},
 
 	async updateTodoTitle(
@@ -155,8 +176,9 @@ export const standardBackend: BackendAdapter = {
 		preferredTenantId: string | null | undefined,
 		config: ServerConfig
 	): Promise<void> {
-		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config);
-		await updateApiTodo(user, tenantId, id, title, config);
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		await updateApiTodo(user, tenantId, id, title, config, callOptions);
 	},
 
 	async deleteTodo(
@@ -165,8 +187,9 @@ export const standardBackend: BackendAdapter = {
 		preferredTenantId: string | null | undefined,
 		config: ServerConfig
 	): Promise<void> {
-		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config);
-		await deleteApiTodo(user, tenantId, id, config);
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		await deleteApiTodo(user, tenantId, id, config, callOptions);
 	},
 
 	async verifyTenantSwitch(
@@ -174,12 +197,20 @@ export const standardBackend: BackendAdapter = {
 		tenantId: string,
 		config: ServerConfig
 	): Promise<TenantSummary> {
-		return getActiveTenant(user, tenantId, config);
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		return getActiveTenant(user, tenantId, config, callOptions);
 	},
 
 	formatError(err: unknown, config: ServerConfig): string {
 		if (err instanceof ApiUnavailableError) {
+			if (err.cause !== undefined) {
+				console.error('[api] unavailable:', err.cause);
+			}
 			return err.message;
+		}
+		if (err instanceof ConnectError && err.code === Code.DeadlineExceeded) {
+			console.error('[api] request timed out:', err);
+			return API_TIMEOUT_ERROR_MESSAGE;
 		}
 		if (err instanceof ConnectError && err.code === Code.PermissionDenied) {
 			return 'You do not have permission to access the selected tenant.';
