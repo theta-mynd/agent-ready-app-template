@@ -50,7 +50,9 @@ export function resolveRemainingTimeoutMs(options?: ApiCallOptions): number {
 	const rawPerCall = options?.timeoutMs ?? DEFAULT_API_CALL_TIMEOUT_MS;
 	const perCall = Math.floor(rawPerCall);
 	if (!Number.isFinite(perCall) || perCall <= 0) {
-		throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE);
+		throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE, {
+			cause: new Error(`RPC not started: invalid timeoutMs (${rawPerCall}).`)
+		});
 	}
 
 	if (options?.deadlineMs === undefined) {
@@ -60,7 +62,9 @@ export function resolveRemainingTimeoutMs(options?: ApiCallOptions): number {
 	const nowMs = (options.nowMs ?? Date.now)();
 	const remaining = Math.floor(options.deadlineMs - nowMs);
 	if (!Number.isFinite(remaining) || remaining <= 0) {
-		throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE);
+		throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE, {
+			cause: new Error(`RPC not started: request budget exhausted (${remaining} ms remaining).`)
+		});
 	}
 
 	return Math.min(perCall, remaining);

@@ -86,6 +86,8 @@ describe('standardBackend deadlines and error mapping', () => {
 			})
 		);
 
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
 		const result = await standardBackend.resolveOptionalActiveTenant(
 			user,
 			'tenant-1',
@@ -93,6 +95,15 @@ describe('standardBackend deadlines and error mapping', () => {
 		);
 
 		expect(result).toBeNull();
+		// The shell renders without a tenant and shows no error, so the log is the only trace.
+		expect(errorSpy).toHaveBeenCalledWith(
+			'[api] active tenant unavailable:',
+			expect.objectContaining({
+				name: 'ApiUnavailableError',
+				cause: expect.objectContaining({ code: Code.DeadlineExceeded })
+			})
+		);
+		errorSpy.mockRestore();
 		expect(apiClientMocks.resolveActiveTenantContext).toHaveBeenCalledWith(
 			user,
 			'tenant-1',

@@ -242,6 +242,24 @@ describe('API deadlines and request budgets', () => {
 		}
 	});
 
+	it('carries a cause when no RPC is started, so formatError can log the reason', () => {
+		const causeOf = (opts: Parameters<typeof resolveRemainingTimeoutMs>[0]) => {
+			try {
+				resolveRemainingTimeoutMs(opts);
+			} catch (err) {
+				return (err as ApiUnavailableError).cause;
+			}
+			return undefined;
+		};
+
+		expect(causeOf({ deadlineMs: 900, nowMs: () => 1_000 })).toMatchObject({
+			message: expect.stringContaining('budget')
+		});
+		expect(causeOf({ timeoutMs: 0 })).toMatchObject({
+			message: expect.stringContaining('timeoutMs')
+		});
+	});
+
 	it('sets defaultTimeoutMs in createApiClients so stalled calls fail with DeadlineExceeded', async () => {
 		const config = makeStandardConfig({
 			apiBaseUrl: 'http://localhost:8081',

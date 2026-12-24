@@ -1,5 +1,8 @@
 # Directory Update Log
 
+## 2026-12-24
+* **Update**: Aligned the Aurora `0 ACU` wake-up note in [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)) with the implemented `apps/api` pool and `apps/web` RPC timeouts ([Issue #363](https://github.com/theta-mynd/agent-ready-app-template/issues/363)).
+
 ## 2026-12-02
 * **Update**: Added the standalone local desktop architecture diagram ([desktop-local/desktop-local-architecture.drawio.svg](../architecture/desktop-local/desktop-local-architecture.drawio.svg) and editable source `.drawio`), registered it in [index.md](index.md) and the architecture catalogs (`docs/architecture/README.md` / `docs/ja/architecture/README.md`), and linked it from [ADR-0007: Standalone Local Desktop Architecture](0007-desktop-local-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0007-desktop-local-architecture.md](../ja/adr/0007-desktop-local-architecture.md)) ([Issue #233](https://github.com/theta-mynd/agent-ready-app-template/issues/233)).
 * **Update**: Documented the external REST API CRUD sample (`/pets`, Swagger Petstore v3 via async Rust `reqwest` behind the swappable `PetApiClient` trait, keeping WebView `connect-src` free of external origins and all automated tests offline) in [ADR-0007: Standalone Local Desktop Architecture](0007-desktop-local-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0007-desktop-local-architecture.md](../ja/adr/0007-desktop-local-architecture.md)) ([Issue #231](https://github.com/theta-mynd/agent-ready-app-template/issues/231)).

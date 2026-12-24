@@ -90,8 +90,10 @@ export const standardBackend: BackendAdapter = {
 				callOptions
 			);
 			return context.activeTenant;
-		} catch {
-			// Allow shell layout to render even if the backend API is temporarily unavailable.
+		} catch (err) {
+			// Allow shell layout to render even if the backend API is temporarily unavailable. Pages
+			// that load no other API data show no error, so this log is the only trace of a stall.
+			console.error('[api] active tenant unavailable:', err);
 			return null;
 		}
 	},
