@@ -5,6 +5,9 @@ export const DEFAULT_AUTH_DB_CONNECTION_TIMEOUT_MS = 10_000;
 export const DEFAULT_AUTH_DB_STATEMENT_TIMEOUT_MS = 5_000;
 export const DEFAULT_AUTH_DB_QUERY_TIMEOUT_MS = 8_000;
 
+/** pg sets no error code when `query_timeout` expires, so the message is the only way to recognize it. */
+const PG_QUERY_TIMEOUT_MESSAGE = 'Query read timeout';
+
 export interface AuthDbPoolOptions {
 	connectionTimeoutMillis?: number;
 	statementTimeoutMs?: number;
@@ -55,8 +58,28 @@ export async function createStandardAuthSessionStore(
 		DEFAULT_AUTH_DB_QUERY_TIMEOUT_MS
 	);
 
-	const { Pool: PgPool } = await import('pg');
+	const { Client: PgClient, Pool: PgPool } = await import('pg');
+
+	// When `query_timeout` expires, pg rejects the query but leaves it running on the connection. Kysely
+	// (Better Auth's driver) then releases that client without an error, so the pool would keep handing
+	// out the stalled connection and every later query would time out too. Closing the client makes the
+	// pool drop it and open a new connection.
+	class AuthDbClient extends PgClient {
+		// biome-ignore lint/suspicious/noExplicitAny: forwards every pg `query` overload unchanged.
+		override query(...args: any[]): any {
+			const result = Reflect.apply(super.query, this, args);
+			if (!(result instanceof Promise)) return result;
+			return result.catch((err: unknown) => {
+				if (err instanceof Error && err.message === PG_QUERY_TIMEOUT_MESSAGE) {
+					void this.end();
+				}
+				throw err;
+			});
+		}
+	}
+
 	const pool = new PgPool({
+		Client: AuthDbClient,
 		connectionString: config.authDatabaseUrl,
 		max: 5,
 		options: '-c search_path=auth',

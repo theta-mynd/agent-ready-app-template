@@ -26,8 +26,8 @@ x-adr-status: "accepted"
 x-adr-deciders:
   - "human:theta"
 generated:
-  by: "antigravity/gemini-4"
-  at: "2026-12-24T12:57:00+09:00"
+  by: "claude-code/claude-opus-5-6"
+  at: "2026-12-24T14:20:00+09:00"
 verified:
   - by: "human:theta"
     at: "2026-11-29T20:41:00+09:00"
@@ -154,7 +154,7 @@ sources:
 
 - **Always-on VPC/ALB/Fargate fixed costs in `dev`:** Even with Aurora Serverless v2 auto-paused at `0 ACU`, NAT Gateway (`~$45/mo`), Internal ALB (`~$18/mo`), and two minimal Fargate tasks (`~$18/mo`) accrue hourly charges.
   - **Pause compute when idle:** Set ECS services to `desiredCount = 0` (`-c desiredCount=0`) during inactive stretches, or run `cdk destroy` in reverse stack order (`Service -> Auth -> Edge -> Data -> Network`) for disposable verification environments.
-- **Aurora Serverless v2 `0 ACU` wake-up latency (`dev`):** Resuming from auto-pause takes `~12–16 seconds`. The template's `apps/web` auth DB pool timeouts (`10s` connect / `5s` statement / `8s` query, `src/lib/server/standard/auth-db.ts`), `apps/api` DB pool acquire timeout (`10s`, `src/main.rs`), and `apps/web` RPC timeout (`10s` per call within a `15s` budget per backend operation, `src/lib/server/standard/api-client.ts`) are shorter than that, so the first request after 5+ minutes of inactivity can fail while the second succeeds. Either adjust dev timeouts/retry accordingly (keep total worst-case latency below the CloudFront origin response timeout, `30s` by default) or raise `minAcu: 0.5` when instant wake-up is required.
+- **Aurora Serverless v2 `0 ACU` wake-up latency (`dev`):** Resuming from auto-pause takes `~12–16 seconds`. The template's `apps/web` auth DB pool timeouts (`10s` connect / `5s` statement / `8s` query, `src/lib/server/standard/auth-db.ts`), `apps/api` DB pool acquire timeout (`10s`, `src/main.rs`), and `apps/web` RPC timeout (`10s` per call within a `15s` budget per backend operation, `src/lib/server/standard/api-client.ts`) are shorter than that, so the first request after 5+ minutes of inactivity can fail while the second succeeds. These limits apply per step, not per request: a session lookup runs at least two auth DB queries before the RPC budget starts, so several slow steps in a row can add up to more than the CloudFront origin response timeout (`30s` by default). Either adjust dev timeouts/retry accordingly (keep the total below that timeout) or raise `minAcu: 0.5` when instant wake-up is required.
 - **Avoiding AWS Private CA (`$400/month`):** ECS Service Connect TLS encryption requires AWS Private CA (`$400/month` per CA plus per-certificate fees).[^ecs-service-connect] We deliberately omit Private CA from the template baseline and rely on VPC private subnet + Security Group isolation + Layer 3 signed `x-app-user-token` (HMAC-SHA256) + Layer 4 PostgreSQL RLS.
 - **Avoiding redundant Interface VPC Endpoints:** Adding Interface Endpoints for `ecr.api`, `ecr.dkr`, `logs`, `secretsmanager`, and `ecs` across 2 AZs costs more than a single NAT Gateway while still requiring NAT for outbound Cognito / Google OAuth calls. Use NAT Gateway + free S3 Gateway Endpoint.
 - **Budget alerts:** Provision AWS Budgets alerting at 50% / 75% / 100% of the environment budget (`$100` dev default).

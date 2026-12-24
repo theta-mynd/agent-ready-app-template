@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { createServer, type Socket } from 'node:net';
+import type { Pool } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '#lib/server/env.js';
 
@@ -69,12 +70,16 @@ function makeStandardConfig(overrides: Partial<ServerConfig> = {}): ServerConfig
 	};
 }
 
-async function withHangingTcpServer(run: (port: number) => Promise<void>): Promise<void> {
+/** Runs a local TCP server; without `onConnection` it accepts connections and never responds. */
+async function withTcpServer(
+	run: (port: number) => Promise<void>,
+	onConnection?: (socket: Socket) => void
+): Promise<void> {
 	const sockets = new Set<Socket>();
 	const server = createServer((socket) => {
 		sockets.add(socket);
 		socket.on('close', () => sockets.delete(socket));
-		// Accept TCP connection and intentionally never respond.
+		onConnection?.(socket);
 	});
 	await new Promise<void>((resolve, reject) => {
 		server.once('error', reject);
@@ -83,7 +88,7 @@ async function withHangingTcpServer(run: (port: number) => Promise<void>): Promi
 	const address = server.address();
 	if (!address || typeof address === 'string') {
 		server.close();
-		throw new Error('Failed to resolve hanging TCP server port');
+		throw new Error('Failed to resolve TCP server port');
 	}
 	try {
 		await run(address.port);
@@ -95,6 +100,14 @@ async function withHangingTcpServer(run: (port: number) => Promise<void>): Promi
 	}
 }
 
+/** Encodes one PostgreSQL backend message (type byte, length, body). */
+function pgMessage(type: string, body: Buffer = Buffer.alloc(0)): Buffer {
+	const header = Buffer.alloc(5);
+	header.write(type, 0, 'latin1');
+	header.writeInt32BE(body.length + 4, 1);
+	return Buffer.concat([header, body]);
+}
+
 vi.mock('$app/env/private', () => mockEnv);
 vi.mock('better-auth', () => ({
 	betterAuth: vi.fn((options: unknown) => ({ options, api: {} }))
@@ -103,7 +116,7 @@ vi.mock('better-auth', () => ({
 describe('Standard Better Auth pg.Pool configuration and error handling', () => {
 	beforeEach(() => {
 		vi.resetModules();
-		vi.doMock('pg', () => ({ Pool: MockPgPool }));
+		vi.doMock('pg', () => ({ Client: class {}, Pool: MockPgPool }));
 		createdPools.length = 0;
 	});
 
@@ -126,6 +139,7 @@ describe('Standard Better Auth pg.Pool configuration and error handling', () => 
 		expect(createdPools).toHaveLength(1);
 		const pool = createdPools[0];
 		expect(pool.config).toEqual({
+			Client: expect.any(Function),
 			connectionString: mockEnv.AUTH_DATABASE_URL,
 			max: 5,
 			options: '-c search_path=auth',
@@ -192,7 +206,7 @@ describe('Standard Better Auth real pg.Pool timeout behavior', () => {
 	it('aborts promptly against a hanging TCP server when connectionTimeoutMillis expires', async () => {
 		const { createStandardAuthSessionStore } = await import('#lib/server/standard/auth-db.js');
 
-		await withHangingTcpServer(async (port) => {
+		await withTcpServer(async (port) => {
 			const store = await createStandardAuthSessionStore(
 				makeStandardConfig({
 					authDatabaseUrl: `postgres://auth_user:pass@127.0.0.1:${port}/app`
@@ -212,5 +226,57 @@ describe('Standard Better Auth real pg.Pool timeout behavior', () => {
 				await store.close?.();
 			}
 		});
+	});
+
+	it('drops a connection whose query timed out so the next query opens a new one', async () => {
+		const { createStandardAuthSessionStore } = await import('#lib/server/standard/auth-db.js');
+		const authenticationOk = pgMessage('R', Buffer.alloc(4));
+		const readyForQuery = pgMessage('Z', Buffer.from('I'));
+		const commandComplete = pgMessage('C', Buffer.from('SELECT 0\0'));
+		let connections = 0;
+
+		await withTcpServer(
+			async (port) => {
+				const store = await createStandardAuthSessionStore(
+					makeStandardConfig({
+						authDatabaseUrl: `postgres://auth_user:pass@127.0.0.1:${port}/app`
+					}),
+					{ connectionTimeoutMillis: 2_000, statementTimeoutMs: 100, queryTimeoutMs: 200 }
+				);
+				const pool = store.database as unknown as Pool;
+				try {
+					// Same sequence as Kysely's PostgresDriver: the client is released without an error.
+					const stalled = await pool.connect();
+					await expect(stalled.query('SELECT 1')).rejects.toThrow('Query read timeout');
+					stalled.release();
+					expect(pool.totalCount).toBe(0);
+
+					const healthy = await pool.connect();
+					await expect(healthy.query('SELECT 1')).resolves.toMatchObject({ command: 'SELECT' });
+					healthy.release();
+					expect(connections).toBe(2);
+					// A connection that answered in time stays in the pool.
+					expect(pool.idleCount).toBe(1);
+				} finally {
+					await store.close?.();
+				}
+			},
+			(socket) => {
+				const isFirstConnection = ++connections === 1;
+				let started = false;
+				socket.on('data', (data) => {
+					if (data.toString('latin1', 0, 1) === 'X') {
+						// Terminate message: close the session like PostgreSQL does.
+						socket.end();
+					} else if (!started) {
+						started = true;
+						socket.write(Buffer.concat([authenticationOk, readyForQuery]));
+					} else if (!isFirstConnection) {
+						socket.write(Buffer.concat([commandComplete, readyForQuery]));
+					}
+					// The first connection accepts the session, then never answers a query.
+				});
+			}
+		);
 	});
 });
