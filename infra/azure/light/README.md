@@ -134,12 +134,15 @@ Azure Container Apps requires `linux/amd64` container images. On Apple Silicon /
 IMAGE_TAG="$(git rev-parse --short HEAD)"
 IMAGE_REF="${ACR_SERVER}/web:${IMAGE_TAG}"
 
-# Recommended (especially on Apple Silicon / ARM64): build natively on Azure linux/amd64 via ACR Tasks
+# Recommended (especially on Apple Silicon / ARM64): build natively on Azure linux/amd64 via ACR Tasks.
+# `az acr build` runs without BuildKit and cannot parse `FROM --platform=$BUILDPLATFORM`, so strip the flag first.
+ACR_DOCKERFILE="$(mktemp)"
+sed 's/^FROM --platform=\$BUILDPLATFORM /FROM /' apps/web/Dockerfile > "$ACR_DOCKERFILE"
 az acr build \
   --registry "$ACR_NAME" \
   --platform linux/amd64 \
   --image "web:${IMAGE_TAG}" \
-  --file apps/web/Dockerfile \
+  --file "$ACR_DOCKERFILE" \
   apps/web
 
 # Alternative on native x86_64 Docker hosts:

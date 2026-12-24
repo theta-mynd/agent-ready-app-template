@@ -105,9 +105,16 @@ On Apple Silicon / ARM64 hosts (where local QEMU emulation can lack AVX2 require
 ```bash
 TAG="$(git rev-parse --short HEAD)"
 
-# Recommended (especially on Apple Silicon / ARM64): build natively on Azure linux/amd64 via ACR Tasks
-az acr build --registry "$ACR_NAME" --platform linux/amd64 --image "web:${TAG}" --file apps/web/Dockerfile apps/web
-az acr build --registry "$ACR_NAME" --platform linux/amd64 --image "api:${TAG}" --file apps/api/Dockerfile .
+# Recommended (especially on Apple Silicon / ARM64): build natively on Azure linux/amd64 via ACR Tasks.
+# `az acr build` runs without BuildKit and cannot parse `FROM --platform=$BUILDPLATFORM`, so strip the flag first
+# and pass the architectures that BuildKit would otherwise set for apps/api/Dockerfile.
+ACR_DOCKERFILES="$(mktemp -d)"
+for app in web api; do
+  sed 's/^FROM --platform=\$BUILDPLATFORM /FROM /' "apps/${app}/Dockerfile" > "${ACR_DOCKERFILES}/${app}.Dockerfile"
+done
+az acr build --registry "$ACR_NAME" --platform linux/amd64 --image "web:${TAG}" --file "${ACR_DOCKERFILES}/web.Dockerfile" apps/web
+az acr build --registry "$ACR_NAME" --platform linux/amd64 --image "api:${TAG}" --file "${ACR_DOCKERFILES}/api.Dockerfile" \
+  --build-arg BUILDARCH=amd64 --build-arg TARGETARCH=amd64 .
 
 # Alternative on native x86_64 Docker hosts:
 # az acr login --name "$ACR_NAME"
