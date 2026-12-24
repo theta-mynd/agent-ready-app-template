@@ -41,7 +41,7 @@
 		"@inlang/paraglide-js": "^3.2.2",
 		"@internationalized/date": "^3.12.0",
 		"@lucide/svelte": "^1.87.0",
-		"@playwright/test": "^1.65.1",
+		"@playwright/test": "^1.66.1",
 		"@sveltejs/adapter-bun": "^1.0.3",
 		"@sveltejs/adapter-node": "^6.0.6",
 		"@sveltejs/kit": "^3.2.0",
