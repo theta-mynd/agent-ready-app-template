@@ -66,7 +66,21 @@ aws s3 cp ../../../apps/web/.lambda/app.zip "s3://${CODE_BUCKET}/${CODE_KEY}"
 
 ## Keyless CI/CD Deployment (GitHub Actions + OIDC)
 
-For automated keyless deployments from GitHub Actions, configure `AWS_ROLE_TO_ASSUME` (output from `<Prefix>GithubOidc`) in the GitHub `dev` and `prod` Environments and trigger [`.github/workflows/deploy-aws-light.yml`](../../../.github/workflows/deploy-aws-light.yml).
+1. **Provision the GitHub OIDC deploy role once (per environment):**
+   ```bash
+   bun x cdk deploy AgentReadyLightDevGithubOidc --exclusively \
+     -c env=dev -c githubRepository=<owner>/<repo>
+   ```
+   Store the `DeployRoleArn` output in the GitHub Environment (`dev` or `prod`) secret/variable `AWS_ROLE_TO_ASSUME`.
+   - **GHE.com (`*.ghe.com`):** pass `-c githubOidcHost=token.actions.<subdomain>.ghe.com` (defaults to `token.actions.githubusercontent.com`).
+   - **Immutable ID-based OIDC subject claims (`use_immutable_subject: true`):** check the repository's subject claim format before deploying:
+     ```bash
+     gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+     ```
+     If it uses immutable numeric IDs (`repo:OWNER@OWNER-ID/REPO@REPO-ID:environment:<env>`), pass `-c githubRepositoryId=<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>` alongside `-c githubRepository=<owner>/<repo>`.
+   - **Sharing an AWS account across environments:** pass `-c githubOidcProviderArn=<provider-arn>` to the second environment (the provider ARN must match `githubOidcHost`).
+
+2. **Trigger [`.github/workflows/deploy-aws-light.yml`](../../../.github/workflows/deploy-aws-light.yml)** once `AWS_ROLE_TO_ASSUME` is configured in the GitHub `dev` and `prod` Environments.
 
 - **Default-branch guard (`prod`):** When `environment` is `prod`, the workflow verifies `GITHUB_REF == refs/heads/<default_branch>` as its first step before obtaining AWS credentials (`dev` deployments remain allowed from any branch). The guard catches a mistaken ref selection; a `workflow_dispatch` run uses the workflow file from the selected ref, so the guard alone does not enforce the restriction.
 - **Recommended GitHub Environment protection rules (`prod`):** Under **Settings → Environments → `prod`**, restrict **Deployment branches and tags** to the repository's default branch (e.g., `main`) and optionally configure **Required reviewers**. This Environment rule is what enforces the restriction: the AWS OIDC role trust is bound to the `prod` Environment, so a run that GitHub does not admit to that Environment cannot obtain the production credentials.

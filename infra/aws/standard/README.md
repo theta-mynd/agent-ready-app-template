@@ -97,7 +97,13 @@ bun run synth -- -c env=prod -c domainName=app.example.com -c hostedZoneId=Z0000
      -c env=dev -c githubRepository=<owner>/<repo>
    ```
    Store the `DeployRoleArn` output in the GitHub Environment (`dev` or `prod`) secret/variable `AWS_ROLE_TO_ASSUME`.
-   *(If `dev` and `prod` share an AWS account, pass `-c githubOidcProviderArn=<provider-arn>` to the second environment.)*
+   - **GHE.com (`*.ghe.com`):** pass `-c githubOidcHost=token.actions.<subdomain>.ghe.com` (defaults to `token.actions.githubusercontent.com`).
+   - **Immutable ID-based OIDC subject claims (`use_immutable_subject: true`):** check the repository's subject claim format before deploying:
+     ```bash
+     gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+     ```
+     If it uses immutable numeric IDs (`repo:OWNER@OWNER-ID/REPO@REPO-ID:environment:<env>`), pass `-c githubRepositoryId=<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>` alongside `-c githubRepository=<owner>/<repo>`.
+   - **Sharing an AWS account across environments:** pass `-c githubOidcProviderArn=<provider-arn>` to the second environment (the provider ARN must match `githubOidcHost`).
 2. **Run `.github/workflows/deploy-aws-standard.yml`** (or execute locally via `scripts/deploy-service.sh` and `scripts/run-jobs.sh`):
    - Deploys `Network`, `Data`, `Edge`, `Auth`, and `Budget` stacks.
    - Builds and pushes immutable `linux/arm64` images to ECR tagged by `GITHUB_SHA`.
