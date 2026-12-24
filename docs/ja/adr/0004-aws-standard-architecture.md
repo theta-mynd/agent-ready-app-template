@@ -69,7 +69,7 @@
 
 - **`dev` 環境の常時固定費（NAT GW + ALB + Fargate）:** Aurora が `0 ACU` で自動停止しても NAT Gateway（`~$45/月`）・内部 ALB（`~$18/月`）・Fargate 最小 2 タスク（`~$18/月`）の時間課金が発生します。
   - **利用しない期間の停止・破棄:** ECS は `-c desiredCount=0` でタスク停止可能。検証用の一時環境は逆順（`Service → Auth → Edge → Data → Network`）で `cdk destroy` して完全停止してください。
-- **Aurora `0 ACU` 復帰レイテンシ（`dev`）:** 自動停止からの復帰には約 12〜16 秒かかります。テンプレートの `apps/api` の DB プール取得タイムアウト（`10s`、`src/main.rs`）と `apps/web` の RPC タイムアウト（1 回 `10s`、バックエンド操作ごとの合計 `15s`、`src/lib/server/standard/api-client.ts`）はこれより短いため、5 分以上空けた初回リクエストは失敗することがあり、次のリクエストから成功します。開発環境のタイムアウト調整・リトライを入れるか（RPC の合計は CloudFront のオリジン応答タイムアウト、既定 `30s` より短く保つ）、即時応答が必要なら `minAcu: 0.5` へ変更します。
+- **Aurora `0 ACU` 復帰レイテンシ（`dev`）:** 自動停止からの復帰には約 12〜16 秒かかります。テンプレートの `apps/web` 認証 DB プールタイムアウト（接続 `10s` / statement `5s` / query `8s`、`src/lib/server/standard/auth-db.ts`）、`apps/api` の DB プール取得タイムアウト（`10s`、`src/main.rs`）、および `apps/web` の RPC タイムアウト（1 回 `10s`、バックエンド操作ごとの合計 `15s`、`src/lib/server/standard/api-client.ts`）はいずれもこれより短いため、5 分以上空けた初回リクエストは失敗することがあり、次のリクエストから成功します。これらの上限は 1 リクエストの合計ではなく段階ごとに適用されます。セッション確認は RPC の合計時間の計測が始まる前に認証 DB へ 2 回以上クエリを発行するため、遅い段階が続くと合計が CloudFront のオリジン応答タイムアウト（既定 `30s`）を超えることがあります。開発環境のタイムアウト調整・リトライを入れるか（合計はこのタイムアウトより短く保つ）、即時応答が必要なら `minAcu: 0.5` へ変更します。
 - **AWS Private CA（`$400/月`）の回避:** ECS Service Connect の自動 TLS 暗号化は AWS Private CA（`$400/月`）を要求するためテンプレート既定では無効とし、Private Subnet + SG 隔離 + Layer 3 署名付き `x-app-user-token` + Layer 4 PostgreSQL RLS で担保します。
 - **過剰な Interface VPC Endpoint の回避:** `ecr` / `logs` / `secretsmanager` / `ecs` を 2 AZ で Interface Endpoint 化すると NAT Gateway 1 台より割高になり、かつ外部 IdP 呼び出しに結局 NAT が必要なため、NAT Gateway + 無料 S3 Gateway Endpoint を採用します。
 - **AWS Budgets:** 環境予算（`dev` 既定 `$100`）の 50% / 75% / 100% でアラート通知します。
