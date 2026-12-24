@@ -593,4 +593,97 @@ mod tests {
             "AndroidManifest.xml must register custom URL scheme {scheme_attr}"
         );
     }
+
+    #[test]
+    fn ios_project_matches_tauri_config_and_minimum_os_policy() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let config = read_json(&manifest_dir.join("tauri.conf.json"));
+
+        assert_eq!(
+            config["bundle"]["iOS"]["minimumSystemVersion"].as_str(),
+            Some("26.0"),
+            "iOS minimumSystemVersion must stay at 26.0 or higher"
+        );
+
+        let mobile_schemes: Vec<&str> = config["plugins"]["deep-link"]["mobile"]
+            .as_array()
+            .expect("plugins.deep-link.mobile must be an array")
+            .iter()
+            .filter_map(|entry| entry["scheme"].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            mobile_schemes.contains(&identity::DEEP_LINK_SCHEME),
+            "plugins.deep-link.mobile must list {}; found {mobile_schemes:?}",
+            identity::DEEP_LINK_SCHEME
+        );
+
+        let apple_dir = manifest_dir.join("gen").join("apple");
+
+        let project_yml = std::fs::read_to_string(apple_dir.join("project.yml"))
+            .expect("gen/apple/project.yml should be readable");
+        assert!(
+            project_yml.contains("iOS: 26.0"),
+            "project.yml must pin deploymentTarget.iOS to 26.0"
+        );
+
+        let pbxproj = std::fs::read_to_string(
+            apple_dir
+                .join("agent-ready-app-native.xcodeproj")
+                .join("project.pbxproj"),
+        )
+        .expect("project.pbxproj should be readable");
+        let deployment_targets: Vec<&str> = pbxproj
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("IPHONEOS_DEPLOYMENT_TARGET ="))
+            .collect();
+        assert!(
+            deployment_targets.len() >= 2,
+            "project.pbxproj must declare IPHONEOS_DEPLOYMENT_TARGET for debug and release; found {deployment_targets:?}"
+        );
+        for line in &deployment_targets {
+            assert_eq!(
+                *line, "IPHONEOS_DEPLOYMENT_TARGET = 26.0;",
+                "every Xcode build configuration must pin IPHONEOS_DEPLOYMENT_TARGET = 26.0"
+            );
+        }
+
+        let podfile = std::fs::read_to_string(apple_dir.join("Podfile"))
+            .expect("gen/apple/Podfile should be readable");
+        assert!(
+            podfile.contains("platform :ios, '26.0'"),
+            "Podfile must pin platform :ios, '26.0'"
+        );
+
+        let ios_dir = apple_dir.join("agent-ready-app-native_iOS");
+        let info_plist = std::fs::read_to_string(ios_dir.join("Info.plist"))
+            .expect("gen/apple/agent-ready-app-native_iOS/Info.plist should be readable");
+        assert!(
+            info_plist.contains("<key>CFBundleURLTypes</key>"),
+            "Info.plist must declare CFBundleURLTypes for deep-link callbacks"
+        );
+        assert!(
+            info_plist.contains("<key>CFBundleURLSchemes</key>"),
+            "Info.plist must declare CFBundleURLSchemes for deep-link callbacks"
+        );
+        let scheme_entry = format!("<string>{}</string>", identity::DEEP_LINK_SCHEME);
+        assert!(
+            info_plist.contains(&scheme_entry),
+            "Info.plist must register custom URL scheme {scheme_entry}"
+        );
+        assert!(
+            !info_plist.contains("NSAllowsArbitraryLoads"),
+            "Info.plist must keep App Transport Security enabled (no NSAllowsArbitraryLoads)"
+        );
+
+        let entitlements =
+            std::fs::read_to_string(ios_dir.join("agent-ready-app-native_iOS.entitlements"))
+                .expect("iOS entitlements file should be readable");
+        assert!(
+            !entitlements.contains("com.apple.developer.associated-domains"),
+            "iOS entitlements must not require associated-domains when appLink is false"
+        );
+    }
 }

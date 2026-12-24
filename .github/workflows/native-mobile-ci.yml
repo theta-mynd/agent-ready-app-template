@@ -76,4 +76,55 @@ jobs:
       - name: Verify the Build Left the Committed Android Project Unchanged
         run: git diff --exit-code -- apps/native/src-tauri/gen/android
 
-  # iOS Simulator build job (macOS) will be added in #401.
+  ios-simulator-debug:
+    name: iOS Simulator Debug App (aarch64-sim)
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install Rust Toolchain & iOS Simulator Target
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+          targets: aarch64-apple-ios-sim
+          components: clippy
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "apps/native/src-tauri -> target"
+
+      - name: Inspect Xcode & Simulator Environment
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcrun simctl list runtimes
+
+      - name: Install Native CLI Dependencies
+        working-directory: apps/native
+        run: bun install --frozen-lockfile
+
+      - name: Lint Rust for iOS Simulator (aarch64-sim)
+        working-directory: apps/native/src-tauri
+        run: cargo clippy --target aarch64-apple-ios-sim --locked -- -D warnings
+
+      - name: Build Unsigned iOS Simulator Debug App (aarch64-sim)
+        working-directory: apps/native
+        run: bun run tauri ios build --debug --target aarch64-sim --no-sign
+
+      - name: Verify iOS Simulator App Bundle Was Produced
+        run: |
+          app_path="apps/native/src-tauri/gen/apple/build/arm64-sim/Agent Ready App.app"
+          test -d "$app_path"
+          plutil -p "$app_path/Info.plist" | grep -q '"agentreadyapp"'
+          plutil -p "$app_path/Info.plist" | grep -q '"MinimumOSVersion" => "26.0"'
+          echo "$app_path"
+
+      - name: Verify the Build Left the Committed Apple Project Unchanged
+        run: git diff --exit-code -- apps/native/src-tauri/gen/apple

@@ -6,9 +6,9 @@ use crate::config::DEEP_LINK_SCHEME;
 
 /// Holds deep links until the main WebView has started its first page load.
 ///
-/// On Android the WebView runtime posts the initial page load to the UI thread, so a navigation
-/// requested during `setup` runs before it and is then replaced by the initial page. A sign-in
-/// callback that cold-starts the app would be lost that way.
+/// On mobile (Android and iOS) the WebView runtime posts the initial page load to the UI thread,
+/// so a navigation requested during `setup` runs before it and is then replaced by the initial
+/// page. A sign-in callback that cold-starts the app would be lost that way.
 #[derive(Debug)]
 pub struct DeepLinkGate {
     state: Mutex<GateState>,
@@ -32,13 +32,19 @@ impl DeepLinkGate {
         }
     }
 
-    /// Returns the links to handle now. Links that arrive too early are kept for [`Self::open`].
+    /// Returns the links to handle now. Links that arrive too early are kept for [`Self::open`]
+    /// (deduplicating identical URLs so a launch URL reported by both the OS scene delegate and
+    /// upstream runtime is delivered once).
     pub fn admit(&self, urls: Vec<Url>) -> Vec<Url> {
         let mut state = self.lock();
         if state.is_open {
             return urls;
         }
-        state.held.extend(urls);
+        for url in urls {
+            if !state.held.contains(&url) {
+                state.held.push(url);
+            }
+        }
         Vec::new()
     }
 
@@ -272,6 +278,8 @@ mod tests {
         let open = deep_link("open/todos");
 
         let gate = DeepLinkGate::new(true);
+        assert!(gate.admit(vec![callback.clone()]).is_empty());
+        // Duplicate cold-start delivery of the same URL is collapsed to a single navigation.
         assert!(gate.admit(vec![callback.clone()]).is_empty());
         assert_eq!(gate.open(), vec![callback.clone()]);
         // Later page loads must not replay the launch link.
