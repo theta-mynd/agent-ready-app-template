@@ -568,6 +568,10 @@ mod tests {
             manifest.contains(r#"android:launchMode="singleTask""#),
             "MainActivity must use singleTask launchMode for deep-link delivery"
         );
+        assert!(
+            manifest.contains(r#"android:allowBackup="false""#),
+            "AndroidManifest.xml must set android:allowBackup=\"false\" so WebView session cookies are not backed up"
+        );
         // On Android the deep-link plugin drops every URL that matches no `mobile` entry, and it
         // regenerates the manifest intent filter from the same entries.
         let mobile_schemes: Vec<&str> = config["plugins"]["deep-link"]["mobile"]
