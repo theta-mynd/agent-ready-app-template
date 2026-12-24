@@ -1,22 +1,26 @@
-name: Desktop CI
+name: Native Desktop CI
 
 on:
   push:
     branches: ["main"]
     paths:
-      - "apps/desktop/**"
-      - ".github/workflows/desktop-ci.yml"
+      - "apps/native/**"
+      - "!apps/native/src-tauri/gen/android/**"
+      - "!apps/native/src-tauri/gen/apple/**"
+      - ".github/workflows/native-desktop-ci.yml"
   pull_request:
     paths:
-      - "apps/desktop/**"
-      - ".github/workflows/desktop-ci.yml"
+      - "apps/native/**"
+      - "!apps/native/src-tauri/gen/android/**"
+      - "!apps/native/src-tauri/gen/apple/**"
+      - ".github/workflows/native-desktop-ci.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-ci-${{ github.ref }}
+  group: native-desktop-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,18 +51,18 @@ jobs:
       - name: Cache Cargo Dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "apps/desktop/src-tauri -> target"
+          workspaces: "apps/native/src-tauri -> target"
 
       - name: Check Formatting (cargo fmt)
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/native/src-tauri
         run: cargo fmt --check
 
       - name: Lint with Clippy
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/native/src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Run Unit Tests
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/native/src-tauri
         run: cargo test --all-targets
 
       - name: Install cargo-about
@@ -67,7 +71,7 @@ jobs:
           tool: cargo-about@0.9.2
 
       - name: Verify Third-Party License Notices
-        working-directory: apps/desktop/src-tauri
+        working-directory: apps/native/src-tauri
         run: |
           tmp="$(mktemp)"
           trap 'rm -f "$tmp"' EXIT

@@ -45,7 +45,7 @@ updates:
         versions: ["7.0.x"]
 
   - package-ecosystem: "bun"
-    directory: "/apps/desktop"
+    directory: "/apps/native"
     schedule:
       interval: "weekly"
 
@@ -69,7 +69,7 @@ updates:
       interval: "weekly"
 
   - package-ecosystem: "cargo"
-    directory: "/apps/desktop/src-tauri"
+    directory: "/apps/native/src-tauri"
     schedule:
       interval: "weekly"
 

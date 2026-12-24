@@ -124,10 +124,10 @@ fn open_third_party_licenses(app: &AppHandle) {
     if let Some(path) = resolve_licenses_path(app) {
         let path_str = path.to_string_lossy().into_owned();
         if let Err(err) = app.opener().open_path(path_str, None::<&str>) {
-            eprintln!("[desktop] Failed to open third-party licenses: {err}");
+            eprintln!("[native] Failed to open third-party licenses: {err}");
         }
     } else {
-        eprintln!("[desktop] Third-party licenses resource not found.");
+        eprintln!("[native] Third-party licenses resource not found.");
     }
 }
 
@@ -138,10 +138,10 @@ fn log_refusal(refusal: Option<Refusal>, url: &Url) {
 
     match refusal {
         Some(Refusal::RateLimited) => eprintln!(
-            "[desktop] Dropped a hand-off to the OS (at most one per second for each of sign-in pages and other links)."
+            "[native] Dropped a hand-off to the OS (at most one per second for each of sign-in pages and other links)."
         ),
         Some(Refusal::NotAllowed) => {
-            eprintln!("[desktop] Did not open a '{}:' URL.", url.scheme())
+            eprintln!("[native] Did not open a '{}:' URL.", url.scheme())
         }
         None => {}
     }
@@ -190,7 +190,7 @@ pub fn run() {
         .setup(|app| {
             #[cfg(not(debug_assertions))]
             if let Err(message) = validate_app_release_identity(app.config()) {
-                eprintln!("[desktop] {message}");
+                eprintln!("[native] {message}");
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, message).into());
             }
 
@@ -207,7 +207,7 @@ pub fn run() {
 
             let app_target = config::resolve_app_target();
             if let Some(reason) = app_target.rejected.as_ref() {
-                eprintln!("[desktop] Ignored the configured APP_URL: {reason}");
+                eprintln!("[native] Ignored the configured APP_URL: {reason}");
             }
             let window_target = app_target.window_target();
             let app_url = app_target.url;
@@ -224,7 +224,7 @@ pub fn run() {
                 match config::parse_allowed_app_url(raw_origin) {
                     Ok(origin) => extra_in_window_urls.push(origin),
                     Err(reason) => {
-                        eprintln!("[desktop] Ignored an EXTRA_IN_WINDOW_ORIGINS entry: {reason}")
+                        eprintln!("[native] Ignored an EXTRA_IN_WINDOW_ORIGINS entry: {reason}")
                     }
                 }
             }
@@ -417,8 +417,8 @@ mod tests {
         if is_template_default {
             let err = validate_app_release_identity(&config)
                 .expect_err("placeholder template config must be rejected for release startup");
-            assert!(err.contains("apps/desktop/src-tauri/tauri.conf.json"));
-            assert!(err.contains("apps/desktop/src-tauri/src/identity.rs"));
+            assert!(err.contains("apps/native/src-tauri/tauri.conf.json"));
+            assert!(err.contains("apps/native/src-tauri/src/identity.rs"));
         } else {
             validate_app_release_identity(&config)
                 .expect("customized app config should pass release identity validation");

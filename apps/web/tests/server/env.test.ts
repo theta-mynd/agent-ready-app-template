@@ -22,7 +22,7 @@ const envMock = vi.hoisted(() => ({
 	MICROSOFT_TENANT_ID: undefined as string | undefined,
 	MICROSOFT_AUTHORITY: undefined as string | undefined,
 	ADDRESS_HEADER: undefined as string | undefined,
-	DESKTOP_DEEP_LINK_SCHEME: undefined as string | undefined,
+	NATIVE_DEEP_LINK_SCHEME: undefined as string | undefined,
 	AUTH_ACCESS_MODE: undefined as string | undefined,
 	ALLOWED_EMAILS: undefined as string | undefined,
 	ALLOWED_DOMAINS: undefined as string | undefined,
@@ -44,12 +44,12 @@ const envMock = vi.hoisted(() => ({
 
 vi.mock('$app/env/private', () => envMock);
 
-import { DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME } from '#lib/server/desktop-auth.js';
 import {
 	assertProductionAuthSecret,
 	DEFAULT_ARCHITECTURE_VARIANT,
 	getServerConfig
 } from '#lib/server/env.js';
+import { DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME } from '#lib/server/native-auth.js';
 
 function resetEnv(overrides: Partial<typeof envMock> = {}): void {
 	for (const key of Object.keys(envMock) as Array<keyof typeof envMock>) {
@@ -365,25 +365,25 @@ describe('getServerConfig', () => {
 		}
 	});
 
-	it('resolves DESKTOP_DEEP_LINK_SCHEME with dev default and prod opt-in', () => {
+	it('resolves NATIVE_DEEP_LINK_SCHEME with dev default and prod opt-in', () => {
 		// The development default is the template placeholder until `init --name` rewrites it.
-		expect(getServerConfig('development').desktopDeepLinkScheme).toBe(
-			DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME
+		expect(getServerConfig('development').nativeDeepLinkScheme).toBe(
+			DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME
 		);
-		expect(getServerConfig('development').desktopDeepLinkSchemeWarning).toBeNull();
-		expect(getServerConfig('production').desktopDeepLinkScheme).toBeNull();
+		expect(getServerConfig('development').nativeDeepLinkSchemeWarning).toBeNull();
+		expect(getServerConfig('production').nativeDeepLinkScheme).toBeNull();
 
-		resetEnv({ DESKTOP_DEEP_LINK_SCHEME: 'MyCustomApp' });
-		expect(getServerConfig('production').desktopDeepLinkScheme).toBe('mycustomapp');
+		resetEnv({ NATIVE_DEEP_LINK_SCHEME: 'MyCustomApp' });
+		expect(getServerConfig('production').nativeDeepLinkScheme).toBe('mycustomapp');
 
-		expect(getServerConfig('production').desktopDeepLinkSchemeWarning).toBeNull();
+		expect(getServerConfig('production').nativeDeepLinkSchemeWarning).toBeNull();
 
 		// A placeholder or unusable value disables the bridge in every mode and is reported.
-		resetEnv({ DESKTOP_DEEP_LINK_SCHEME: 'your-app-scheme' });
+		resetEnv({ NATIVE_DEEP_LINK_SCHEME: 'your-app-scheme' });
 		for (const mode of ['production', 'development'] as const) {
-			expect(getServerConfig(mode).desktopDeepLinkScheme).toBeNull();
-			expect(getServerConfig(mode).desktopDeepLinkSchemeWarning).toContain(
-				'DESKTOP_DEEP_LINK_SCHEME'
+			expect(getServerConfig(mode).nativeDeepLinkScheme).toBeNull();
+			expect(getServerConfig(mode).nativeDeepLinkSchemeWarning).toContain(
+				'NATIVE_DEEP_LINK_SCHEME'
 			);
 		}
 	});

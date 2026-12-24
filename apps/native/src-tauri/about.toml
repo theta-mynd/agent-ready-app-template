@@ -1,5 +1,5 @@
-# cargo-about configuration for apps/desktop (Tauri v2 Rust binary).
-# Regenerate notices with `bun run licenses:generate` inside apps/desktop/.
+# cargo-about configuration for apps/native (Tauri v2 Rust binary).
+# Regenerate notices with `bun run licenses:generate` inside apps/native/.
 
 # Include all supported desktop build targets so generated notices are
 # byte-for-byte identical across macOS, Linux, and Windows hosts/CI.

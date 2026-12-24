@@ -53,7 +53,7 @@ AI コーディングエージェントにゼロからアプリを作らせる�
 
 ### 方法 A：既存リポジトリへ配置する（`bunx`・クローン不要）
 
-既存（または空）のリポジトリルートから直接実行することで、`web` のみ・`desktop` のみ・両方・`desktop-local` を既存ファイルを壊さずに配置できます：
+既存（または空）のリポジトリルートから直接実行することで、`web` のみ・`native` のみ・両方・`desktop-local` を既存ファイルを壊さずに配置できます：
 
 ```bash
 # 対話モード（配置対象・クラウド・構成・アプリ名スラッグ・CI/ドキュメント有無を順に入力）
@@ -71,19 +71,19 @@ bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --c
 # Azure Light 構成の web（apps/web + Cosmos DB + Azure Bicep infra/ + compose.yaml）＋ CI/CD を配置
 bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --cloud=azure --name=my-app --with-ci --yes
 
-# クラウド接続型 Tauri デスクトップラッパー（apps/desktop/）のみ配置
-bunx github:theta-mynd/agent-ready-app-template --target=desktop --name=my-app --yes
+# クラウド接続型 Tauri ネイティブシェル（apps/native/）のみ配置
+bunx github:theta-mynd/agent-ready-app-template --target=native --name=my-app --yes
 
 # クラウド非依存のローカル完結 Tauri デスクトップアプリ（apps/desktop-local/ + SQLite。クラウド関連ファイルなし）を配置
 bunx github:theta-mynd/agent-ready-app-template --target=desktop-local --name=my-app --with-ci --yes
 
-# Azure Standard 構成の web（apps/web + apps/api + Azure Bicep infra/ + proto/ + docker/）＋ desktop ＋ CI/CD を配置
+# Azure Standard 構成の web（apps/web + apps/api + Azure Bicep infra/ + proto/ + docker/）＋ native ＋ CI/CD を配置
 bunx github:theta-mynd/agent-ready-app-template --target=both --variant=standard --cloud=azure --name=my-saas --with-ci --yes
 ```
 
 既存リポジトリ向けの主な挙動：
 - **`infra/` 直下へ必要構成のみ展開（`desktop-local` はクラウド関連ファイル 0 件）:** クラウドターゲットでは選択したクラウド・構成（例: `gcp/light`、`aws/standard`、`azure/light`）だけが `infra/` 直下に配置されます。`--target=desktop-local` は `apps/desktop-local/` のみを配置（`infra/`・ルート `compose.yaml`・`docker/`・`proto/` は生成せず、`--cloud` / `--variant` / `--keep-api` との併用は即時エラー）、`--name` から衝突しない `-local` 識別子を生成し、既存のクラウド構成リポジトリにも追加共存できます（`.github/dependabot.yml` も自動マージ）。
-- **アプリごとの `.gitignore`:** `apps/web/`・`apps/api/`・`apps/desktop/`・`apps/desktop-local/`・`infra/` はそれぞれ専用の `.gitignore`（依存パッケージ・ビルド成果物・生成コード・`.env*`）を持つため、既存のルート `.gitignore` は変更されません。
+- **アプリごとの `.gitignore`:** `apps/web/`・`apps/api/`・`apps/native/`・`apps/desktop-local/`・`infra/` はそれぞれ専用の `.gitignore`（依存パッケージ・ビルド成果物・生成コード・`.env*`）を持つため、既存のルート `.gitignore` は変更されません。
 - **安全な衝突ハンドリング:** `compose.yaml` などの既存ファイルがある場合はデフォルトで上書きせずスキップし一覧表示します（上書きしたい場合のみ `--force` を指定）。
 - **上流フィードバック用スキルを必須配置:** `arat-feedback` Agent Skill（`.agents/skills/arat-feedback/SKILL.md`）を配置し、Claude Code 用に `.claude/skills/arat-feedback` からリンクします（web および `desktop-local` ターゲットでは、同梱の Svelte スキルへの `apps/<app>/.claude/skills/<name>` のリンクも作成。シンボリックリンクを作成できない環境ではディレクトリをコピー）。あわせて `AGENTS.md` にマネージドエリアを追記・更新します（既存の `AGENTS.md` 内容は保持）。テンプレート由来の不具合・表記ミス発見時に、ユーザー承認のもと機密除外して上流 Issue を報告できます。
 - **ルート周辺ファイルはオプトイン:** `.github/workflows/*`・`.github/dependabot.yml`・`.gitleaks.toml`（`--with-ci`）やフル版の `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `docs/`（`--with-docs`）は明示指定したときだけコピーされます。
@@ -173,7 +173,7 @@ bun run init -- --variant=light --cloud=gcp --keep-api --yes
 - **UI & 多言語対応 (i18n):** `shadcn-svelte`（Home: `sidebar-07` / Login: `login-03`）＋ `mode-watcher`（`light` / `dark` / `system`）＋ **Paraglide JS**（`@inlang/paraglide-js`、英語/日本語対応・Cookie 優先 + SSR `Accept-Language` 検出）＋ `apps/web/.agents/skills/` 配下に `shadcn-svelte` と公式 Svelte スキルを配置済み
 - **認証:** `better-auth`（**Stateless JWE Cookie モード**）＋ **Google OAuth 2.0**（環境変数で Cognito Managed Login の追加表示にも対応）、Allowlist 認可、E2E テスト専用パスワードログイン切替（本番は `ENABLE_E2E_PASSWORD_AUTH=false` 固定）
 - **データストア:** **Cloud Firestore（Standard Edition, Native Mode）** を永年無料枠内で利用。Cloud Run ランタイム SA 経由のサーバーサイド専用アクセスとし、ローカル開発では `compose.yaml` で公式 Firestore Emulator を使用
-- **Desktop (`apps/desktop`):** `apps/web` をラップする Tauri v2 アプリ（Google OAuth / Cognito Managed Login を OS 標準ブラウザへ委譲し Deep Link で復帰）
+- **ネイティブシェル (`apps/native`):** `apps/web` をラップする Tauri v2 デスクトップアプリ（Google OAuth / Cognito Managed Login を OS 標準ブラウザへ委譲し Deep Link で復帰）
 - **Infra & 安全装置 (`infra/gcp/light`):** Terraform により Cloud Run v2、Firestore、Artifact Registry（Cleanup Policy 付き）、Secret Manager、Workload Identity Federation（OIDC）、Cloud Logging、Cloud Billing Budget アラート（`$5` / `$8` / `$10`）を構築
 - **設計ドキュメント:** [gcp/light-architecture.drawio](../architecture/gcp/light-architecture.drawio) | [構成図 README](./architecture/README.md) | [ADR 一覧 (OKF v0.3 正本)](../adr/index.md) | [ADR-0001 (日本語)](./adr/0001-light-architecture.md)
 
@@ -268,7 +268,7 @@ agent-ready-app-template/
 │   │   ├── lambda/            # AWS Light Lambda Web Functions エントリポイント & Aurora DSQL db-job
 │   │   └── src/lib/server/    # 共通ファサード（backend.ts, auth.ts）+ light/{gcp,aws,azure}/ + standard/
 │   ├── api/                   # Rust Connect RPC + Axum + sqlx + PostgreSQL 18 RLS API（Standard）
-│   ├── desktop/               # Tauri v2 デスクトップラッパー（Google OAuth / Cognito / Microsoft Entra ID + Deep Link）
+│   ├── native/                # Tauri v2 デスクトップラッパー（Google OAuth / Cognito / Microsoft Entra ID + Deep Link）
 │   └── desktop-local/         # クラウド非依存・単一バイナリ Tauri v2 アプリ（SvelteKit 静的 SPA + 同梱 SQLite + Argon2id + reqwest API サンプル）
 ├── infra/
 │   ├── gcp/                   # Terraform（light/ と standard/ のルートモジュール）
@@ -293,7 +293,7 @@ agent-ready-app-template/
 │   ├── init.test.ts           # `bun run init` の E2E マトリクス検証テスト（`bun run test:init`）
 │   ├── pack-scaffold-source.ts      # Release アセット用の配置ソースアーカイブ + `.sha256` を作成（`bun run pack:scaffold-source`）
 │   ├── pack-scaffold-source.test.ts # アーカイブからの配置がチェックアウトからの配置と一致するかの検証（`bun run test:scaffold-source`）
-│   ├── scaffold.ts            # 既存リポジトリ向け `bunx` 配置 CLI（web / desktop / both / desktop-local）
+│   ├── scaffold.ts            # 既存リポジトリ向け `bunx` 配置 CLI（web / native / both / desktop-local）
 │   ├── scaffold.test.ts       # `scripts/scaffold.ts` の検証テスト（`bun run test:scaffold`）
 │   └── upstream-feedback.ts   # `arat-feedback` スキル（`.agents/skills/arat-feedback/SKILL.md`）& `AGENTS.md` マネージドエリア生成
 ├── AGENTS.md                  # AI エージェント共通リポジトリルール・リリースポリシー

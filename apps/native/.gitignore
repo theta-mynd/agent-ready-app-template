@@ -3,7 +3,7 @@ node_modules/
 
 # Rust / Tauri build output & generated schemas
 src-tauri/target/
-src-tauri/gen/
+src-tauri/gen/schemas/
 
 # Environment variables & secrets
 .env

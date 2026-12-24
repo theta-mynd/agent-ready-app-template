@@ -146,7 +146,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 		});
 
 		expect(validateTarget('WEB')).toBe('web');
-		expect(validateTarget('desktop')).toBe('desktop');
+		expect(validateTarget('native')).toBe('native');
 		expect(validateTarget('both')).toBe('both');
 		expect(validateTarget('desktop-local')).toBe('desktop-local');
 		expect(validateTarget('DESKTOP-LOCAL')).toBe('desktop-local');
@@ -202,7 +202,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 		try {
 			mkdirSync(join(stagingDir, 'apps/web'), { recursive: true });
 			writeFileSync(join(stagingDir, 'apps/web/Dockerfile'), 'FROM oven/bun:1.4.4\n', 'utf8');
-			mkdirSync(join(stagingDir, 'apps/desktop'), { recursive: true });
+			mkdirSync(join(stagingDir, 'apps/native'), { recursive: true });
 
 			const raw = [
 				'version: 2',
@@ -238,13 +238,13 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 				'      interval: "weekly"',
 				'',
 				'  - package-ecosystem: "npm"',
-				'    directory: "/apps/desktop"',
+				'    directory: "/apps/native"',
 				'    schedule:',
 				'      interval: "weekly"',
 				''
 			].join('\n');
 
-			// Only apps/web is selected; root package.json is absent, apps/desktop is unselected, and infra/api do not exist
+			// Only apps/web is selected; root package.json is absent, apps/native is unselected, and infra/api do not exist
 			const filtered = filterDependabotConfigForStaging(raw, stagingDir, new Set(['apps/web']));
 			expect(filtered).toContain('package-ecosystem: "github-actions"\n    directory: "/"');
 			expect(filtered).not.toContain('package-ecosystem: "npm"\n    directory: "/"');
@@ -252,7 +252,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			expect(filtered).toContain('package-ecosystem: "docker"\n    directory: "/apps/web"');
 			expect(filtered).not.toContain('directory: "/apps/api"');
 			expect(filtered).not.toContain('directory: "/infra"');
-			expect(filtered).not.toContain('directory: "/apps/desktop"');
+			expect(filtered).not.toContain('directory: "/apps/native"');
 
 			// Merging incoming desktop entries into existing web config appends only missing blocks and stays idempotent
 			const existingWithComment = `# Custom Dependabot header\n${filtered}`;
@@ -265,7 +265,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 				'      interval: "weekly"',
 				'',
 				'  - package-ecosystem: "npm"',
-				'    directory: "/apps/desktop"',
+				'    directory: "/apps/native"',
 				'    schedule:',
 				'      interval: "weekly"',
 				''
@@ -275,7 +275,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			expect(merged).not.toBeNull();
 			expect(merged).toContain('# Custom Dependabot header');
 			expect(merged).toContain('directory: "/apps/web"');
-			expect(merged).toContain('directory: "/apps/desktop"');
+			expect(merged).toContain('directory: "/apps/native"');
 			expect((merged as string).match(/package-ecosystem: "github-actions"/g)).toHaveLength(1);
 			// Re-merging is idempotent
 			expect(mergeDependabotConfigs(merged as string, desktopIncoming)).toBe(merged);
@@ -339,7 +339,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			'      interval: "weekly"',
 			'',
 			'  - package-ecosystem: "npm"',
-			'    directory: "/apps/desktop"',
+			'    directory: "/apps/native"',
 			'    schedule:',
 			'      interval: "weekly"',
 			''
@@ -368,14 +368,14 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			].join('\n');
 
 			const plan = planDependabotMerge(existing, incoming);
-			expect(plan.missing).toEqual(['npm /apps/desktop']);
+			expect(plan.missing).toEqual(['npm /apps/native']);
 			expect(plan.content?.startsWith(existing)).toBe(true);
 			expect(plan.content).toContain(
-				'\n- package-ecosystem: "npm"\n  directory: "/apps/desktop"\n'
+				'\n- package-ecosystem: "npm"\n  directory: "/apps/native"\n'
 			);
 			expect(entries(parseYaml(plan.content as string))).toEqual([
 				['github-actions', '/'],
-				['npm', '/apps/desktop']
+				['npm', '/apps/native']
 			]);
 			expect(mergeDependabotConfigs(plan.content as string, incoming)).toBe(plan.content);
 		});
@@ -402,29 +402,29 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			expect(Object.keys(doc)).toEqual(['version', 'updates', 'registries']);
 			expect(entries(doc)).toEqual([
 				['github-actions', '/'],
-				['npm', '/apps/desktop']
+				['npm', '/apps/native']
 			]);
 			expect(doc.registries).toEqual(parseYaml(existing).registries);
 			expect(merged).toContain(
-				'\n    - package-ecosystem: "npm"\n      directory: "/apps/desktop"\n'
+				'\n    - package-ecosystem: "npm"\n      directory: "/apps/native"\n'
 			);
-			expect(merged.indexOf('/apps/desktop')).toBeLessThan(merged.indexOf('# private registry'));
+			expect(merged.indexOf('/apps/native')).toBeLessThan(merged.indexOf('# private registry'));
 			expect(mergeDependabotConfigs(merged, incoming)).toBe(merged);
 		});
 
 		it('treats directories lists, globs, trailing slashes, and ecosystem case as existing entries', () => {
 			const shapes = [
-				['  - package-ecosystem: "npm"', '    directories:', '      - "/apps/desktop"'],
+				['  - package-ecosystem: "npm"', '    directories:', '      - "/apps/native"'],
 				[
 					'  - package-ecosystem: npm',
 					'    directories:',
 					'    - /apps/web',
-					'    - /apps/desktop/'
+					'    - /apps/native/'
 				],
-				['  - package-ecosystem: "npm"', '    directories: ["/apps/web", \'/apps/desktop\']'],
+				['  - package-ecosystem: "npm"', '    directories: ["/apps/web", \'/apps/native\']'],
 				['  - package-ecosystem: "npm"', '    directories:', '      - "/apps/*"'],
-				['  - package-ecosystem: "NPM"', '    directory: "apps/desktop/" # desktop shell'],
-				['  -', '    directory: "/apps/desktop"', '    package-ecosystem: "npm"']
+				['  - package-ecosystem: "NPM"', '    directory: "apps/native/" # desktop shell'],
+				['  -', '    directory: "/apps/native"', '    package-ecosystem: "npm"']
 			];
 
 			for (const shape of shapes) {
@@ -453,7 +453,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 				'    schedule:',
 				'      interval: "weekly"',
 				'  - package-ecosystem: "cargo"',
-				'    directory: "/apps/desktop"',
+				'    directory: "/apps/native"',
 				'    schedule:',
 				'      interval: "weekly"',
 				''
@@ -462,8 +462,8 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			const merged = mergeDependabotConfigs(existing, incoming) as string;
 			expect(entries(parseYaml(merged))).toEqual([
 				['github-actions', '/'],
-				['cargo', '/apps/desktop'],
-				['npm', '/apps/desktop']
+				['cargo', '/apps/native'],
+				['npm', '/apps/native']
 			]);
 		});
 
@@ -503,7 +503,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			for (const existing of unreadable) {
 				expect(planDependabotMerge(existing, incoming)).toEqual({
 					content: null,
-					missing: ['github-actions /', 'npm /apps/desktop']
+					missing: ['github-actions /', 'npm /apps/native']
 				});
 			}
 		});
@@ -519,7 +519,7 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 
 			expect(planDependabotMerge(existing, incoming)).toEqual({
 				content: null,
-				missing: ['npm /apps/desktop']
+				missing: ['npm /apps/native']
 			});
 		});
 	});
@@ -557,7 +557,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, 'apps/web/.env.example'))).toBe(true);
 			// Web-only scaffolds omit desktop-only env hints.
 			expect(readFileSync(join(destDir, 'apps/web/.env.example'), 'utf8')).not.toContain(
-				'DESKTOP_DEEP_LINK_SCHEME'
+				'NATIVE_DEEP_LINK_SCHEME'
 			);
 			expect(existsSync(join(destDir, 'apps/web/src/lib/server/light/gcp/firestore.ts'))).toBe(
 				true
@@ -642,7 +642,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, '.gitignore'))).toBe(false);
 
 			// desktop, CI, extra docs NOT placed
-			expect(existsSync(join(destDir, 'apps/desktop'))).toBe(false);
+			expect(existsSync(join(destDir, 'apps/native'))).toBe(false);
 			expect(existsSync(join(destDir, '.github'))).toBe(false);
 			expect(existsSync(join(destDir, 'GEMINI.md'))).toBe(false);
 			expect(existsSync(join(destDir, 'CLAUDE.md'))).toBe(false);
@@ -698,7 +698,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(awsWebDependabot).toContain('package-ecosystem: "bun"\n    directory: "/infra"');
 			expect(awsWebDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/web"');
 			expect(awsWebDependabot).not.toContain('package-ecosystem: "npm"');
-			expect(awsWebDependabot).not.toContain('directory: "/apps/desktop"');
+			expect(awsWebDependabot).not.toContain('directory: "/apps/native"');
 			expect(awsWebDependabot).not.toContain('directory: "/apps/api"');
 			expect(existsSync(join(destDir, 'apps/web/.gitignore'))).toBe(true);
 			const awsLightInfraIgnore = readFileSync(join(destDir, 'infra/.gitignore'), 'utf8').split('\n');
@@ -745,9 +745,9 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, 'apps/web/lambda'))).toBe(false);
 			expect(existsSync(join(destDir, 'apps/api/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(destDir, 'docker/postgres/initdb.d/01-init.sql'))).toBe(true);
-			expect(existsSync(join(destDir, 'apps/desktop/src-tauri/Cargo.toml'))).toBe(true);
+			expect(existsSync(join(destDir, 'apps/native/src-tauri/Cargo.toml'))).toBe(true);
 			expect(readFileSync(join(destDir, 'apps/web/.env.example'), 'utf8')).toContain(
-				'# DESKTOP_DEEP_LINK_SCHEME=demoawssaas'
+				'# NATIVE_DEEP_LINK_SCHEME=demoawssaas'
 			);
 			expect(existsSync(join(destDir, 'infra/bin/app.ts'))).toBe(true);
 			expect(existsSync(join(destDir, 'infra/scripts/rds-ca-bundle.sh'))).toBe(true);
@@ -767,14 +767,14 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			const awsStdDependabot = readFileSync(join(destDir, '.github/dependabot.yml'), 'utf8');
 			expect(awsStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/infra"');
 			expect(awsStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/web"');
-			expect(awsStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/desktop"');
+			expect(awsStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/native"');
 			expect(awsStdDependabot).not.toContain('package-ecosystem: "npm"');
 			expect(awsStdDependabot).toContain('directory: "/apps/api"');
-			expect(awsStdDependabot).toContain('directory: "/apps/desktop/src-tauri"');
+			expect(awsStdDependabot).toContain('directory: "/apps/native/src-tauri"');
 			expect(existsSync(join(destDir, '.github/workflows/deploy-aws-light.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/rust-api-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(true);
-			expect(existsSync(join(destDir, '.github/workflows/desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(destDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/terraform-validate.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/deploy-gcp-standard.yml'))).toBe(false);
 			expect(result.warnings).toEqual([]);
@@ -824,7 +824,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(azWebDependabot).toContain('package-ecosystem: "github-actions"');
 			expect(azWebDependabot).toContain('directory: "/apps/web"');
 			expect(azWebDependabot).not.toContain('directory: "/infra"');
-			expect(azWebDependabot).not.toContain('directory: "/apps/desktop"');
+			expect(azWebDependabot).not.toContain('directory: "/apps/native"');
 			expect(azWebDependabot).not.toContain('directory: "/apps/api"');
 			expect(existsSync(join(destDir, '.github/workflows/deploy-azure-standard.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/rust-api-ci.yml'))).toBe(false);
@@ -871,7 +871,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, 'apps/api/certs/azure-pg-root-ca.pem'))).toBe(true);
 			expect(existsSync(join(destDir, 'apps/web/certs/rds-global-bundle.pem'))).toBe(false);
 			expect(existsSync(join(destDir, 'docker/postgres/initdb.d/01-init.sql'))).toBe(true);
-			expect(existsSync(join(destDir, 'apps/desktop/src-tauri/Cargo.toml'))).toBe(true);
+			expect(existsSync(join(destDir, 'apps/native/src-tauri/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(destDir, 'infra/main.bicep'))).toBe(true);
 			expect(existsSync(join(destDir, 'infra/scripts/run-jobs.sh'))).toBe(true);
 			expect(existsSync(join(destDir, 'infra/azure'))).toBe(false);
@@ -885,14 +885,14 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, '.github/dependabot.yml'))).toBe(true);
 			const azStdDependabot = readFileSync(join(destDir, '.github/dependabot.yml'), 'utf8');
 			expect(azStdDependabot).toContain('directory: "/apps/web"');
-			expect(azStdDependabot).toContain('directory: "/apps/desktop"');
+			expect(azStdDependabot).toContain('directory: "/apps/native"');
 			expect(azStdDependabot).toContain('directory: "/apps/api"');
-			expect(azStdDependabot).toContain('directory: "/apps/desktop/src-tauri"');
+			expect(azStdDependabot).toContain('directory: "/apps/native/src-tauri"');
 			expect(azStdDependabot).not.toContain('directory: "/infra"');
 			expect(existsSync(join(destDir, '.github/workflows/deploy-azure-light.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/rust-api-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(true);
-			expect(existsSync(join(destDir, '.github/workflows/desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(destDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/aws-cdk-ci.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/terraform-validate.yml'))).toBe(false);
 			expect(result.warnings).toEqual([]);
@@ -912,7 +912,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			);
 
 			const result = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				name: 'my-desk',
@@ -928,8 +928,8 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			expect(result.created).toBeGreaterThan(0);
 			expect(result.updated).toBe(1);
-			expect(existsSync(join(destDir, 'apps/desktop/package.json'))).toBe(true);
-			expect(existsSync(join(destDir, 'apps/desktop/src-tauri/tauri.conf.json'))).toBe(true);
+			expect(existsSync(join(destDir, 'apps/native/package.json'))).toBe(true);
+			expect(existsSync(join(destDir, 'apps/native/src-tauri/tauri.conf.json'))).toBe(true);
 			expect(existsSync(join(destDir, 'apps/web'))).toBe(false);
 			expect(existsSync(join(destDir, 'infra'))).toBe(false);
 			expect(existsSync(join(destDir, 'compose.yaml'))).toBe(false);
@@ -953,7 +953,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(agentsMd).toContain(UPSTREAM_FEEDBACK_SKILL_PATH);
 
 			const tauriConf = JSON.parse(
-				readFileSync(join(destDir, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8')
+				readFileSync(join(destDir, 'apps/native/src-tauri/tauri.conf.json'), 'utf8')
 			) as {
 				productName: string;
 				identifier: string;
@@ -963,17 +963,17 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(tauriConf.identifier).toBe('com.example.my-desk');
 			expect(tauriConf.plugins['deep-link'].desktop.schemes).toEqual(['mydesk']);
 
-			const mainRs = readFileSync(join(destDir, 'apps/desktop/src-tauri/src/main.rs'), 'utf8');
-			expect(mainRs).toContain('my_desk_desktop_lib::run()');
+			const mainRs = readFileSync(join(destDir, 'apps/native/src-tauri/src/main.rs'), 'utf8');
+			expect(mainRs).toContain('my_desk_native_lib::run()');
 
 			const identityRs = readFileSync(
-				join(destDir, 'apps/desktop/src-tauri/src/identity.rs'),
+				join(destDir, 'apps/native/src-tauri/src/identity.rs'),
 				'utf8'
 			);
 			expect(identityRs).toContain('pub const DEEP_LINK_SCHEME: &str = "mydesk";');
 
 			const deepLinkRs = readFileSync(
-				join(destDir, 'apps/desktop/src-tauri/src/deep_link.rs'),
+				join(destDir, 'apps/native/src-tauri/src/deep_link.rs'),
 				'utf8'
 			);
 			expect(deepLinkRs).toContain('DEEP_LINK_SCHEME');
@@ -1012,13 +1012,13 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, 'proto/todo/v1/todo.proto'))).toBe(true);
 			expect(existsSync(join(destDir, 'docker/postgres/initdb.d/01-init.sql'))).toBe(true);
 			expect(existsSync(join(destDir, 'compose'))).toBe(false);
-			expect(existsSync(join(destDir, 'apps/desktop/src-tauri/Cargo.toml'))).toBe(true);
+			expect(existsSync(join(destDir, 'apps/native/src-tauri/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/deploy-gcp-standard.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/rust-api-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/deploy-gcp.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/aws-cdk-ci.yml'))).toBe(false);
-			expect(existsSync(join(destDir, '.github/workflows/desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(destDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/scripts-ci.yml'))).toBe(false);
 			expect(
 				readFileSync(join(destDir, '.github/workflows/terraform-validate.yml'), 'utf8')
@@ -1029,9 +1029,9 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(gcpStdDependabot).toContain('package-ecosystem: "github-actions"');
 			expect(gcpStdDependabot).toContain('package-ecosystem: "terraform"\n    directory: "/infra"');
 			expect(gcpStdDependabot).toContain('directory: "/apps/web"');
-			expect(gcpStdDependabot).toContain('directory: "/apps/desktop"');
+			expect(gcpStdDependabot).toContain('directory: "/apps/native"');
 			expect(gcpStdDependabot).toContain('directory: "/apps/api"');
-			expect(gcpStdDependabot).toContain('directory: "/apps/desktop/src-tauri"');
+			expect(gcpStdDependabot).toContain('directory: "/apps/native/src-tauri"');
 			expect(existsSync(join(destDir, UPSTREAM_FEEDBACK_SKILL_PATH))).toBe(true);
 			expect(pathExistsOnDisk(join(destDir, CLAUDE_FEEDBACK_SKILL_PATH))).toBe(true);
 			expect(readFileSync(join(destDir, CLAUDE_FEEDBACK_SKILL_PATH, 'SKILL.md'), 'utf8')).toContain(
@@ -1057,7 +1057,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(apiIgnore).toContain('!certs/rds-global-bundle.pem');
 			expect(apiIgnore).toContain('!certs/azure-pg-root-ca.pem');
 			expect(
-				readFileSync(join(destDir, 'apps/desktop/.gitignore'), 'utf8').split('\n')
+				readFileSync(join(destDir, 'apps/native/.gitignore'), 'utf8').split('\n')
 			).toContain('src-tauri/target/');
 			const gcpStdInfraIgnore = readFileSync(join(destDir, 'infra/.gitignore'), 'utf8').split('\n');
 			expect(gcpStdInfraIgnore).toContain('*.tfstate');
@@ -1074,8 +1074,8 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 		const destDir = createEmptyTargetDir();
 		try {
 			writeFileSync(join(destDir, 'compose.yaml'), '# custom compose\n', 'utf8');
-			mkdirSync(join(destDir, 'apps/desktop'), { recursive: true });
-			writeFileSync(join(destDir, 'apps/desktop/README.md'), '# custom desktop readme\n', 'utf8');
+			mkdirSync(join(destDir, 'apps/native'), { recursive: true });
+			writeFileSync(join(destDir, 'apps/native/README.md'), '# custom desktop readme\n', 'utf8');
 
 			// Dry run leaves destination untouched
 			const dryRes = runScaffold({
@@ -1110,13 +1110,13 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			});
 			expect(safeRes.skipped).toBe(2);
 			expect(readFileSync(join(destDir, 'compose.yaml'), 'utf8')).toBe('# custom compose\n');
-			expect(readFileSync(join(destDir, 'apps/desktop/README.md'), 'utf8')).toBe(
+			expect(readFileSync(join(destDir, 'apps/native/README.md'), 'utf8')).toBe(
 				'# custom desktop readme\n'
 			);
 
 			// Re-run with --force overwrites conflicts
 			const forceRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1129,7 +1129,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				templateRoot: REPO_ROOT
 			});
 			expect(forceRes.overwritten).toBeGreaterThan(0);
-			expect(readFileSync(join(destDir, 'apps/desktop/README.md'), 'utf8')).not.toBe(
+			expect(readFileSync(join(destDir, 'apps/native/README.md'), 'utf8')).not.toBe(
 				'# custom desktop readme\n'
 			);
 		} finally {
@@ -1140,7 +1140,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 	it('refuses to scaffold directly into the template repository itself', () => {
 		expect(() =>
 			runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1155,14 +1155,14 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 		).toThrow('template repository itself');
 	});
 
-	it('executes via CLI entrypoint without requiring --variant for --target=desktop', () => {
+	it('executes via CLI entrypoint without requiring --variant for --target=native', () => {
 		const destDir = createEmptyTargetDir();
 		try {
 			const res = runCmd(
 				[
 					'bun',
 					join(REPO_ROOT, 'scripts/scaffold.ts'),
-					'--target=desktop',
+					'--target=native',
 					'--name=cli-test',
 					'--yes'
 				],
@@ -1172,7 +1172,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				throw new Error(`CLI failed:\n${res.stdout}\n${res.stderr}`);
 			}
 			expect(res.stdout).toContain('Scaffold complete!');
-			expect(existsSync(join(destDir, 'apps/desktop/src-tauri/tauri.conf.json'))).toBe(true);
+			expect(existsSync(join(destDir, 'apps/native/src-tauri/tauri.conf.json'))).toBe(true);
 			expect(existsSync(join(destDir, UPSTREAM_FEEDBACK_SKILL_PATH))).toBe(true);
 			expect(pathExistsOnDisk(join(destDir, CLAUDE_FEEDBACK_SKILL_PATH))).toBe(true);
 			expect(readFileSync(join(destDir, CLAUDE_FEEDBACK_SKILL_PATH, 'SKILL.md'), 'utf8')).toContain(
@@ -1210,8 +1210,8 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(gcpWebDependabot).toContain('package-ecosystem: "terraform"\n    directory: "/infra"');
 			expect(gcpWebDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/web"');
 			expect(gcpWebDependabot).toContain('package-ecosystem: "docker"\n    directory: "/apps/web"');
-			expect(gcpWebDependabot).not.toContain('directory: "/apps/desktop"');
-			expect(gcpWebDependabot).not.toContain('directory: "/apps/desktop/src-tauri"');
+			expect(gcpWebDependabot).not.toContain('directory: "/apps/native"');
+			expect(gcpWebDependabot).not.toContain('directory: "/apps/native/src-tauri"');
 			expect(gcpWebDependabot).not.toContain('directory: "/apps/api"');
 			expect(existsSync(join(gcpWebDir, '.bun-version'))).toBe(true);
 			expect(existsSync(join(gcpWebDir, '.github/workflows/rust-api-ci.yml'))).toBe(false);
@@ -1239,14 +1239,14 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(gcpKeepApiDependabot).toContain('package-ecosystem: "docker"\n    directory: "/apps/web"');
 			expect(gcpKeepApiDependabot).toContain('package-ecosystem: "cargo"\n    directory: "/apps/api"');
 			expect(gcpKeepApiDependabot).toContain('package-ecosystem: "docker"\n    directory: "/apps/api"');
-			expect(gcpKeepApiDependabot).not.toContain('directory: "/apps/desktop"');
+			expect(gcpKeepApiDependabot).not.toContain('directory: "/apps/native"');
 			expect(existsSync(join(gcpWebKeepApiDir, '.bun-version'))).toBe(true);
 			expect(existsSync(join(gcpWebKeepApiDir, 'apps/api/rust-toolchain.toml'))).toBe(true);
 			expect(existsSync(join(gcpWebKeepApiDir, '.github/workflows/rust-api-ci.yml'))).toBe(true);
 			expect(existsSync(join(gcpWebKeepApiDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(false);
 
 			runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1262,14 +1262,14 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(desktopDependabot).toContain('package-ecosystem: "github-actions"');
 			expect(desktopDependabot).not.toContain('package-ecosystem: "bun"\n    directory: "/"');
 			expect(desktopDependabot).not.toContain('package-ecosystem: "npm"');
-			expect(desktopDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/desktop"');
-			expect(desktopDependabot).toContain('directory: "/apps/desktop/src-tauri"');
+			expect(desktopDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/native"');
+			expect(desktopDependabot).toContain('directory: "/apps/native/src-tauri"');
 			expect(desktopDependabot).not.toContain('directory: "/infra"');
 			expect(desktopDependabot).not.toContain('directory: "/apps/web"');
 			expect(desktopDependabot).not.toContain('directory: "/apps/api"');
 			expect(desktopDependabot).not.toContain('package-ecosystem: "docker"');
 			expect(existsSync(join(desktopDir, '.bun-version'))).toBe(true);
-			expect(existsSync(join(desktopDir, 'apps/desktop/src-tauri/rust-toolchain.toml'))).toBe(true);
+			expect(existsSync(join(desktopDir, 'apps/native/src-tauri/rust-toolchain.toml'))).toBe(true);
 			expect(existsSync(join(desktopDir, '.github/workflows/rust-api-ci.yml'))).toBe(false);
 			expect(existsSync(join(desktopDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(false);
 		} finally {
@@ -1297,7 +1297,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			});
 
 			const secondRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1320,12 +1320,12 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(merged.match(/package-ecosystem: "github-actions"/g)).toHaveLength(1);
 			expect(merged).toContain('package-ecosystem: "terraform"\n    directory: "/infra"');
 			expect(merged).toContain('directory: "/apps/web"');
-			expect(merged).toContain('directory: "/apps/desktop"');
-			expect(merged).toContain('directory: "/apps/desktop/src-tauri"');
+			expect(merged).toContain('directory: "/apps/native"');
+			expect(merged).toContain('directory: "/apps/native/src-tauri"');
 
 			// Running the same desktop scaffold a third time is idempotent for dependabot.yml
 			const thirdRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1354,7 +1354,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			writeFileSync(join(destDir, '.github/dependabot.yml'), custom, 'utf8');
 
 			const res = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1370,8 +1370,8 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			const action = res.actions.find((entry) => entry.relPath === '.github/dependabot.yml');
 			expect(action?.kind).toBe('skip');
 			expect(action?.detail).toContain('could not merge automatically');
-			expect(action?.detail).toContain('bun /apps/desktop');
-			expect(action?.detail).toContain('cargo /apps/desktop/src-tauri');
+			expect(action?.detail).toContain('bun /apps/native');
+			expect(action?.detail).toContain('cargo /apps/native/src-tauri');
 			expect(readFileSync(join(destDir, '.github/dependabot.yml'), 'utf8')).toBe(custom);
 		} finally {
 			rmSync(destDir, { recursive: true, force: true });
@@ -1385,7 +1385,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			// --dry-run plans .claude/skills/arat-feedback without writing it
 			const dryRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1406,7 +1406,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			// Initial scaffold creates .claude/skills/arat-feedback
 			runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1422,7 +1422,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			// Re-running without --force skips cleanly
 			const rerunRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1453,7 +1453,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			// Without --force, existing (even dangling) link is skipped without crashing
 			const danglingSkipRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1473,7 +1473,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			// With --force, existing/dangling entry is replaced with a working skill link
 			const forceRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				keepApi: false,
@@ -1579,7 +1579,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				['create', 'apps/web/.claude/skills/alpha', '../../.agents/skills/alpha']
 			]);
 			expect(
-				planWebClaudeSkillActions(stagingDir, destDir, { target: 'desktop', force: false })
+				planWebClaudeSkillActions(stagingDir, destDir, { target: 'native', force: false })
 			).toEqual([]);
 
 			// An existing entry (even a text stub left by a core.symlinks=false checkout) is skipped
@@ -1667,14 +1667,14 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 		}
 	}, 90_000);
 
-	it('skips web lockfile sync for --target=desktop and --dry-run, and surfaces warnings cleanly when lockfile sync fails', () => {
+	it('skips web lockfile sync for --target=native and --dry-run, and surfaces warnings cleanly when lockfile sync fails', () => {
 		const desktopDest = createEmptyTargetDir();
 		const dryRunDest = createEmptyTargetDir();
 		const offlineDest = createEmptyTargetDir();
 		try {
 			let desktopRunnerCalled = false;
 			const desktopRes = runScaffold({
-				target: 'desktop',
+				target: 'native',
 				variant: 'light',
 				cloud: 'gcp',
 				name: 'desk-only',
@@ -1765,7 +1765,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				['create', 'apps/desktop-local/.claude/skills/alpha', '../../.agents/skills/alpha']
 			]);
 			expect(
-				planDesktopLocalClaudeSkillActions(stagingDir, destDir, { target: 'desktop', force: false })
+				planDesktopLocalClaudeSkillActions(stagingDir, destDir, { target: 'native', force: false })
 			).toEqual([]);
 			expect(
 				planDesktopLocalClaudeSkillActions(stagingDir, destDir, { target: 'both', force: false })
@@ -1878,9 +1878,9 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				'buf.gen.yaml',
 				'apps/web',
 				'apps/api',
-				'apps/desktop',
+				'apps/native',
 				'.github/workflows/web-app-ci.yml',
-				'.github/workflows/desktop-ci.yml',
+				'.github/workflows/native-desktop-ci.yml',
 				'.github/workflows/rust-api-ci.yml',
 				'.github/workflows/terraform-validate.yml',
 				'.github/workflows/aws-cdk-ci.yml',
@@ -1901,7 +1901,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				'package-ecosystem: "cargo"\n    directory: "/apps/desktop-local/src-tauri"'
 			);
 			expect(dependabot).not.toContain('directory: "/apps/web"');
-			expect(dependabot).not.toContain('directory: "/apps/desktop"');
+			expect(dependabot).not.toContain('directory: "/apps/native"');
 			expect(dependabot).not.toContain('directory: "/infra"');
 
 			// Non-colliding -local renames
@@ -2123,17 +2123,17 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 
 			// Existing cloud targets remain intact alongside desktop-local
 			expect(existsSync(join(cloudFirstDir, 'apps/web/package.json'))).toBe(true);
-			expect(existsSync(join(cloudFirstDir, 'apps/desktop/package.json'))).toBe(true);
+			expect(existsSync(join(cloudFirstDir, 'apps/native/package.json'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, 'apps/desktop-local/package.json'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, 'infra/cloud_run.tf'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, 'compose.yaml'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, '.github/workflows/web-app-ci.yml'))).toBe(true);
-			expect(existsSync(join(cloudFirstDir, '.github/workflows/desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(cloudFirstDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, '.github/workflows/desktop-local-ci.yml'))).toBe(true);
 
-			// Non-colliding identifiers between apps/desktop and apps/desktop-local
+			// Non-colliding identifiers between apps/native and apps/desktop-local
 			const cloudDesktopConf = JSON.parse(
-				readFileSync(join(cloudFirstDir, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8')
+				readFileSync(join(cloudFirstDir, 'apps/native/src-tauri/tauri.conf.json'), 'utf8')
 			);
 			const localDesktopConf = JSON.parse(
 				readFileSync(join(cloudFirstDir, 'apps/desktop-local/src-tauri/tauri.conf.json'), 'utf8')
@@ -2148,8 +2148,8 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(mergedDependabot.match(/package-ecosystem: "github-actions"/g)).toHaveLength(1);
 			expect(mergedDependabot).toContain('directory: "/infra"');
 			expect(mergedDependabot).toContain('directory: "/apps/web"');
-			expect(mergedDependabot).toContain('directory: "/apps/desktop"');
-			expect(mergedDependabot).toContain('directory: "/apps/desktop/src-tauri"');
+			expect(mergedDependabot).toContain('directory: "/apps/native"');
+			expect(mergedDependabot).toContain('directory: "/apps/native/src-tauri"');
 			expect(mergedDependabot).toContain('directory: "/apps/desktop-local"');
 			expect(mergedDependabot).toContain('directory: "/apps/desktop-local/src-tauri"');
 
@@ -2208,7 +2208,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				target: 'both',
 				variant: 'standard',
 				cloud: 'gcp',
-				crates: ['apps/api', 'apps/desktop/src-tauri']
+				crates: ['apps/api', 'apps/native/src-tauri']
 			},
 			{
 				label: 'GCP Standard both (short slug aaa)',
@@ -2216,7 +2216,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				target: 'both',
 				variant: 'standard',
 				cloud: 'gcp',
-				crates: ['apps/api', 'apps/desktop/src-tauri']
+				crates: ['apps/api', 'apps/native/src-tauri']
 			},
 			{
 				label: 'GCP Standard both (short late-sorting slug zzz)',
@@ -2224,7 +2224,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				target: 'both',
 				variant: 'standard',
 				cloud: 'gcp',
-				crates: ['apps/api', 'apps/desktop/src-tauri']
+				crates: ['apps/api', 'apps/native/src-tauri']
 			},
 			{
 				label: 'GCP Standard both (max-length late-sorting slug)',
@@ -2232,7 +2232,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				target: 'both',
 				variant: 'standard',
 				cloud: 'gcp',
-				crates: ['apps/api', 'apps/desktop/src-tauri']
+				crates: ['apps/api', 'apps/native/src-tauri']
 			},
 			{
 				label: 'desktop-local (short slug aaa)',

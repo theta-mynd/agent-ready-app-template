@@ -5,17 +5,17 @@ import {
 	STATELESS_ACCOUNT_OPTIONS,
 	STATELESS_AUTH_DATABASE_HOOKS
 } from '#lib/server/auth.js';
-import {
-	buildDesktopCallbackDeepLink,
-	DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME,
-	DESKTOP_BRIDGE_CSP,
-	DESKTOP_OAUTH_STATE_PREFIX,
-	describeIgnoredDesktopDeepLinkScheme,
-	extractAuthCallbackProvider,
-	parseDesktopDeepLinkScheme,
-	renderDesktopCallbackBridgeResponse
-} from '#lib/server/desktop-auth.js';
 import type { ResolvedServerConfig } from '#lib/server/env.js';
+import {
+	buildNativeCallbackDeepLink,
+	DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME,
+	describeIgnoredNativeDeepLinkScheme,
+	extractAuthCallbackProvider,
+	NATIVE_BRIDGE_CSP,
+	NATIVE_OAUTH_STATE_PREFIX,
+	parseNativeDeepLinkScheme,
+	renderNativeCallbackBridgeResponse
+} from '#lib/server/native-auth.js';
 import { applySecurityHeaders } from '#lib/server/security-headers.js';
 
 const APP_ORIGIN = 'https://app.example.com';
@@ -45,7 +45,7 @@ function makeConfig(overrides: Partial<ResolvedServerConfig> = {}): ResolvedServ
 		microsoftConfigured: false,
 		addressHeader: '',
 		ipAddressHeaders: ['x-forwarded-for', 'x-client-ip'],
-		desktopDeepLinkScheme: 'myapp',
+		nativeDeepLinkScheme: 'myapp',
 		authAccessMode: 'allowlist',
 		allowedEmails: ['desktop@example.com'],
 		allowedDomains: [],
@@ -82,17 +82,17 @@ function cookieHeader(response: Response): string {
 		.join('; ');
 }
 
-describe('parseDesktopDeepLinkScheme', () => {
+describe('parseNativeDeepLinkScheme', () => {
 	it('defaults to the template scheme in development and disables the bridge in production when unset', () => {
-		expect(parseDesktopDeepLinkScheme('', false)).toBe(DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME);
-		expect(parseDesktopDeepLinkScheme(undefined, false)).toBe(DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME);
-		expect(parseDesktopDeepLinkScheme('', true)).toBeNull();
-		expect(parseDesktopDeepLinkScheme(undefined, true)).toBeNull();
+		expect(parseNativeDeepLinkScheme('', false)).toBe(DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME);
+		expect(parseNativeDeepLinkScheme(undefined, false)).toBe(DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME);
+		expect(parseNativeDeepLinkScheme('', true)).toBeNull();
+		expect(parseNativeDeepLinkScheme(undefined, true)).toBeNull();
 	});
 
 	it('normalizes valid custom schemes and rejects web, dangerous, or placeholder schemes', () => {
-		expect(parseDesktopDeepLinkScheme('  My-App.Desktop+1  ', true)).toBe('my-app.desktop+1');
-		expect(parseDesktopDeepLinkScheme('myapp', false)).toBe('myapp');
+		expect(parseNativeDeepLinkScheme('  My-App.Native+1  ', true)).toBe('my-app.native+1');
+		expect(parseNativeDeepLinkScheme('myapp', false)).toBe('myapp');
 
 		for (const rejected of [
 			'http',
@@ -112,8 +112,8 @@ describe('parseDesktopDeepLinkScheme', () => {
 			'bad_scheme',
 			'bad://scheme'
 		]) {
-			expect(parseDesktopDeepLinkScheme(rejected, true), rejected).toBeNull();
-			expect(parseDesktopDeepLinkScheme(rejected, false), rejected).toBeNull();
+			expect(parseNativeDeepLinkScheme(rejected, true), rejected).toBeNull();
+			expect(parseNativeDeepLinkScheme(rejected, false), rejected).toBeNull();
 		}
 	});
 });
@@ -131,31 +131,31 @@ describe('extractAuthCallbackProvider', () => {
 	});
 });
 
-describe('buildDesktopCallbackDeepLink', () => {
+describe('buildNativeCallbackDeepLink', () => {
 	it('unwraps prefixed state and forwards only allowlisted OAuth parameters', () => {
 		for (const provider of ['google', 'cognito', 'microsoft']) {
 			const url = new URL(
-				`${APP_ORIGIN}/api/auth/callback/${provider}?code=auth-code-1&state=${DESKTOP_OAUTH_STATE_PREFIX}rawState123&session_state=ignored&extra=dropped`
+				`${APP_ORIGIN}/api/auth/callback/${provider}?code=auth-code-1&state=${NATIVE_OAUTH_STATE_PREFIX}rawState123&session_state=ignored&extra=dropped`
 			);
-			const deepLink = buildDesktopCallbackDeepLink(url, provider, 'myapp');
+			const deepLink = buildNativeCallbackDeepLink(url, provider, 'myapp');
 			expect(deepLink).toBe(`myapp://auth/callback/${provider}?state=rawState123&code=auth-code-1`);
 		}
 	});
 
 	it('forwards the RFC 9207 issuer together with the code', () => {
 		const url = new URL(
-			`${APP_ORIGIN}/api/auth/callback/google?state=${DESKTOP_OAUTH_STATE_PREFIX}rawState123&code=c1&iss=${encodeURIComponent('https://accounts.google.com')}`
+			`${APP_ORIGIN}/api/auth/callback/google?state=${NATIVE_OAUTH_STATE_PREFIX}rawState123&code=c1&iss=${encodeURIComponent('https://accounts.google.com')}`
 		);
-		expect(buildDesktopCallbackDeepLink(url, 'google', 'myapp')).toBe(
+		expect(buildNativeCallbackDeepLink(url, 'google', 'myapp')).toBe(
 			'myapp://auth/callback/google?state=rawState123&code=c1&iss=https%3A%2F%2Faccounts.google.com'
 		);
 	});
 
 	it('forwards IdP error callbacks back to the desktop window when state is tagged', () => {
 		const url = new URL(
-			`${APP_ORIGIN}/api/auth/callback/microsoft?error=access_denied&error_description=User+cancelled&state=${DESKTOP_OAUTH_STATE_PREFIX}rawState999`
+			`${APP_ORIGIN}/api/auth/callback/microsoft?error=access_denied&error_description=User+cancelled&state=${NATIVE_OAUTH_STATE_PREFIX}rawState999`
 		);
-		const deepLink = buildDesktopCallbackDeepLink(url, 'microsoft', 'myapp');
+		const deepLink = buildNativeCallbackDeepLink(url, 'microsoft', 'myapp');
 		expect(deepLink).toBe(
 			'myapp://auth/callback/microsoft?state=rawState999&error=access_denied&error_description=User+cancelled'
 		);
@@ -164,7 +164,7 @@ describe('buildDesktopCallbackDeepLink', () => {
 	it('returns null for regular web callbacks and malformed or unsupported inputs', () => {
 		// Regular browser callback (no desktop prefix)
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=regularState`),
 				'google',
 				'myapp'
@@ -173,16 +173,16 @@ describe('buildDesktopCallbackDeepLink', () => {
 
 		// Missing or empty unwrapped state
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(`${APP_ORIGIN}/api/auth/callback/google?code=c1`),
 				'google',
 				'myapp'
 			)
 		).toBeNull();
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(
-					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${DESKTOP_OAUTH_STATE_PREFIX}`
+					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${NATIVE_OAUTH_STATE_PREFIX}`
 				),
 				'google',
 				'myapp'
@@ -191,9 +191,9 @@ describe('buildDesktopCallbackDeepLink', () => {
 
 		// Duplicate state parameters (HTTP parameter pollution)
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(
-					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${DESKTOP_OAUTH_STATE_PREFIX}a&state=${DESKTOP_OAUTH_STATE_PREFIX}b`
+					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${NATIVE_OAUTH_STATE_PREFIX}a&state=${NATIVE_OAUTH_STATE_PREFIX}b`
 				),
 				'google',
 				'myapp'
@@ -202,9 +202,9 @@ describe('buildDesktopCallbackDeepLink', () => {
 
 		// State with whitespace or control characters
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(
-					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${encodeURIComponent(`${DESKTOP_OAUTH_STATE_PREFIX}bad state`)}`
+					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${encodeURIComponent(`${NATIVE_OAUTH_STATE_PREFIX}bad state`)}`
 				),
 				'google',
 				'myapp'
@@ -213,18 +213,18 @@ describe('buildDesktopCallbackDeepLink', () => {
 
 		// Unsupported provider or invalid scheme
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(
-					`${APP_ORIGIN}/api/auth/callback/github?code=c1&state=${DESKTOP_OAUTH_STATE_PREFIX}ok`
+					`${APP_ORIGIN}/api/auth/callback/github?code=c1&state=${NATIVE_OAUTH_STATE_PREFIX}ok`
 				),
 				'github',
 				'myapp'
 			)
 		).toBeNull();
 		expect(
-			buildDesktopCallbackDeepLink(
+			buildNativeCallbackDeepLink(
 				new URL(
-					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${DESKTOP_OAUTH_STATE_PREFIX}ok`
+					`${APP_ORIGIN}/api/auth/callback/google?code=c1&state=${NATIVE_OAUTH_STATE_PREFIX}ok`
 				),
 				'google',
 				'javascript'
@@ -233,17 +233,17 @@ describe('buildDesktopCallbackDeepLink', () => {
 	});
 });
 
-describe('renderDesktopCallbackBridgeResponse', () => {
+describe('renderNativeCallbackBridgeResponse', () => {
 	it('renders a script-free, no-store handoff page with HTML-escaped deep link', async () => {
 		const deepLink = 'myapp://auth/callback/microsoft?state=abc&code=123';
-		const rawResponse = renderDesktopCallbackBridgeResponse(deepLink);
+		const rawResponse = renderNativeCallbackBridgeResponse(deepLink);
 		const secured = applySecurityHeaders(
 			rawResponse,
 			new URL(`${APP_ORIGIN}/api/auth/callback/microsoft`),
 			{
 				isDev: false,
 				isApi: true,
-				contentSecurityPolicy: DESKTOP_BRIDGE_CSP,
+				contentSecurityPolicy: NATIVE_BRIDGE_CSP,
 				referrerPolicy: 'no-referrer'
 			}
 		);
@@ -252,7 +252,7 @@ describe('renderDesktopCallbackBridgeResponse', () => {
 		expect(secured.headers.get('content-type')).toBe('text/html; charset=utf-8');
 		expect(secured.headers.get('cache-control')).toBe('no-store');
 		expect(secured.headers.get('referrer-policy')).toBe('no-referrer');
-		expect(secured.headers.get('content-security-policy')).toBe(DESKTOP_BRIDGE_CSP);
+		expect(secured.headers.get('content-security-policy')).toBe(NATIVE_BRIDGE_CSP);
 		expect(secured.headers.get('x-frame-options')).toBe('DENY');
 
 		const html = await secured.text();
@@ -262,7 +262,7 @@ describe('renderDesktopCallbackBridgeResponse', () => {
 
 	it('leaves the browser only on an explicit click, never by itself', async () => {
 		const deepLink = 'myapp://auth/callback/google?state=abc&code=123';
-		const html = await renderDesktopCallbackBridgeResponse(deepLink).text();
+		const html = await renderNativeCallbackBridgeResponse(deepLink).text();
 
 		// No automatic forward: the person confirms that they started this sign-in.
 		expect(html.toLowerCase()).not.toContain('http-equiv="refresh"');
@@ -274,14 +274,17 @@ describe('renderDesktopCallbackBridgeResponse', () => {
 		expect(html).toContain(
 			'<a class="btn" href="myapp://auth/callback/google?state=abc&amp;code=123">'
 		);
-		expect(html).toContain('Continue only if you started this sign-in from the desktop app');
+		expect(html).toContain('Open App');
+		expect(html).toContain(
+			'Continue only if you started this sign-in from the installed app on this device, not from a web browser.'
+		);
 	});
 });
 
-describe('describeIgnoredDesktopDeepLinkScheme', () => {
+describe('describeIgnoredNativeDeepLinkScheme', () => {
 	it('is silent for an unset or usable scheme and explains an ignored value', () => {
 		for (const fine of [undefined, '', '   ', 'myapp', ' My-App ']) {
-			expect(describeIgnoredDesktopDeepLinkScheme(fine)).toBeNull();
+			expect(describeIgnoredNativeDeepLinkScheme(fine)).toBeNull();
 		}
 		for (const ignored of [
 			'your-app-scheme',
@@ -292,8 +295,8 @@ describe('describeIgnoredDesktopDeepLinkScheme', () => {
 			'my_app',
 			'1app'
 		]) {
-			const warning = describeIgnoredDesktopDeepLinkScheme(ignored);
-			expect(warning, ignored).toContain('DESKTOP_DEEP_LINK_SCHEME');
+			const warning = describeIgnoredNativeDeepLinkScheme(ignored);
+			expect(warning, ignored).toContain('NATIVE_DEEP_LINK_SCHEME');
 			expect(warning, ignored).toContain('disabled');
 		}
 	});
@@ -359,13 +362,13 @@ describe('desktop OAuth end-to-end stateless handoff', () => {
 		expect(rawState).toBeTruthy();
 
 		// 2. Desktop shell prefixes `state` before opening the IdP URL in the OS browser.
-		const osBrowserTaggedState = `${DESKTOP_OAUTH_STATE_PREFIX}${rawState}`;
+		const osBrowserTaggedState = `${NATIVE_OAUTH_STATE_PREFIX}${rawState}`;
 
 		// 3. IdP redirects the OS browser (which has NO WebView cookies) to /api/auth/callback/google.
 		const osBrowserCallbackUrl = new URL(
 			`${APP_ORIGIN}/api/auth/callback/google?code=mock-auth-code&state=${encodeURIComponent(osBrowserTaggedState)}`
 		);
-		const deepLink = buildDesktopCallbackDeepLink(osBrowserCallbackUrl, 'google', 'myapp');
+		const deepLink = buildNativeCallbackDeepLink(osBrowserCallbackUrl, 'google', 'myapp');
 		expect(deepLink).toBe(`myapp://auth/callback/google?state=${rawState}&code=mock-auth-code`);
 
 		// 4. Desktop shell maps `myapp://auth/callback/google?...` back to the app origin and navigates

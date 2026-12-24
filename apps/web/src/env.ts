@@ -20,7 +20,7 @@ export const variables = defineEnvVars({
 	MICROSOFT_TENANT_ID: { schema: optionalString },
 	MICROSOFT_AUTHORITY: { schema: optionalString },
 	ADDRESS_HEADER: { schema: optionalString },
-	DESKTOP_DEEP_LINK_SCHEME: { schema: optionalString },
+	NATIVE_DEEP_LINK_SCHEME: { schema: optionalString },
 	AUTH_ACCESS_MODE: { schema: optionalString },
 	ALLOWED_EMAILS: { schema: optionalString },
 	ALLOWED_DOMAINS: { schema: optionalString },

@@ -10,26 +10,26 @@ import {
 	shouldUseStandardE2eSessionStore
 } from '#lib/server/auth.js';
 import { getBackendAuthMode } from '#lib/server/backend.js';
-import {
-	buildDesktopCallbackDeepLink,
-	DESKTOP_BRIDGE_CSP,
-	extractAuthCallbackProvider,
-	renderDesktopCallbackBridgeResponse
-} from '#lib/server/desktop-auth.js';
 import { assertMockScreensAllowed, getServerConfig } from '#lib/server/env.js';
+import {
+	buildNativeCallbackDeepLink,
+	extractAuthCallbackProvider,
+	NATIVE_BRIDGE_CSP,
+	renderNativeCallbackBridgeResponse
+} from '#lib/server/native-auth.js';
 import { applySecurityHeaders } from '#lib/server/security-headers.js';
 import { building } from '$app/env';
 
 // Refuse to start when ENABLE_MOCK_SCREENS=true reaches a production deployment, so fixtures can never
 // replace real data (see assertMockScreensAllowed). The build has no runtime environment, so skip it there.
-// An ignored DESKTOP_DEEP_LINK_SCHEME value only disables the desktop sign-in handoff, so it is logged
+// An ignored NATIVE_DEEP_LINK_SCHEME value only disables the native sign-in handoff, so it is logged
 // instead of stopping the server.
 export const init: ServerInit = () => {
 	if (building) return;
 	const config = getServerConfig();
 	assertMockScreensAllowed(config);
-	if (config.desktopDeepLinkSchemeWarning) {
-		console.warn(`[auth] ${config.desktopDeepLinkSchemeWarning}`);
+	if (config.nativeDeepLinkSchemeWarning) {
+		console.warn(`[auth] ${config.nativeDeepLinkSchemeWarning}`);
 	}
 };
 
@@ -61,18 +61,18 @@ const handleAuth: Handle = async ({ event, resolve }) => {
 				securityOptions
 			);
 		}
-		if (event.request.method === 'GET' && config.desktopDeepLinkScheme) {
+		if (event.request.method === 'GET' && config.nativeDeepLinkScheme) {
 			const provider = extractAuthCallbackProvider(pathname);
 			if (provider) {
-				const deepLinkUrl = buildDesktopCallbackDeepLink(
+				const deepLinkUrl = buildNativeCallbackDeepLink(
 					event.url,
 					provider,
-					config.desktopDeepLinkScheme
+					config.nativeDeepLinkScheme
 				);
 				if (deepLinkUrl) {
-					return applySecurityHeaders(renderDesktopCallbackBridgeResponse(deepLinkUrl), event.url, {
+					return applySecurityHeaders(renderNativeCallbackBridgeResponse(deepLinkUrl), event.url, {
 						...securityOptions,
-						contentSecurityPolicy: DESKTOP_BRIDGE_CSP,
+						contentSecurityPolicy: NATIVE_BRIDGE_CSP,
 						referrerPolicy: 'no-referrer'
 					});
 				}

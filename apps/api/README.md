@@ -42,10 +42,10 @@ Protobuf definitions live in [`../../proto/`](../../proto/) and are compiled by 
 
 Dependabot monitors [`Dockerfile`](./Dockerfile) under the `docker` ecosystem, but does not update `rust-toolchain.toml` or GitHub Actions `toolchain:` inputs. When upgrading Rust, bump all of the following together and re-verify `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`:
 
-- [`apps/api/rust-toolchain.toml`](./rust-toolchain.toml), `apps/desktop/src-tauri/rust-toolchain.toml`, and `apps/desktop-local/src-tauri/rust-toolchain.toml`
+- [`apps/api/rust-toolchain.toml`](./rust-toolchain.toml), `apps/native/src-tauri/rust-toolchain.toml`, and `apps/desktop-local/src-tauri/rust-toolchain.toml`
 - `FROM rust:<version>-bookworm` in [`apps/api/Dockerfile`](./Dockerfile)
-- `dtolnay/rust-toolchain` `toolchain:` inputs in `.github/workflows/rust-api-ci.yml`, `.github/workflows/web-app-ci.yml`, `.github/workflows/desktop-ci.yml`, and `.github/workflows/desktop-local-ci.yml`
-- Re-verify (and update together if needed) the opt-in nightly branch-coverage toolchain date (`nightly-2026-12-01`) documented in `apps/api/README.md`, `apps/desktop/README.md`, and `apps/desktop-local/README.md`
+- `dtolnay/rust-toolchain` `toolchain:` inputs in `.github/workflows/rust-api-ci.yml`, `.github/workflows/web-app-ci.yml`, `.github/workflows/native-desktop-ci.yml`, and `.github/workflows/desktop-local-ci.yml`
+- Re-verify (and update together if needed) the opt-in nightly branch-coverage toolchain date (`nightly-2026-12-01`) documented in `apps/api/README.md`, `apps/native/README.md`, and `apps/desktop-local/README.md`
 
 ### 1. Start PostgreSQL 18 (Standard profile)
 

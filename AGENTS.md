@@ -9,7 +9,7 @@ This file defines shared rules for all AI coding agents and contributors working
 - **Primary target (Light architecture):** `<$10/month` (`min_instance_count = 0`, scale-to-zero) on Google Cloud (`asia-northeast1`).
   - Single-container **Cloud Run v2** running **Svelte 5 + SvelteKit 3** (`adapter-bun`, `shadcn-svelte` `sidebar-07` Home / `login-03` Login, `better-auth` Stateless Cookie + Google OAuth only, hardened **distroless** runtime image).
   - **Cloud Firestore (Standard Edition, Native Mode)** accessed server-side only via Cloud Run runtime service account.
-  - **Tauri** desktop wrapper (`apps/desktop/`) delegating Google OAuth to the OS browser + Deep Link callback.
+  - **Tauri** native shell (`apps/native/`) delegating Google OAuth to the OS browser + Deep Link callback.
 - **No always-on fixed-cost resources:** Do NOT introduce Cloud SQL, Cloud Load Balancing, or non-zero `min_instance_count` into the Light architecture.
 - **Standard architecture (GCP):** Multi-service variant (`apps/api/` Rust Connect RPC + Axum + `sqlx` + PostgreSQL 18 RLS, Private-IP Cloud SQL + Direct VPC Egress + Private Cloud DNS, `infra/gcp/standard/`, `bun run init` switcher) is implemented and live-verified.
 - **AWS architecture (Light & Standard):** Implemented and live-verified (`infra/aws/light/` CloudFront + Lambda Web Functions + Aurora DSQL + Cognito, `infra/aws/standard/` CloudFront VPC Origin + ECS Fargate + Service Connect + Aurora PostgreSQL 18 RLS, `--cloud=aws`, ADR-0003 / ADR-0004).
@@ -90,9 +90,9 @@ This file defines shared rules for all AI coding agents and contributors working
   - `package.json`
   - `apps/web/package.json`
   - `apps/api/Cargo.toml`
-  - `apps/desktop/package.json`
-  - `apps/desktop/src-tauri/Cargo.toml`
-  - `apps/desktop/src-tauri/tauri.conf.json`
+  - `apps/native/package.json`
+  - `apps/native/src-tauri/Cargo.toml`
+  - `apps/native/src-tauri/tauri.conf.json`
   - `apps/desktop-local/package.json`
   - `apps/desktop-local/src-tauri/Cargo.toml`
   - `apps/desktop-local/src-tauri/tauri.conf.json`
@@ -101,7 +101,7 @@ This file defines shared rules for all AI coding agents and contributors working
   - Keep `.github/release.yml` configured so GitHub Release Notes categorize PRs cleanly.
 - **Release Procedure:**
   1. Open a dedicated release-preparation Issue & Draft PR to synchronize manifest versions and update `CHANGELOG.md`.
-  2. Verify all required CI checks (`Web App CI`, `Rust API CI`, `Proto Stubs CI`, `Desktop CI`, `Desktop Local CI`, `Terraform Validate`, `AWS CDK CI`, `Azure Bicep CI`, `Scripts CI`, `Secret Scan`) and `bun run test:init` + `bun run test:scaffold` + `bun run test:scaffold-source` pass on `main` after merging.
+  2. Verify all required CI checks (`Web App CI`, `Rust API CI`, `Proto Stubs CI`, `Native Desktop CI`, `Desktop Local CI`, `Terraform Validate`, `AWS CDK CI`, `Azure Bicep CI`, `Scripts CI`, `Secret Scan`) and `bun run test:init` + `bun run test:scaffold` + `bun run test:scaffold-source` pass on `main` after merging.
   3. Create and push an **annotated tag** on the merged `main` commit (`git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z`).
   4. Publish the GitHub Release (`gh release create vX.Y.Z`) summarizing the `CHANGELOG.md` entry.
   5. Confirm that `Release Assets` (`.github/workflows/release-assets.yml`, triggered by the published Release) attached `agent-ready-app-template-vX.Y.Z-scaffold-source.tar.gz` and its `.sha256` file (`gh release view vX.Y.Z --json assets`). The archive is the tagged tree minus `SCAFFOLD_SOURCE_EXCLUSIONS` in `scripts/pack-scaffold-source.ts`; change that list only there, and keep `bun run test:scaffold-source` green. If the run failed or did not start (a Release created with the workflow `GITHUB_TOKEN` does not trigger it), re-run it with `gh workflow run release-assets.yml -f tag=vX.Y.Z` (pass `-f overwrite=true` only when intentionally replacing existing assets, since rebuilding can change checksums for pinned consumers).

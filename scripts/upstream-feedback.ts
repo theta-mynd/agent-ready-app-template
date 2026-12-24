@@ -20,7 +20,7 @@ Report template-originated defects back to the upstream template repository [\`$
 ## When to Use
 
 Use this skill when you encounter an issue that originates from \`agent-ready-app-template\` itself, such as:
-- Bugs in scaffolded BFF, Rust API, Tauri desktop wrapper, IaC (Terraform / AWS CDK / Azure Bicep), Docker/Compose, or CI workflows
+- Bugs in scaffolded BFF, Rust API, Tauri native shell, IaC (Terraform / AWS CDK / Azure Bicep), Docker/Compose, or CI workflows
 - Broken links, typos, outdated instructions, or inaccurate documentation copied from the template
 - Bugs or friction in \`bun run init\` or \`bunx github:${UPSTREAM_REPO}\` scaffolding behavior
 
@@ -51,7 +51,7 @@ Do **not** use this skill for bugs caused by project-specific features or custom
 ## Recommended Issue Template
 
 - **Summary:** Concise description of the bug, typo, or broken behavior
-- **Template Context:** Component (\`web\` / \`api\` / \`desktop\` / \`infra\` / \`cli\` / \`docs\`), architecture variant (\`light\` / \`standard\`), and cloud (\`gcp\` / \`aws\` / \`azure\`)
+- **Template Context:** Component (\`web\` / \`api\` / \`native\` / \`desktop-local\` / \`infra\` / \`cli\` / \`docs\`), architecture variant (\`light\` / \`standard\`), and cloud (\`gcp\` / \`aws\` / \`azure\`)
 - **Location:** File path(s) relative to the template repository
 - **Observed vs. Expected Behavior:** What happened and what should happen instead
 - **Minimal Reproduction / Suggested Fix:** Sanitized steps or proposed fix (if known)
