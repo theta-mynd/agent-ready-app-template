@@ -38,7 +38,13 @@
     "deep-link": {
       "desktop": {
         "schemes": ["agentreadyapp"]
-      }
+      },
+      "mobile": [
+        {
+          "scheme": ["agentreadyapp"],
+          "appLink": false
+        }
+      ]
     }
   }
 }

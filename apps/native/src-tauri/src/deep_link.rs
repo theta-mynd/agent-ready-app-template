@@ -1,6 +1,60 @@
+use std::sync::{Mutex, MutexGuard};
+
 use url::Url;
 
 use crate::config::DEEP_LINK_SCHEME;
+
+/// Holds deep links until the main WebView has started its first page load.
+///
+/// On Android the WebView runtime posts the initial page load to the UI thread, so a navigation
+/// requested during `setup` runs before it and is then replaced by the initial page. A sign-in
+/// callback that cold-starts the app would be lost that way.
+#[derive(Debug)]
+pub struct DeepLinkGate {
+    state: Mutex<GateState>,
+}
+
+#[derive(Debug)]
+struct GateState {
+    is_open: bool,
+    held: Vec<Url>,
+}
+
+impl DeepLinkGate {
+    /// Creates a gate that holds links until [`Self::open`] when `hold_until_first_load` is true,
+    /// and that lets every link through otherwise.
+    pub fn new(hold_until_first_load: bool) -> Self {
+        Self {
+            state: Mutex::new(GateState {
+                is_open: !hold_until_first_load,
+                held: Vec::new(),
+            }),
+        }
+    }
+
+    /// Returns the links to handle now. Links that arrive too early are kept for [`Self::open`].
+    pub fn admit(&self, urls: Vec<Url>) -> Vec<Url> {
+        let mut state = self.lock();
+        if state.is_open {
+            return urls;
+        }
+        state.held.extend(urls);
+        Vec::new()
+    }
+
+    /// Records that the first page load has started and returns the links held until then.
+    pub fn open(&self) -> Vec<Url> {
+        let mut state = self.lock();
+        state.is_open = true;
+        std::mem::take(&mut state.held)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 /// Action resolved from an incoming `DEEP_LINK_SCHEME` URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,6 +264,23 @@ mod tests {
         assert!(resolve_deep_link_navigation(&deep_link("open/%2e%2e%2fsecret"), &origin).is_err());
         assert!(resolve_deep_link_navigation(&deep_link("open/todos//nested"), &origin).is_err());
         assert!(resolve_deep_link_navigation(&deep_link("open//evil.example"), &origin).is_err());
+    }
+
+    #[test]
+    fn gate_holds_links_until_the_first_page_load_starts() {
+        let callback = deep_link("auth/callback/google?code=abc&state=xyz");
+        let open = deep_link("open/todos");
+
+        let gate = DeepLinkGate::new(true);
+        assert!(gate.admit(vec![callback.clone()]).is_empty());
+        assert_eq!(gate.open(), vec![callback.clone()]);
+        // Later page loads must not replay the launch link.
+        assert!(gate.open().is_empty());
+        assert_eq!(gate.admit(vec![open.clone()]), vec![open.clone()]);
+
+        let pass_through = DeepLinkGate::new(false);
+        assert_eq!(pass_through.admit(vec![open.clone()]), vec![open]);
+        assert!(pass_through.open().is_empty());
     }
 
     #[test]

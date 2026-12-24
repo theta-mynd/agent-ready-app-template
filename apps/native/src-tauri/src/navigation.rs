@@ -252,6 +252,20 @@ impl NavigationPolicy {
         }
     }
 
+    /// Plans what the navigation handler does for `<scheme>://licenses` at `now`.
+    ///
+    /// The WebView never loads the link itself. On desktop the notice opens with the OS browser,
+    /// so the request takes the same rate limit slot as an ordinary external link: a page cannot
+    /// use the link to open browser tabs without limit.
+    pub fn plan_licenses(&self, throttles: &HandoffThrottles, now: Instant) -> NavigationPlan {
+        let (open_in_os, refusal) = plan_handoff(throttles, Handoff::External, now);
+        NavigationPlan {
+            load_in_webview: false,
+            open_in_os,
+            refusal,
+        }
+    }
+
     /// Plans what the new-window handler does for `url` at `now`, taking a rate limit slot when
     /// the URL is handed to the OS.
     pub fn plan_new_window(
@@ -1408,6 +1422,34 @@ mod tests {
             let input = url(unchanged);
             assert_eq!(policy.prepare_handoff_url(&input), input, "{unchanged}");
         }
+    }
+
+    #[test]
+    fn license_links_share_the_external_rate_limit() {
+        let policy = policy_for("https://app.example.com");
+        let throttles = HandoffThrottles::default();
+        let start = Instant::now();
+
+        let first = policy.plan_licenses(&throttles, start);
+        assert!(first.open_in_os);
+        assert!(!first.load_in_webview);
+        assert_eq!(first.refusal, None);
+
+        let repeated = policy.plan_licenses(&throttles, start);
+        assert!(!repeated.open_in_os);
+        assert!(!repeated.load_in_webview);
+        assert_eq!(repeated.refusal, Some(Refusal::RateLimited));
+        assert!(
+            !policy
+                .plan_navigation(&throttles, &url("https://example.com/"), start)
+                .open_in_os
+        );
+
+        assert!(
+            policy
+                .plan_licenses(&throttles, start + EXTERNAL_OPEN_INTERVAL)
+                .open_in_os
+        );
     }
 
     #[test]

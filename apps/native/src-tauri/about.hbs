@@ -34,7 +34,7 @@
             <h4>Used by</h4>
             <ul class="used-by">
               {{#each used_by}}
-              <li>{{#if crate.repository}}<a href="{{crate.repository}}">{{crate.name}} {{crate.version}}</a>{{else}}<a href="https://crates.io/crates/{{crate.name}}">{{crate.name}} {{crate.version}}</a>{{/if}}</li>
+              <li>{{#if crate.repository}}<a href="{{crate.repository}}" target="_top">{{crate.name}} {{crate.version}}</a>{{else}}<a href="https://crates.io/crates/{{crate.name}}" target="_top">{{crate.name}} {{crate.version}}</a>{{/if}}</li>
               {{/each}}
             </ul>
             <pre class="license-text">{{text}}</pre>

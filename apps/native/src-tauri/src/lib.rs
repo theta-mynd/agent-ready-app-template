@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use config::WindowTarget;
-use deep_link::DeepLinkAction;
+use deep_link::{DeepLinkAction, DeepLinkGate};
 use navigation::{HandoffThrottles, NavigationPolicy, NewWindowPlan, Refusal};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -50,7 +50,18 @@ pub fn new_window_response<R: Runtime>(_plan: &NewWindowPlan) -> NewWindowRespon
 
 /// Opens `url` with the OS default browser.
 fn open_in_os_browser(app: &AppHandle, url: &Url) {
-    let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    let app = app.clone();
+    let url = url.clone();
+    let open = move || {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    };
+
+    // On mobile the opener blocks until a plugin command has run on the UI thread. WebView
+    // callbacks run on that same thread, so opening the URL inline would freeze the app.
+    #[cfg(mobile)]
+    std::thread::spawn(open);
+    #[cfg(desktop)]
+    open();
 }
 
 /// Shows third-party license notices: OS browser on desktop, bundled viewer on mobile.
@@ -67,7 +78,6 @@ fn open_third_party_licenses_for_platform(app: &AppHandle) {
 
 /// Navigates the main WebView to `target` on a background thread so it can run safely from inside
 /// WebView navigation callbacks.
-#[cfg(any(desktop, mobile))]
 fn navigate_main_window_async(app: &AppHandle, target: Url) {
     if let Some(window) = app.get_webview_window("main") {
         std::thread::spawn(move || {
@@ -203,6 +213,9 @@ pub fn run() {
             let nav_throttles = Arc::clone(&throttles);
             let nav_return_target = licenses_return_target(app_url.as_ref());
             let popup_handle = app.handle().clone();
+            let link_gate = Arc::new(DeepLinkGate::new(cfg!(mobile)));
+            let load_gate = Arc::clone(&link_gate);
+            let load_origin = app_url.clone();
             let builder = WebviewWindowBuilder::new(app, "main", webview_url);
             #[cfg(desktop)]
             let builder = builder
@@ -212,11 +225,30 @@ pub fn run() {
                 .resizable(true)
                 .center();
             let builder = builder
+                .on_page_load(move |window, payload| {
+                    if payload.event() != PageLoadEvent::Started {
+                        return;
+                    }
+                    let held = load_gate.open();
+                    if held.is_empty() {
+                        return;
+                    }
+                    let handle = window.app_handle().clone();
+                    let origin = load_origin.clone();
+                    // Navigate after this WebView callback has returned.
+                    std::thread::spawn(move || {
+                        handle_deep_links(&handle, &held, origin.as_ref());
+                    });
+                })
                 // Both handlers only carry out the plan the policy returns.
                 .on_navigation(move |url| {
                     if deep_link::is_licenses_deep_link(url) {
-                        open_third_party_licenses_for_platform(&nav_handle);
-                        return false;
+                        let plan = nav_policy.plan_licenses(&nav_throttles, Instant::now());
+                        if plan.open_in_os {
+                            open_third_party_licenses_for_platform(&nav_handle);
+                        }
+                        log_refusal(plan.refusal, url);
+                        return plan.load_in_webview;
                     }
                     if navigation::is_licenses_back_url(url) {
                         navigate_main_window_async(&nav_handle, nav_return_target.clone());
@@ -268,14 +300,19 @@ pub fn run() {
             }
 
             if let Ok(Some(initial_urls)) = app.deep_link().get_current() {
-                handle_deep_links(app.handle(), &initial_urls, app_url.as_ref());
+                let ready = link_gate.admit(initial_urls);
+                if !ready.is_empty() {
+                    handle_deep_links(app.handle(), &ready, app_url.as_ref());
+                }
             }
 
             let listener_handle = app.handle().clone();
             let listener_origin = app_url.clone();
             app.deep_link().on_open_url(move |event| {
-                let urls = event.urls();
-                handle_deep_links(&listener_handle, &urls, listener_origin.as_ref());
+                let ready = link_gate.admit(event.urls());
+                if !ready.is_empty() {
+                    handle_deep_links(&listener_handle, &ready, listener_origin.as_ref());
+                }
             });
 
             Ok(())
@@ -530,6 +567,21 @@ mod tests {
         assert!(
             manifest.contains(r#"android:launchMode="singleTask""#),
             "MainActivity must use singleTask launchMode for deep-link delivery"
+        );
+        // On Android the deep-link plugin drops every URL that matches no `mobile` entry, and it
+        // regenerates the manifest intent filter from the same entries.
+        let mobile_schemes: Vec<&str> = config["plugins"]["deep-link"]["mobile"]
+            .as_array()
+            .expect("plugins.deep-link.mobile must be an array")
+            .iter()
+            .filter_map(|entry| entry["scheme"].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            mobile_schemes.contains(&identity::DEEP_LINK_SCHEME),
+            "plugins.deep-link.mobile must list {}; found {mobile_schemes:?}",
+            identity::DEEP_LINK_SCHEME
         );
         let scheme_attr = format!(r#"android:scheme="{}""#, identity::DEEP_LINK_SCHEME);
         assert!(

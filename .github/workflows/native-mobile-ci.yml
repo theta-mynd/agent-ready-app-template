@@ -68,6 +68,12 @@ jobs:
         run: bun run tauri android build --debug --apk --target aarch64
 
       - name: Verify Debug APK Was Produced
-        run: ls -la apps/native/src-tauri/gen/android/app/build/outputs/apk/universal/debug/ apps/native/src-tauri/gen/android/app/build/outputs/apk/arm64/debug/ 2>/dev/null || find apps/native/src-tauri/gen/android/app/build/outputs/apk -name "*.apk"
+        run: |
+          apks="$(find apps/native/src-tauri/gen/android/app/build/outputs/apk -name '*.apk')"
+          test -n "$apks"
+          echo "$apks"
+
+      - name: Verify the Build Left the Committed Android Project Unchanged
+        run: git diff --exit-code -- apps/native/src-tauri/gen/android
 
   # iOS Simulator build job (macOS) will be added in #401.
