@@ -148,6 +148,7 @@
 	"licenses_repository": "Repository",
 	"licenses_author": "Author: {author}",
 	"licenses_view_notice": "View license notice",
+	"licenses_native_notice_link": "Native App Third-Party Licenses",
 	"mock_page_title": "Mock Screens — {appName}",
 	"mock_title": "Mock screens",
 	"mock_description": "Every screen in each of its UI states, served from fixture data. Shown only while ENABLE_MOCK_SCREENS=true.",

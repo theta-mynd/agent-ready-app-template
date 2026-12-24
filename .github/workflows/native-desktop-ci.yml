@@ -5,13 +5,11 @@ on:
     branches: ["main"]
     paths:
       - "apps/native/**"
-      - "!apps/native/src-tauri/gen/android/**"
       - "!apps/native/src-tauri/gen/apple/**"
       - ".github/workflows/native-desktop-ci.yml"
   pull_request:
     paths:
       - "apps/native/**"
-      - "!apps/native/src-tauri/gen/android/**"
       - "!apps/native/src-tauri/gen/apple/**"
       - ".github/workflows/native-desktop-ci.yml"
   workflow_dispatch:
@@ -76,4 +74,5 @@ jobs:
           tmp="$(mktemp)"
           trap 'rm -f "$tmp"' EXIT
           cargo about generate --locked --fail -o "$tmp" about.hbs
-          diff -u resources/licenses.html "$tmp"
+          # Some crates ship CRLF license texts, which Git may normalize on commit.
+          diff -u --strip-trailing-cr ../public/licenses.html "$tmp"

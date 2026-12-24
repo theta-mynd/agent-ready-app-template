@@ -8,7 +8,7 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "check": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
-    "licenses:generate": "cargo about generate --manifest-path src-tauri/Cargo.toml --config src-tauri/about.toml --locked --fail -o src-tauri/resources/licenses.html src-tauri/about.hbs",
+    "licenses:generate": "cargo about generate --manifest-path src-tauri/Cargo.toml --config src-tauri/about.toml --locked --fail -o public/licenses.html src-tauri/about.hbs",
     "licenses:check": "bun scripts/check-licenses.ts"
   },
   "devDependencies": {

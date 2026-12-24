@@ -5,6 +5,16 @@ node_modules/
 src-tauri/target/
 src-tauri/gen/schemas/
 
+# Android build outputs & signing keys
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/app/src/main/assets/resources/
+*.keystore
+*.jks
+
 # Environment variables & secrets
 .env
 .env.*

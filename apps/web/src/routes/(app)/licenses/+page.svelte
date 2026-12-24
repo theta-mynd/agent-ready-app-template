@@ -41,8 +41,19 @@ const filteredPackages = $derived.by(() => {
 				<Badge variant="secondary">{filteredPackages.length} / {data.packages.length}</Badge>
 			</div>
 		</Card.Header>
-		<Card.Content>
+		<Card.Content class="flex flex-col gap-3">
 			<Input type="search" placeholder={m.licenses_search_placeholder()} bind:value={query} />
+			{#if data.nativeLicensesUrl}
+				<div>
+					<a
+						href={data.nativeLicensesUrl}
+						class="inline-flex items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline"
+					>
+						<ScaleIcon class="size-4" aria-hidden="true" />
+						<span>{m.licenses_native_notice_link()}</span>
+					</a>
+				</div>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 

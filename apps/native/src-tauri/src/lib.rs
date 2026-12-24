@@ -1,30 +1,23 @@
 pub mod config;
 pub mod deep_link;
+#[cfg(desktop)]
+mod desktop;
 pub mod identity;
 pub mod navigation;
 
-#[cfg(desktop)]
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use config::WindowTarget;
+use deep_link::{DeepLinkAction, DeepLinkGate};
 use navigation::{HandoffThrottles, NavigationPolicy, NewWindowPlan, Refusal};
-#[cfg(target_os = "macos")]
-use tauri::menu::MenuItemKind;
-#[cfg(desktop)]
-use tauri::menu::{Menu, MenuItem, Submenu, HELP_SUBMENU_ID};
-#[cfg(desktop)]
-use tauri::path::BaseDirectory;
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
-#[cfg(desktop)]
-const THIRD_PARTY_LICENSES_MENU_ID: &str = "third-party-licenses";
-#[cfg(any(desktop, test))]
+#[cfg(test)]
 const THIRD_PARTY_LICENSES_RESOURCE: &str = "resources/licenses.html";
 
 /// Maps the resolved window target to the URL the main WebView starts with.
@@ -57,78 +50,47 @@ pub fn new_window_response<R: Runtime>(_plan: &NewWindowPlan) -> NewWindowRespon
 
 /// Opens `url` with the OS default browser.
 fn open_in_os_browser(app: &AppHandle, url: &Url) {
-    let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    let app = app.clone();
+    let url = url.clone();
+    let open = move || {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    };
+
+    // On mobile the opener blocks until a plugin command has run on the UI thread. WebView
+    // callbacks run on that same thread, so opening the URL inline would freeze the app.
+    #[cfg(mobile)]
+    std::thread::spawn(open);
+    #[cfg(desktop)]
+    open();
 }
 
-/// Builds the application menu. Tauri only attaches a default menu on macOS, so macOS keeps
-/// that default menu with the licenses item added to its Help submenu, while Windows and Linux
-/// get a menu bar with only a Help submenu instead of the full default File/Edit/Window menus.
-#[cfg(desktop)]
-fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let licenses_item = MenuItem::with_id(
+/// Shows third-party license notices: OS browser on desktop, bundled viewer on mobile.
+fn open_third_party_licenses_for_platform(app: &AppHandle) {
+    #[cfg(desktop)]
+    desktop::open_third_party_licenses(app);
+
+    #[cfg(mobile)]
+    navigate_main_window_async(
         app,
-        THIRD_PARTY_LICENSES_MENU_ID,
-        "Third-Party Licenses",
-        true,
-        None::<&str>,
-    )?;
+        navigation::bundled_page_url(config::LICENSES_VIEWER_PAGE),
+    );
+}
 
-    #[cfg(target_os = "macos")]
-    {
-        let menu = Menu::default(app)?;
-        if let Some(MenuItemKind::Submenu(help_menu)) = menu.get(HELP_SUBMENU_ID) {
-            help_menu.append(&licenses_item)?;
-        } else {
-            let help_menu =
-                Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[&licenses_item])?;
-            menu.append(&help_menu)?;
-        }
-        Ok(menu)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let help_menu =
-            Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[&licenses_item])?;
-        Menu::with_items(app, &[&help_menu])
+/// Navigates the main WebView to `target` on a background thread so it can run safely from inside
+/// WebView navigation callbacks.
+fn navigate_main_window_async(app: &AppHandle, target: Url) {
+    if let Some(window) = app.get_webview_window("main") {
+        std::thread::spawn(move || {
+            let _ = window.navigate(target);
+        });
     }
 }
 
-#[cfg(desktop)]
-fn resolve_licenses_path(app: &AppHandle) -> Option<PathBuf> {
-    if let Ok(path) = app
-        .path()
-        .resolve(THIRD_PARTY_LICENSES_RESOURCE, BaseDirectory::Resource)
-    {
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    {
-        let dev_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(THIRD_PARTY_LICENSES_RESOURCE);
-        if dev_path.is_file() {
-            return Some(dev_path);
-        }
-    }
-
-    None
-}
-
-/// Opens the bundled third-party license notice in the OS default browser rather than a second
-/// WebView window, preserving the single-window WebView trust boundary.
-#[cfg(desktop)]
-fn open_third_party_licenses(app: &AppHandle) {
-    if let Some(path) = resolve_licenses_path(app) {
-        let path_str = path.to_string_lossy().into_owned();
-        if let Err(err) = app.opener().open_path(path_str, None::<&str>) {
-            eprintln!("[native] Failed to open third-party licenses: {err}");
-        }
-    } else {
-        eprintln!("[native] Third-party licenses resource not found.");
-    }
+/// Target URL when returning from the bundled mobile license viewer to the app.
+fn licenses_return_target(app_origin: Option<&Url>) -> Url {
+    app_origin
+        .cloned()
+        .unwrap_or_else(|| navigation::bundled_page_url(config::SETUP_PAGE))
 }
 
 fn log_refusal(refusal: Option<Refusal>, url: &Url) {
@@ -147,8 +109,9 @@ fn log_refusal(refusal: Option<Refusal>, url: &Url) {
     }
 }
 
-fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+fn focus_main_window(_app: &AppHandle) {
+    #[cfg(desktop)]
+    if let Some(window) = _app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -157,12 +120,16 @@ fn focus_main_window(app: &AppHandle) {
 fn handle_deep_links(app: &AppHandle, urls: &[Url], app_origin: Option<&Url>) {
     for raw_url in urls {
         let payload = raw_url.to_string();
-        if let Some(origin) = app_origin {
-            if let Ok(target) = deep_link::resolve_deep_link_navigation(raw_url, origin) {
+        match deep_link::resolve_deep_link_action(raw_url, app_origin) {
+            Ok(DeepLinkAction::Navigate(target)) => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.navigate(target);
                 }
             }
+            Ok(DeepLinkAction::OpenLicenses) => {
+                open_third_party_licenses_for_platform(app);
+            }
+            Err(_) => {}
         }
         let _ = app.emit("deep-link://received", payload);
     }
@@ -196,11 +163,11 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                let menu = build_app_menu(app.handle())?;
+                let menu = desktop::build_app_menu(app.handle())?;
                 app.set_menu(menu)?;
                 app.on_menu_event(|app_handle, event| {
-                    if event.id() == THIRD_PARTY_LICENSES_MENU_ID {
-                        open_third_party_licenses(app_handle);
+                    if event.id() == desktop::THIRD_PARTY_LICENSES_MENU_ID {
+                        desktop::open_third_party_licenses(app_handle);
                     }
                 });
             }
@@ -244,15 +211,49 @@ pub fn run() {
             let nav_handle = app.handle().clone();
             let nav_policy = Arc::clone(&policy);
             let nav_throttles = Arc::clone(&throttles);
+            let nav_return_target = licenses_return_target(app_url.as_ref());
             let popup_handle = app.handle().clone();
-            let main_window = WebviewWindowBuilder::new(app, "main", webview_url)
+            let link_gate = Arc::new(DeepLinkGate::new(cfg!(mobile)));
+            let load_gate = Arc::clone(&link_gate);
+            let load_origin = app_url.clone();
+            let builder = WebviewWindowBuilder::new(app, "main", webview_url);
+            #[cfg(desktop)]
+            let builder = builder
                 .title("Agent Ready App")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 600.0)
                 .resizable(true)
-                .center()
+                .center();
+            let builder = builder
+                .on_page_load(move |window, payload| {
+                    if payload.event() != PageLoadEvent::Started {
+                        return;
+                    }
+                    let held = load_gate.open();
+                    if held.is_empty() {
+                        return;
+                    }
+                    let handle = window.app_handle().clone();
+                    let origin = load_origin.clone();
+                    // Navigate after this WebView callback has returned.
+                    std::thread::spawn(move || {
+                        handle_deep_links(&handle, &held, origin.as_ref());
+                    });
+                })
                 // Both handlers only carry out the plan the policy returns.
                 .on_navigation(move |url| {
+                    if deep_link::is_licenses_deep_link(url) {
+                        let plan = nav_policy.plan_licenses(&nav_throttles, Instant::now());
+                        if plan.open_in_os {
+                            open_third_party_licenses_for_platform(&nav_handle);
+                        }
+                        log_refusal(plan.refusal, url);
+                        return plan.load_in_webview;
+                    }
+                    if navigation::is_licenses_back_url(url) {
+                        navigate_main_window_async(&nav_handle, nav_return_target.clone());
+                        return false;
+                    }
                     let plan = nav_policy.plan_navigation(&nav_throttles, url, Instant::now());
                     if plan.open_in_os {
                         let handoff_url = nav_policy.prepare_handoff_url(url);
@@ -260,7 +261,9 @@ pub fn run() {
                     }
                     log_refusal(plan.refusal, url);
                     plan.load_in_webview
-                })
+                });
+            #[cfg(desktop)]
+            let builder = builder
                 // `target="_blank"` links and `window.open` follow the same policy.
                 .on_new_window(move |url, _features| {
                     let plan = policy.plan_new_window(&throttles, &url, Instant::now());
@@ -278,11 +281,18 @@ pub fn run() {
                         }
                     }
                     new_window_response(&plan)
-                })
-                .build()?;
+                });
+            #[cfg(not(desktop))]
+            let _ = (&policy, &throttles, &popup_handle);
+            let main_window = builder.build()?;
 
-            let _ = main_window.show();
-            let _ = main_window.set_focus();
+            #[cfg(desktop)]
+            {
+                let _ = main_window.show();
+                let _ = main_window.set_focus();
+            }
+            #[cfg(not(desktop))]
+            let _ = main_window;
 
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             {
@@ -290,14 +300,19 @@ pub fn run() {
             }
 
             if let Ok(Some(initial_urls)) = app.deep_link().get_current() {
-                handle_deep_links(app.handle(), &initial_urls, app_url.as_ref());
+                let ready = link_gate.admit(initial_urls);
+                if !ready.is_empty() {
+                    handle_deep_links(app.handle(), &ready, app_url.as_ref());
+                }
             }
 
             let listener_handle = app.handle().clone();
             let listener_origin = app_url.clone();
             app.deep_link().on_open_url(move |event| {
-                let urls = event.urls();
-                handle_deep_links(&listener_handle, &urls, listener_origin.as_ref());
+                let ready = link_gate.admit(event.urls());
+                if !ready.is_empty() {
+                    handle_deep_links(&listener_handle, &ready, listener_origin.as_ref());
+                }
             });
 
             Ok(())
@@ -444,24 +459,48 @@ mod tests {
     #[test]
     fn bundles_third_party_licenses_resource() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let public_dir = manifest_dir.join("..").join("public");
         let config = read_json(&manifest_dir.join("tauri.conf.json"));
         let resources = config["bundle"]["resources"]
-            .as_array()
-            .expect("bundle.resources must be an array");
-        assert!(
+            .as_object()
+            .expect("bundle.resources must be a source->target object map");
+        assert_eq!(
             resources
-                .iter()
-                .any(|entry| entry.as_str() == Some(THIRD_PARTY_LICENSES_RESOURCE)),
-            "bundle.resources must include {THIRD_PARTY_LICENSES_RESOURCE}"
+                .get("../public/licenses.html")
+                .and_then(Value::as_str),
+            Some(THIRD_PARTY_LICENSES_RESOURCE),
+            "bundle.resources must map ../public/licenses.html to {THIRD_PARTY_LICENSES_RESOURCE}"
+        );
+        assert_eq!(
+            resources
+                .get("../public/licenses.css")
+                .and_then(Value::as_str),
+            Some("resources/licenses.css"),
+            "bundle.resources must map ../public/licenses.css to resources/licenses.css"
         );
 
-        let licenses_path = manifest_dir.join(THIRD_PARTY_LICENSES_RESOURCE);
+        let licenses_path = public_dir.join(config::LICENSES_PAGE);
         let html = std::fs::read_to_string(&licenses_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", licenses_path.display()));
         assert!(
             html.contains("Third-Party Licenses"),
             "bundled licenses HTML should contain the notice heading"
         );
+        assert!(
+            html.contains(r#"<link rel="stylesheet" href="licenses.css""#),
+            "bundled licenses HTML must reference external licenses.css (no inline styles)"
+        );
+        assert!(
+            !html.contains("<style"),
+            "licenses.html must not contain inline <style>"
+        );
+
+        let viewer_html =
+            std::fs::read_to_string(public_dir.join(config::LICENSES_VIEWER_PAGE)).unwrap();
+        assert!(viewer_html.contains(r#"href="/back-to-app""#));
+        assert!(viewer_html.contains(r#"src="licenses.html""#));
+        assert!(!viewer_html.contains("<script"));
+        assert!(!viewer_html.contains("<style"));
 
         // The notice must list real crates, not just the template heading: the locked `tauri`
         // crate is always compiled into the binary.
@@ -483,6 +522,75 @@ mod tests {
         assert!(
             html.contains(&tauri_entry),
             "bundled licenses HTML should list the locked tauri crate ({tauri_entry}); run `bun run licenses:generate`"
+        );
+    }
+
+    #[test]
+    fn android_project_matches_tauri_config_and_minimum_os_policy() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let config = read_json(&manifest_dir.join("tauri.conf.json"));
+
+        assert_eq!(
+            config["bundle"]["android"]["minSdkVersion"].as_u64(),
+            Some(34),
+            "Android minSdkVersion must stay at API 34 (Android 14) or higher"
+        );
+        assert_eq!(
+            config["bundle"]["iOS"]["minimumSystemVersion"].as_str(),
+            Some("26.0"),
+            "iOS minimumSystemVersion must stay at 26.0 or higher"
+        );
+
+        let android_dir = manifest_dir.join("gen").join("android").join("app");
+        let gradle = std::fs::read_to_string(android_dir.join("build.gradle.kts"))
+            .expect("gen/android/app/build.gradle.kts should be readable");
+        assert!(
+            gradle.contains("minSdk = 34"),
+            "build.gradle.kts must match minSdkVersion = 34"
+        );
+        assert!(
+            gradle.contains("targetSdk = 36"),
+            "build.gradle.kts must pin targetSdk = 36"
+        );
+        assert!(
+            gradle.contains("compileSdk = 36"),
+            "build.gradle.kts must pin compileSdk = 36"
+        );
+
+        let manifest = std::fs::read_to_string(
+            android_dir
+                .join("src")
+                .join("main")
+                .join("AndroidManifest.xml"),
+        )
+        .expect("AndroidManifest.xml should be readable");
+        assert!(
+            manifest.contains(r#"android:launchMode="singleTask""#),
+            "MainActivity must use singleTask launchMode for deep-link delivery"
+        );
+        assert!(
+            manifest.contains(r#"android:allowBackup="false""#),
+            "AndroidManifest.xml must set android:allowBackup=\"false\" so WebView session cookies are not backed up"
+        );
+        // On Android the deep-link plugin drops every URL that matches no `mobile` entry, and it
+        // regenerates the manifest intent filter from the same entries.
+        let mobile_schemes: Vec<&str> = config["plugins"]["deep-link"]["mobile"]
+            .as_array()
+            .expect("plugins.deep-link.mobile must be an array")
+            .iter()
+            .filter_map(|entry| entry["scheme"].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            mobile_schemes.contains(&identity::DEEP_LINK_SCHEME),
+            "plugins.deep-link.mobile must list {}; found {mobile_schemes:?}",
+            identity::DEEP_LINK_SCHEME
+        );
+        let scheme_attr = format!(r#"android:scheme="{}""#, identity::DEEP_LINK_SCHEME);
+        assert!(
+            manifest.contains(&scheme_attr),
+            "AndroidManifest.xml must register custom URL scheme {scheme_attr}"
         );
     }
 }

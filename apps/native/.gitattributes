@@ -1,0 +1,3 @@
+# cargo-about copies license texts verbatim, and some crates ship them with CRLF line endings.
+# Store LF so that regenerating the notice on another OS changes only real content.
+public/licenses.html text eol=lf

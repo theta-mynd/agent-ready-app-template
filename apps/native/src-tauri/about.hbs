@@ -4,142 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Third-Party Licenses — Native Shell</title>
-    <style>
-      :root {
-        color-scheme: light dark;
-        --bg: #ffffff;
-        --fg: #0f172a;
-        --muted: #475569;
-        --card: #f8fafc;
-        --border: #e2e8f0;
-        --code-bg: #f1f5f9;
-        --link: #0f4c81;
-      }
-
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #09090b;
-          --fg: #fafafa;
-          --muted: #a1a1aa;
-          --card: #18181b;
-          --border: #27272a;
-          --code-bg: #27272a;
-          --link: #7dd3fc;
-        }
-      }
-
-      * {
-        box-sizing: border-box;
-      }
-
-      body {
-        margin: 0;
-        padding: 2rem 1.25rem 3rem;
-        background: var(--bg);
-        color: var(--fg);
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        line-height: 1.6;
-      }
-
-      main {
-        max-width: 56rem;
-        margin: 0 auto;
-      }
-
-      h1 {
-        margin: 0 0 0.5rem;
-        font-size: 1.75rem;
-      }
-
-      h2 {
-        margin: 2rem 0 0.75rem;
-        font-size: 1.25rem;
-        border-bottom: 1px solid var(--border);
-        padding-bottom: 0.35rem;
-      }
-
-      h3 {
-        margin: 0 0 0.5rem;
-        font-size: 1.05rem;
-      }
-
-      h4 {
-        margin: 0.5rem 0 0.35rem;
-        font-size: 0.9rem;
-        color: var(--muted);
-      }
-
-      p {
-        margin: 0.5rem 0;
-        color: var(--muted);
-      }
-
-      a {
-        color: var(--link);
-        text-decoration: none;
-      }
-
-      a:hover {
-        text-decoration: underline;
-      }
-
-      .overview {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-        list-style: none;
-        padding: 0;
-        margin: 0.75rem 0 0;
-      }
-
-      .overview li {
-        padding: 0.3rem 0.7rem;
-        border: 1px solid var(--border);
-        border-radius: 999px;
-        background: var(--card);
-        font-size: 0.875rem;
-      }
-
-      .licenses {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-        display: grid;
-        gap: 1.25rem;
-      }
-
-      .license {
-        padding: 1.25rem;
-        border: 1px solid var(--border);
-        border-radius: 0.75rem;
-        background: var(--card);
-      }
-
-      .used-by {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.35rem 0.75rem;
-        list-style: none;
-        padding: 0;
-        margin: 0 0 0.75rem;
-        font-size: 0.875rem;
-      }
-
-      .license-text {
-        margin: 0;
-        padding: 1rem;
-        max-height: 20rem;
-        overflow: auto;
-        white-space: pre-wrap;
-        word-break: break-word;
-        background: var(--code-bg);
-        border: 1px solid var(--border);
-        border-radius: 0.5rem;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 0.8rem;
-        line-height: 1.5;
-      }
-    </style>
+    <link rel="stylesheet" href="licenses.css" />
   </head>
   <body>
     <main>
@@ -169,7 +34,7 @@
             <h4>Used by</h4>
             <ul class="used-by">
               {{#each used_by}}
-              <li>{{#if crate.repository}}<a href="{{crate.repository}}">{{crate.name}} {{crate.version}}</a>{{else}}<a href="https://crates.io/crates/{{crate.name}}">{{crate.name}} {{crate.version}}</a>{{/if}}</li>
+              <li>{{#if crate.repository}}<a href="{{crate.repository}}" target="_top">{{crate.name}} {{crate.version}}</a>{{else}}<a href="https://crates.io/crates/{{crate.name}}" target="_top">{{crate.name}} {{crate.version}}</a>{{/if}}</li>
               {{/each}}
             </ul>
             <pre class="license-text">{{text}}</pre>

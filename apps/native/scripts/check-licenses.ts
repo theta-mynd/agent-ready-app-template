@@ -1,5 +1,5 @@
 // Verifies that the committed third-party license notice
-// (`src-tauri/resources/licenses.html`) matches what cargo-about generates from
+// (`public/licenses.html`) matches what cargo-about generates from
 // `Cargo.lock`. Runs without a POSIX shell so `bun run licenses:check` also works on
 // Windows, where a default Git checkout may convert the committed file to CRLF line endings.
 import { spawnSync } from 'node:child_process';
@@ -12,7 +12,7 @@ const INSTALL_HINT = `cargo install --locked --features cli cargo-about@${CARGO_
 const MAX_REPORTED_LINES = 10;
 
 const nativeDir = resolve(import.meta.dir, '..');
-const committedPath = join(nativeDir, 'src-tauri', 'resources', 'licenses.html');
+const committedPath = join(nativeDir, 'public', 'licenses.html');
 
 function normalizeLineEndings(text: string): string {
 	return text.replace(/\r\n/g, '\n');
@@ -98,14 +98,14 @@ function main(): number {
 		const committed = normalizeLineEndings(readFileSync(committedPath, 'utf8'));
 		const generated = normalizeLineEndings(readFileSync(generatedPath, 'utf8'));
 		if (committed === generated) {
-			console.log('src-tauri/resources/licenses.html is up to date.');
+			console.log('public/licenses.html is up to date.');
 			return 0;
 		}
 
-		console.error('src-tauri/resources/licenses.html is out of date with Cargo.lock:');
+		console.error('public/licenses.html is out of date with Cargo.lock:');
 		reportDifferences(committed, generated);
 		console.error(
-			'Run `bun run licenses:generate` in apps/native and commit src-tauri/resources/licenses.html.'
+			'Run `bun run licenses:generate` in apps/native and commit public/licenses.html.'
 		);
 		return 1;
 	} finally {

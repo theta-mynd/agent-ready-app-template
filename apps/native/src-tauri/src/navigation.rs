@@ -180,7 +180,7 @@ impl NavigationPolicy {
         }
 
         if is_bundled_page_url(url) {
-            return if self.is_starting_setup_page(url) {
+            return if self.is_starting_setup_page(url) || is_bundled_licenses_page(url) {
                 NavigationDecision::InWindow
             } else {
                 NavigationDecision::Blocked
@@ -247,6 +247,20 @@ impl NavigationPolicy {
 
         NavigationPlan {
             load_in_webview: outcome.load_in_webview,
+            open_in_os,
+            refusal,
+        }
+    }
+
+    /// Plans what the navigation handler does for `<scheme>://licenses` at `now`.
+    ///
+    /// The WebView never loads the link itself. On desktop the notice opens with the OS browser,
+    /// so the request takes the same rate limit slot as an ordinary external link: a page cannot
+    /// use the link to open browser tabs without limit.
+    pub fn plan_licenses(&self, throttles: &HandoffThrottles, now: Instant) -> NavigationPlan {
+        let (open_in_os, refusal) = plan_handoff(throttles, Handoff::External, now);
+        NavigationPlan {
+            load_in_webview: false,
             open_in_os,
             refusal,
         }
@@ -434,6 +448,40 @@ fn http_origins<'a>(urls: impl IntoIterator<Item = &'a Url>) -> Vec<Origin> {
 fn contains_origin(origins: &[Origin], url: &Url) -> bool {
     let origin = url.origin();
     origin.is_tuple() && origins.contains(&origin)
+}
+
+/// Returns the internal URL for a bundled asset on the current platform.
+pub fn bundled_page_url_for(page: &str, http_localhost_origin: bool) -> Url {
+    let base = if http_localhost_origin {
+        "http://tauri.localhost/"
+    } else {
+        "tauri://localhost/"
+    };
+    Url::parse(base)
+        .expect("static bundled origin URL must parse")
+        .join(page.trim_start_matches('/'))
+        .expect("bundled page path must be valid")
+}
+
+/// Returns the internal URL for a bundled asset on this platform.
+pub fn bundled_page_url(page: &str) -> Url {
+    bundled_page_url_for(page, cfg!(any(windows, target_os = "android")))
+}
+
+/// Returns true for the bundled license notice or viewer HTML pages on Tauri's internal origin.
+/// Fragments are allowed so overview anchors (`#Apache-2.0`) work inside `licenses.html`.
+pub fn is_bundled_licenses_page(url: &Url) -> bool {
+    is_bundled_page_url(url)
+        && url.query().is_none()
+        && matches!(
+            url.path().strip_prefix('/'),
+            Some(config::LICENSES_PAGE | config::LICENSES_VIEWER_PAGE)
+        )
+}
+
+/// Returns true when the bundled license viewer requests returning to the app.
+pub fn is_licenses_back_url(url: &Url) -> bool {
+    is_bundled_page_url(url) && url.path() == config::LICENSES_BACK_PATH && url.query().is_none()
 }
 
 /// Returns true for URLs on Tauri's internal origin, which serves the bundled setup page.
@@ -1374,5 +1422,71 @@ mod tests {
             let input = url(unchanged);
             assert_eq!(policy.prepare_handoff_url(&input), input, "{unchanged}");
         }
+    }
+
+    #[test]
+    fn license_links_share_the_external_rate_limit() {
+        let policy = policy_for("https://app.example.com");
+        let throttles = HandoffThrottles::default();
+        let start = Instant::now();
+
+        let first = policy.plan_licenses(&throttles, start);
+        assert!(first.open_in_os);
+        assert!(!first.load_in_webview);
+        assert_eq!(first.refusal, None);
+
+        let repeated = policy.plan_licenses(&throttles, start);
+        assert!(!repeated.open_in_os);
+        assert!(!repeated.load_in_webview);
+        assert_eq!(repeated.refusal, Some(Refusal::RateLimited));
+        assert!(
+            !policy
+                .plan_navigation(&throttles, &url("https://example.com/"), start)
+                .open_in_os
+        );
+
+        assert!(
+            policy
+                .plan_licenses(&throttles, start + EXTERNAL_OPEN_INTERVAL)
+                .open_in_os
+        );
+    }
+
+    #[test]
+    fn allows_bundled_license_pages_and_detects_back_url() {
+        let app = url("https://app.example.com");
+        let policy = NavigationPolicy::new([&app], [], None, None)
+            .starting_on(&config::WindowTarget::App(app));
+
+        let viewer = bundled_page_url(config::LICENSES_VIEWER_PAGE);
+        let notice = bundled_page_url(config::LICENSES_PAGE);
+        let mut notice_hash = notice.clone();
+        notice_hash.set_fragment(Some("Apache-2.0"));
+        let mut notice_query = notice.clone();
+        notice_query.set_query(Some("x=1"));
+        let back = bundled_page_url(config::LICENSES_BACK_PATH);
+
+        assert!(is_bundled_licenses_page(&viewer));
+        assert!(is_bundled_licenses_page(&notice));
+        assert!(is_bundled_licenses_page(&notice_hash));
+        assert!(!is_bundled_licenses_page(&notice_query));
+        assert!(!is_bundled_licenses_page(&bundled_page_url(
+            config::SETUP_PAGE
+        )));
+
+        assert_eq!(policy.decide(&viewer), NavigationDecision::InWindow);
+        assert_eq!(policy.decide(&notice), NavigationDecision::InWindow);
+        assert_eq!(policy.decide(&notice_hash), NavigationDecision::InWindow);
+        assert_eq!(policy.decide(&notice_query), NavigationDecision::Blocked);
+        assert_eq!(
+            policy.decide(&bundled_page_url(config::SETUP_PAGE)),
+            NavigationDecision::Blocked
+        );
+
+        assert!(is_licenses_back_url(&back));
+        assert!(!is_licenses_back_url(&viewer));
+        assert!(!is_licenses_back_url(&url(
+            "https://app.example.com/back-to-app"
+        )));
     }
 }

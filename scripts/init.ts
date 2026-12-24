@@ -1934,6 +1934,7 @@ function buildDesktopLocalInitPlan(root: string, options: InitOptions): PlannedA
 	addDelete('.github/workflows/rust-api-ci.yml', 'Remove Rust API CI workflow');
 	addDelete('.github/workflows/proto-stubs-ci.yml', 'Remove TypeScript Connect stub sync CI workflow');
 	addDelete('.github/workflows/native-desktop-ci.yml', 'Remove Native Desktop CI workflow');
+	addDelete('.github/workflows/native-mobile-ci.yml', 'Remove Native Mobile CI workflow');
 	addDelete('.github/workflows/terraform-validate.yml', 'Remove GCP Terraform validate workflow');
 	addDelete('.github/workflows/deploy-gcp.yml', 'Remove GCP Light deploy workflow');
 	addDelete('.github/workflows/deploy-gcp-standard.yml', 'Remove GCP Standard deploy workflow');
@@ -3214,14 +3215,41 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 						conf.productName = display;
 						conf.identifier = `com.example.${slug}`;
 						const plugins = conf.plugins as
-							| { 'deep-link'?: { desktop?: { schemes?: string[] } } }
+							| {
+									'deep-link'?: {
+										desktop?: { schemes?: string[] };
+										mobile?: { scheme?: string[] }[];
+									};
+							  }
 							| undefined;
-						if (plugins?.['deep-link']?.desktop) {
-							plugins['deep-link'].desktop.schemes = [scheme];
+						const deepLink = plugins?.['deep-link'];
+						if (deepLink?.desktop) {
+							deepLink.desktop.schemes = [scheme];
+						}
+						for (const entry of deepLink?.mobile ?? []) {
+							if (entry.scheme?.includes('agentreadyapp')) {
+								entry.scheme = [scheme];
+							}
 						}
 					});
 				}
 			);
+		}
+
+		// The deep-link plugin rewrites this intent filter from `tauri.conf.json` on every Android
+		// build, and the native unit tests compare the two, so rename both together.
+		const androidManifestRel =
+			'apps/native/src-tauri/gen/android/app/src/main/AndroidManifest.xml';
+		const androidManifestPath = join(root, androidManifestRel);
+		if (existsSync(androidManifestPath)) {
+			addWrite(androidManifestRel, `Set Android deep-link scheme to "${scheme}"`, () => {
+				const src = readFileSync(androidManifestPath, 'utf8');
+				writeFileSync(
+					androidManifestPath,
+					src.replaceAll('android:scheme="agentreadyapp"', `android:scheme="${scheme}"`),
+					'utf8'
+				);
+			});
 		}
 
 		// Infra files (operate on promoted infra/)
