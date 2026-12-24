@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "agent-ready-app-desktop",
+      "name": "agent-ready-app-native",
       "devDependencies": {
         "@tauri-apps/cli": "^2.13.1",
       },

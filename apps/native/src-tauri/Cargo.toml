@@ -1,13 +1,13 @@
 [package]
-name = "agent-ready-app-desktop"
+name = "agent-ready-app-native"
 version = "0.10.7"
-description = "Tauri v2 desktop wrapper for agent-ready-app"
+description = "Tauri v2 native shell (desktop and mobile) for agent-ready-app"
 authors = ["theta-mynd"]
 edition = "2021"
 publish = false
 
 [lib]
-name = "agent_ready_app_desktop_lib"
+name = "agent_ready_app_native_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -1,5 +1,5 @@
 {
-  "name": "agent-ready-app-desktop",
+  "name": "agent-ready-app-native",
   "private": true,
   "version": "0.10.7",
   "type": "module",

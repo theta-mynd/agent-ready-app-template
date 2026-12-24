@@ -31,7 +31,7 @@ infra/
 
 # Unrelated apps, docs & scripts
 apps/web/
-apps/desktop/
+apps/native/
 docs/
 docker/
 scripts/

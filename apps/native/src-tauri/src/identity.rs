@@ -3,7 +3,7 @@ pub const TEMPLATE_BUNDLE_IDENTIFIER_ROOT: &str = "com.example";
 pub const TEMPLATE_BUNDLE_IDENTIFIER_PREFIX: &str = "com.example.";
 pub const TEMPLATE_DEEP_LINK_SCHEME: &str = "agentreadyapp";
 
-/// Why the desktop application identity is refused in a release build.
+/// Why the native application identity is refused in a release build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseIdentityError {
     /// `identifier` in `tauri.conf.json` is empty or whitespace.
@@ -27,28 +27,28 @@ impl std::fmt::Display for ReleaseIdentityError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyIdentifier => formatter.write_str(
-                "`identifier` in apps/desktop/src-tauri/tauri.conf.json must not be empty.",
+                "`identifier` in apps/native/src-tauri/tauri.conf.json must not be empty.",
             ),
             Self::PlaceholderIdentifier(id) => write!(
                 formatter,
-                "`identifier` in apps/desktop/src-tauri/tauri.conf.json is set to placeholder \"{id}\" (the RFC 2606 `com.example.*` namespace is reserved for template defaults)."
+                "`identifier` in apps/native/src-tauri/tauri.conf.json is set to placeholder \"{id}\" (the RFC 2606 `com.example.*` namespace is reserved for template defaults)."
             ),
             Self::EmptyCodeDeepLinkScheme => formatter.write_str(
-                "`DEEP_LINK_SCHEME` in apps/desktop/src-tauri/src/identity.rs must not be empty.",
+                "`DEEP_LINK_SCHEME` in apps/native/src-tauri/src/identity.rs must not be empty.",
             ),
             Self::EmptyConfigDeepLinkScheme => formatter.write_str(
-                "`plugins.deep-link.desktop.schemes` in apps/desktop/src-tauri/tauri.conf.json must list at least one non-empty scheme.",
+                "`plugins.deep-link.desktop.schemes` in apps/native/src-tauri/tauri.conf.json must list at least one non-empty scheme.",
             ),
             Self::PlaceholderDeepLinkScheme(scheme) => write!(
                 formatter,
-                "Deep-link scheme \"{scheme}\" is still set to the template placeholder (`{TEMPLATE_DEEP_LINK_SCHEME}`); update both apps/desktop/src-tauri/tauri.conf.json and apps/desktop/src-tauri/src/identity.rs."
+                "Deep-link scheme \"{scheme}\" is still set to the template placeholder (`{TEMPLATE_DEEP_LINK_SCHEME}`); update both apps/native/src-tauri/tauri.conf.json and apps/native/src-tauri/src/identity.rs."
             ),
             Self::DeepLinkSchemeMismatch {
                 code_scheme,
                 config_schemes,
             } => write!(
                 formatter,
-                "`DEEP_LINK_SCHEME` (\"{code_scheme}\") in apps/desktop/src-tauri/src/identity.rs does not match `plugins.deep-link.desktop.schemes` ({config_schemes:?}) in apps/desktop/src-tauri/tauri.conf.json."
+                "`DEEP_LINK_SCHEME` (\"{code_scheme}\") in apps/native/src-tauri/src/identity.rs does not match `plugins.deep-link.desktop.schemes` ({config_schemes:?}) in apps/native/src-tauri/tauri.conf.json."
             ),
         }
     }
@@ -66,7 +66,7 @@ pub fn is_placeholder_bundle_identifier(identifier: &str) -> bool {
             .starts_with(TEMPLATE_BUNDLE_IDENTIFIER_PREFIX)
 }
 
-/// Validates that the desktop bundle identifier and deep-link schemes have been customized away
+/// Validates that the native bundle identifier and deep-link schemes have been customized away
 /// from template defaults and stay consistent between `tauri.conf.json` and `src/identity.rs`.
 pub fn validate_release_identity(
     identifier: &str,
@@ -181,7 +181,7 @@ pub fn format_release_identity_errors(errors: &[ReleaseIdentityError]) -> String
 
     format!(
         concat!(
-            "Refusing release build with placeholder or mismatched desktop app identity:\n",
+            "Refusing release build with placeholder or mismatched native app identity:\n",
             "{details}\n\n",
             "Why release builds refuse template defaults:\n",
             "  - Shipping the placeholder bundle identifier (com.example.*) causes separate apps\n",
@@ -190,12 +190,12 @@ pub fn format_release_identity_errors(errors: &[ReleaseIdentityError]) -> String
             "  - Shipping the placeholder deep-link scheme (agentreadyapp) causes OS URL scheme\n",
             "    collisions so OAuth callbacks can be routed to the wrong application.\n\n",
             "How to fix before building a release installer:\n",
-            "  1. Update \"identifier\" in apps/desktop/src-tauri/tauri.conf.json to a reverse-DNS\n",
+            "  1. Update \"identifier\" in apps/native/src-tauri/tauri.conf.json to a reverse-DNS\n",
             "     identifier under a domain you own (for example, \"com.yourcompany.yourapp\").\n",
             "     Note: `bun run init --name <slug>` keeps the \"com.example.\" prefix, so you\n",
             "     must still replace \"com.example.\" with your own domain.\n",
-            "  2. Update \"plugins.deep-link.desktop.schemes\" in apps/desktop/src-tauri/tauri.conf.json\n",
-            "     AND `DEEP_LINK_SCHEME` in apps/desktop/src-tauri/src/identity.rs to the same\n",
+            "  2. Update \"plugins.deep-link.desktop.schemes\" in apps/native/src-tauri/tauri.conf.json\n",
+            "     AND `DEEP_LINK_SCHEME` in apps/native/src-tauri/src/identity.rs to the same\n",
             "     application-specific URI scheme (for example, \"yourapp\").\n\n",
             "Debug builds (`bun run dev`, `cargo check`, `cargo test`) continue to work with the\n",
             "template defaults."
@@ -228,8 +228,8 @@ mod tests {
         );
 
         let message = format_release_identity_errors(&errors);
-        assert!(message.contains("apps/desktop/src-tauri/tauri.conf.json"));
-        assert!(message.contains("apps/desktop/src-tauri/src/identity.rs"));
+        assert!(message.contains("apps/native/src-tauri/tauri.conf.json"));
+        assert!(message.contains("apps/native/src-tauri/src/identity.rs"));
         assert!(message.contains("com.example.agent-ready-app"));
         assert!(message.contains("agentreadyapp"));
     }

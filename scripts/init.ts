@@ -926,24 +926,24 @@ export default defineConfig({
 }
 
 interface EnvExampleOptions {
-	includeDesktop?: boolean;
-	desktopScheme?: string;
+	includeNative?: boolean;
+	nativeScheme?: string;
 }
 
-function desktopBridgeEnvSection(options: EnvExampleOptions): string {
-	if (!options.includeDesktop) {
+function nativeBridgeEnvSection(options: EnvExampleOptions): string {
+	if (!options.includeNative) {
 		return '';
 	}
-	const schemeHint = options.desktopScheme
-		? `\`${options.desktopScheme}\``
-		: 'the scheme `apps/desktop` registers (`agentreadyapp` until `init --name` renames it)';
-	const exampleValue = options.desktopScheme ?? 'your-app-scheme';
+	const schemeHint = options.nativeScheme
+		? `\`${options.nativeScheme}\``
+		: 'the scheme `apps/native` registers (`agentreadyapp` until `init --name` renames it)';
+	const exampleValue = options.nativeScheme ?? 'your-app-scheme';
 	return `
-# Tauri Desktop OAuth Deep-Link Bridge (optional)
+# Tauri Native Shell OAuth Deep-Link Bridge (optional)
 # Defaults to ${schemeHint} in development and is disabled in production unless set to the
-# derived app's custom URI scheme matching \`apps/desktop/src-tauri/src/identity.rs\`.
-# Leave it unset on deployments without a desktop app.
-# DESKTOP_DEEP_LINK_SCHEME=${exampleValue}
+# derived app's custom URI scheme matching \`apps/native/src-tauri/src/identity.rs\`.
+# Leave it unset on deployments without a native app.
+# NATIVE_DEEP_LINK_SCHEME=${exampleValue}
 `;
 }
 
@@ -953,15 +953,15 @@ function envExampleFor(
 	options: EnvExampleOptions = {}
 ): string {
 	const base = baseEnvExampleFor(cloud, variant);
-	const desktopSection = desktopBridgeEnvSection(options);
-	if (!desktopSection) {
+	const nativeSection = nativeBridgeEnvSection(options);
+	if (!nativeSection) {
 		return base;
 	}
 	const anchor = 'BETTER_AUTH_SECRET=CHANGE_ME_GENERATE_32_BYTE_RANDOM_SECRET\n';
 	if (!base.includes(anchor)) {
 		throw new Error(`envExampleFor(${cloud}, ${variant}) is missing BETTER_AUTH_SECRET anchor`);
 	}
-	return base.replace(anchor, `${anchor}${desktopSection}`);
+	return base.replace(anchor, `${anchor}${nativeSection}`);
 }
 
 function baseEnvExampleFor(cloud: CloudProvider, variant: ArchitectureVariant): string {
@@ -1921,7 +1921,7 @@ function buildDesktopLocalInitPlan(root: string, options: InitOptions): PlannedA
 	// Remove cloud-backed apps, IaC, root cloud Compose stack, Docker/Protobuf definitions, and cloud workflows
 	addDelete('apps/web', 'Remove cloud web BFF application');
 	addDelete('apps/api', 'Remove Standard Rust Connect RPC API');
-	addDelete('apps/desktop', 'Remove cloud-backed Tauri desktop wrapper');
+	addDelete('apps/native', 'Remove cloud-backed Tauri native shell');
 	addDelete('infra', 'Remove cloud infrastructure-as-code directories (GCP/AWS/Azure)');
 	addDelete('compose.yaml', 'Remove root cloud emulator / PostgreSQL Compose stack');
 	addDelete('.dockerignore', 'Remove root cloud container Docker ignore file');
@@ -1933,7 +1933,7 @@ function buildDesktopLocalInitPlan(root: string, options: InitOptions): PlannedA
 	addDelete('.github/workflows/web-app-ci.yml', 'Remove cloud Web App CI workflow');
 	addDelete('.github/workflows/rust-api-ci.yml', 'Remove Rust API CI workflow');
 	addDelete('.github/workflows/proto-stubs-ci.yml', 'Remove TypeScript Connect stub sync CI workflow');
-	addDelete('.github/workflows/desktop-ci.yml', 'Remove cloud-backed Desktop CI workflow');
+	addDelete('.github/workflows/native-desktop-ci.yml', 'Remove Native Desktop CI workflow');
 	addDelete('.github/workflows/terraform-validate.yml', 'Remove GCP Terraform validate workflow');
 	addDelete('.github/workflows/deploy-gcp.yml', 'Remove GCP Light deploy workflow');
 	addDelete('.github/workflows/deploy-gcp-standard.yml', 'Remove GCP Standard deploy workflow');
@@ -2164,8 +2164,8 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 	const viteConfigPath = join(root, 'apps/web/vite.config.ts');
 	const envPath = join(root, 'apps/web/src/lib/server/env.ts');
 	const envExamplePath = join(root, 'apps/web/.env.example');
-	const hasDesktop = existsSync(join(root, 'apps/desktop'));
-	const desktopScheme = options.name ? toScheme(options.name) : undefined;
+	const hasNative = existsSync(join(root, 'apps/native'));
+	const nativeScheme = options.name ? toScheme(options.name) : undefined;
 	const composePath = join(root, 'compose.yaml');
 	const tfValidatePath = join(root, '.github/workflows/terraform-validate.yml');
 	const awsCdkCiPath = join(root, '.github/workflows/aws-cdk-ci.yml');
@@ -2318,7 +2318,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			() =>
 				writeTextFile(
 					envExamplePath,
-					envExampleFor(options.cloud, 'standard', { includeDesktop: hasDesktop, desktopScheme })
+					envExampleFor(options.cloud, 'standard', { includeNative: hasNative, nativeScheme })
 				)
 		);
 
@@ -2759,7 +2759,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			() =>
 				writeTextFile(
 					envExamplePath,
-					envExampleFor(options.cloud, 'light', { includeDesktop: hasDesktop, desktopScheme })
+					envExampleFor(options.cloud, 'light', { includeNative: hasNative, nativeScheme })
 				)
 		);
 
@@ -2954,12 +2954,12 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				}
 				entries.push(
 					formatDependabotEntry('bun', '/apps/web', SVELTE_DEPENDABOT_EXTRA_LINES),
-					formatDependabotEntry('bun', '/apps/desktop')
+					formatDependabotEntry('bun', '/apps/native')
 				);
 				if (keepApi) {
 					entries.push(formatDependabotEntry('cargo', '/apps/api'));
 				}
-				entries.push(formatDependabotEntry('cargo', '/apps/desktop/src-tauri'));
+				entries.push(formatDependabotEntry('cargo', '/apps/native/src-tauri'));
 				if (existsSync(join(root, 'apps/web/Dockerfile'))) {
 					entries.push(formatDependabotEntry('docker', '/apps/web'));
 				}
@@ -3088,75 +3088,91 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			});
 		}
 
-		const desktopPkgPath = join(root, 'apps/desktop/package.json');
-		if (existsSync(desktopPkgPath)) {
-			addWrite('apps/desktop/package.json', `Set desktop package name to "${slug}-desktop"`, () => {
-				updateJsonFile(desktopPkgPath, (pkg) => {
-					pkg.name = `${slug}-desktop`;
+		const nativePkgPath = join(root, 'apps/native/package.json');
+		if (existsSync(nativePkgPath)) {
+			addWrite('apps/native/package.json', `Set native package name to "${slug}-native"`, () => {
+				updateJsonFile(nativePkgPath, (pkg) => {
+					pkg.name = `${slug}-native`;
 				});
 			});
 		}
 
-		const desktopCargoPath = join(root, 'apps/desktop/src-tauri/Cargo.toml');
-		if (existsSync(desktopCargoPath)) {
+		const nativeLockPath = join(root, 'apps/native/bun.lock');
+		if (existsSync(nativeLockPath)) {
 			addWrite(
-				'apps/desktop/src-tauri/Cargo.toml',
-				`Update Tauri crate/lib names to "${slug}-desktop"`,
+				'apps/native/bun.lock',
+				`Sync native lockfile package name to "${slug}-native"`,
 				() => {
-					const src = readFileSync(desktopCargoPath, 'utf8');
+					const src = readFileSync(nativeLockPath, 'utf8');
+					writeFileSync(
+						nativeLockPath,
+						src.replace('"name": "agent-ready-app-native"', `"name": "${slug}-native"`),
+						'utf8'
+					);
+				}
+			);
+		}
+
+		const nativeCargoPath = join(root, 'apps/native/src-tauri/Cargo.toml');
+		if (existsSync(nativeCargoPath)) {
+			addWrite(
+				'apps/native/src-tauri/Cargo.toml',
+				`Update Tauri crate/lib names to "${slug}-native"`,
+				() => {
+					const src = readFileSync(nativeCargoPath, 'utf8');
 					const updated = src
-						.replace(/^name = "agent-ready-app-desktop"/m, `name = "${slug}-desktop"`)
-						.replace(/^name = "agent_ready_app_desktop_lib"/m, `name = "${snake}_desktop_lib"`)
+						.replace(/^name = "agent-ready-app-native"/m, `name = "${slug}-native"`)
+						.replace(/^name = "agent_ready_app_native_lib"/m, `name = "${snake}_native_lib"`)
 						.replace(
-							/^description = "Tauri v2 desktop wrapper for agent-ready-app"/m,
-							`description = "Tauri v2 desktop wrapper for ${slug}"`
+							/^description = "Tauri v2 native shell \(desktop and mobile\) for agent-ready-app"/m,
+							`description = "Tauri v2 native shell (desktop and mobile) for ${slug}"`
 						);
-					writeFileSync(desktopCargoPath, updated, 'utf8');
+					writeFileSync(nativeCargoPath, updated, 'utf8');
 				}
 			);
 		}
 
-		const desktopCargoLockPath = join(root, 'apps/desktop/src-tauri/Cargo.lock');
-		if (existsSync(desktopCargoLockPath)) {
+		const nativeCargoLockPath = join(root, 'apps/native/src-tauri/Cargo.lock');
+		if (existsSync(nativeCargoLockPath)) {
 			addWrite(
-				'apps/desktop/src-tauri/Cargo.lock',
-				`Sync Tauri lockfile package name to "${slug}-desktop"`,
+				'apps/native/src-tauri/Cargo.lock',
+				`Sync Tauri lockfile package name to "${slug}-native"`,
 				() => {
-					const src = readFileSync(desktopCargoLockPath, 'utf8');
+					const src = readFileSync(nativeCargoLockPath, 'utf8');
 					writeFileSync(
-						desktopCargoLockPath,
-						src.replace(/^name = "agent-ready-app-desktop"/m, `name = "${slug}-desktop"`),
+						nativeCargoLockPath,
+						src.replace(/^name = "agent-ready-app-native"/m, `name = "${slug}-native"`),
 						'utf8'
 					);
 				}
 			);
 		}
 
-		const desktopMainPath = join(root, 'apps/desktop/src-tauri/src/main.rs');
-		if (existsSync(desktopMainPath)) {
+		const nativeMainPath = join(root, 'apps/native/src-tauri/src/main.rs');
+		if (existsSync(nativeMainPath)) {
 			addWrite(
-				'apps/desktop/src-tauri/src/main.rs',
-				`Update Tauri entrypoint crate reference to "${snake}_desktop_lib"`,
+				'apps/native/src-tauri/src/main.rs',
+				`Update Tauri entrypoint crate reference to "${snake}_native_lib"`,
 				() => {
-					const src = readFileSync(desktopMainPath, 'utf8');
+					const src = readFileSync(nativeMainPath, 'utf8');
 					writeFileSync(
-						desktopMainPath,
-						src.replaceAll('agent_ready_app_desktop_lib', `${snake}_desktop_lib`),
+						nativeMainPath,
+						src.replaceAll('agent_ready_app_native_lib', `${snake}_native_lib`),
 						'utf8'
 					);
 				}
 			);
 		}
 
-		const desktopIdentityPath = join(root, 'apps/desktop/src-tauri/src/identity.rs');
-		if (existsSync(desktopIdentityPath)) {
+		const nativeIdentityPath = join(root, 'apps/native/src-tauri/src/identity.rs');
+		if (existsSync(nativeIdentityPath)) {
 			addWrite(
-				'apps/desktop/src-tauri/src/identity.rs',
+				'apps/native/src-tauri/src/identity.rs',
 				`Set DEEP_LINK_SCHEME to "${scheme}"`,
 				() => {
-					const src = readFileSync(desktopIdentityPath, 'utf8');
+					const src = readFileSync(nativeIdentityPath, 'utf8');
 					writeFileSync(
-						desktopIdentityPath,
+						nativeIdentityPath,
 						src.replace(
 							/pub const DEEP_LINK_SCHEME: &str = "agentreadyapp";/,
 							`pub const DEEP_LINK_SCHEME: &str = "${scheme}";`
@@ -3167,20 +3183,20 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			);
 		}
 
-		// The web server's development default must name the same scheme as the desktop shell, or the
-		// OS-browser sign-in handoff targets a scheme that the renamed desktop app does not register.
-		const webDesktopAuthPath = join(root, 'apps/web/src/lib/server/desktop-auth.ts');
-		if (existsSync(webDesktopAuthPath)) {
+		// The web server's development default must name the same scheme as the native shell, or the
+		// OS-browser sign-in handoff targets a scheme that the renamed native app does not register.
+		const webNativeAuthPath = join(root, 'apps/web/src/lib/server/native-auth.ts');
+		if (existsSync(webNativeAuthPath)) {
 			addWrite(
-				'apps/web/src/lib/server/desktop-auth.ts',
-				`Set DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME to "${scheme}"`,
+				'apps/web/src/lib/server/native-auth.ts',
+				`Set DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME to "${scheme}"`,
 				() => {
-					const src = readFileSync(webDesktopAuthPath, 'utf8');
+					const src = readFileSync(webNativeAuthPath, 'utf8');
 					writeFileSync(
-						webDesktopAuthPath,
+						webNativeAuthPath,
 						src.replace(
-							/export const DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME = 'agentreadyapp';/,
-							`export const DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME = '${scheme}';`
+							/export const DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME = 'agentreadyapp';/,
+							`export const DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME = '${scheme}';`
 						),
 						'utf8'
 					);
@@ -3188,10 +3204,10 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			);
 		}
 
-		const tauriConfPath = join(root, 'apps/desktop/src-tauri/tauri.conf.json');
+		const tauriConfPath = join(root, 'apps/native/src-tauri/tauri.conf.json');
 		if (existsSync(tauriConfPath)) {
 			addWrite(
-				'apps/desktop/src-tauri/tauri.conf.json',
+				'apps/native/src-tauri/tauri.conf.json',
 				`Update Tauri productName ("${display}"), identifier, and deep-link scheme ("${scheme}")`,
 				() => {
 					updateJsonFile(tauriConfPath, (conf) => {

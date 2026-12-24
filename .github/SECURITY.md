@@ -6,7 +6,7 @@ If you discover a security vulnerability in **agent-ready-app-template** (for ex
 
 1. **Do not open a public GitHub Issue** containing exploit details, credentials, or sensitive reproduction payloads.
 2. Report it privately using **GitHub Security Advisories** ("Report a vulnerability" under the **Security** tab of [`theta-mynd/agent-ready-app-template`](https://github.com/theta-mynd/agent-ready-app-template/security/advisories/new)).
-3. Include a clear description of the affected component (`apps/web`, `apps/api`, `apps/desktop`, `infra`, or `scripts`), potential impact, and minimal reproduction steps.
+3. Include a clear description of the affected component (`apps/web`, `apps/api`, `apps/native`, `infra`, or `scripts`), potential impact, and minimal reproduction steps.
 
 ## Supported Versions
 

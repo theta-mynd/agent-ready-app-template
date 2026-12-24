@@ -38,7 +38,7 @@ apps/web/project.inlang/cache/
 
 # Rust / Tauri
 target/
-apps/desktop/src-tauri/gen/
+apps/native/src-tauri/gen/schemas/
 
 # OS / Editors
 .DS_Store

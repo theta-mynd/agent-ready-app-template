@@ -11,8 +11,8 @@ const CARGO_ABOUT_VERSION = '0.9.2';
 const INSTALL_HINT = `cargo install --locked --features cli cargo-about@${CARGO_ABOUT_VERSION}`;
 const MAX_REPORTED_LINES = 10;
 
-const desktopDir = resolve(import.meta.dir, '..');
-const committedPath = join(desktopDir, 'src-tauri', 'resources', 'licenses.html');
+const nativeDir = resolve(import.meta.dir, '..');
+const committedPath = join(nativeDir, 'src-tauri', 'resources', 'licenses.html');
 
 function normalizeLineEndings(text: string): string {
 	return text.replace(/\r\n/g, '\n');
@@ -62,11 +62,11 @@ function main(): number {
 
 	if (!existsSync(committedPath)) {
 		console.error(`Missing ${committedPath}.`);
-		console.error('Run `bun run licenses:generate` in apps/desktop and commit the result.');
+		console.error('Run `bun run licenses:generate` in apps/native and commit the result.');
 		return 1;
 	}
 
-	const workDir = mkdtempSync(join(tmpdir(), 'desktop-licenses-'));
+	const workDir = mkdtempSync(join(tmpdir(), 'native-licenses-'));
 	try {
 		const generatedPath = join(workDir, 'licenses.html');
 		const result = spawnSync(
@@ -84,7 +84,7 @@ function main(): number {
 				generatedPath,
 				'src-tauri/about.hbs'
 			],
-			{ cwd: desktopDir, stdio: 'inherit' }
+			{ cwd: nativeDir, stdio: 'inherit' }
 		);
 		if (result.error) {
 			console.error(`Failed to run cargo-about: ${result.error.message}`);
@@ -105,7 +105,7 @@ function main(): number {
 		console.error('src-tauri/resources/licenses.html is out of date with Cargo.lock:');
 		reportDifferences(committed, generated);
 		console.error(
-			'Run `bun run licenses:generate` in apps/desktop and commit src-tauri/resources/licenses.html.'
+			'Run `bun run licenses:generate` in apps/native and commit src-tauri/resources/licenses.html.'
 		);
 		return 1;
 	} finally {

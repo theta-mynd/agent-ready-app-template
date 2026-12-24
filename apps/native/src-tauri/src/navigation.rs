@@ -12,8 +12,8 @@ pub const EXTERNAL_OPEN_INTERVAL: Duration = Duration::from_secs(1);
 /// Prefix attached to the OAuth `state` parameter when handing off an authorization request for
 /// this application to the OS browser. The web server recognizes this prefix on
 /// `/api/auth/callback/<provider>`, strips it, and renders a deep-link handoff back to this
-/// desktop window so Better Auth verifies `state` against the WebView's own state cookie.
-pub const DESKTOP_OAUTH_STATE_PREFIX: &str = "arat-desktop.";
+/// native shell window so Better Auth verifies `state` against the WebView's own state cookie.
+pub const NATIVE_OAUTH_STATE_PREFIX: &str = "arat-native.";
 
 /// Where a navigation or new-window request from the main WebView may go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,8 +277,8 @@ impl NavigationPolicy {
     ///
     /// When the URL is a sign-in request to a supported identity provider whose `redirect_uri`
     /// targets this application's `/api/auth/callback/<provider>` endpoint and carries a single
-    /// non-empty `state` parameter, prefixes `state` with [`DESKTOP_OAUTH_STATE_PREFIX`] so the
-    /// web callback hands the authorization response back to the desktop shell via deep link.
+    /// non-empty `state` parameter, prefixes `state` with [`NATIVE_OAUTH_STATE_PREFIX`] so the
+    /// web callback hands the authorization response back to the native shell via deep link.
     /// All other URLs (ordinary external links, logout URLs, third-party OAuth requests) are
     /// returned unchanged.
     pub fn prepare_handoff_url(&self, url: &Url) -> Url {
@@ -314,7 +314,7 @@ impl NavigationPolicy {
             .collect();
         if states.len() != 1
             || states[0].is_empty()
-            || states[0].starts_with(DESKTOP_OAUTH_STATE_PREFIX)
+            || states[0].starts_with(NATIVE_OAUTH_STATE_PREFIX)
         {
             return url.clone();
         }
@@ -325,7 +325,7 @@ impl NavigationPolicy {
             query.clear();
             for (key, value) in &pairs {
                 if key == "state" {
-                    query.append_pair(key, &format!("{DESKTOP_OAUTH_STATE_PREFIX}{value}"));
+                    query.append_pair(key, &format!("{NATIVE_OAUTH_STATE_PREFIX}{value}"));
                 } else {
                     query.append_pair(key, value);
                 }
@@ -381,7 +381,7 @@ fn is_supported_auth_callback_path(path: &str) -> bool {
 }
 
 /// App paths that require browser-bound passkey / Managed Login cookies and therefore must open
-/// directly in the OS browser instead of the desktop WebView.
+/// directly in the OS browser instead of the native shell WebView.
 ///
 /// Decodes percent-encoded bytes before matching so encoded variants such as `/account/%70asskey`
 /// do not bypass the external handoff and load inside the WebView.
@@ -1313,7 +1313,7 @@ mod tests {
             assert!(
                 params.contains(&(
                     "state".to_string(),
-                    format!("{DESKTOP_OAUTH_STATE_PREFIX}rawstate123")
+                    format!("{NATIVE_OAUTH_STATE_PREFIX}rawstate123")
                 )),
                 "{prepared}"
             );
@@ -1337,7 +1337,7 @@ mod tests {
         );
         assert_eq!(
             policy.prepare_handoff_url(&input).as_str(),
-            "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=g1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fapi%2Fauth%2Fcallback%2Fgoogle&state=arat-desktop.raw.State-123_%7E&scope=openid+email+profile&code_challenge=a%2Bb%2Fc-d_e&code_challenge_method=S256&prompt=select_account&resource=r1&resource=r2"
+            "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=g1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fapi%2Fauth%2Fcallback%2Fgoogle&state=arat-native.raw.State-123_%7E&scope=openid+email+profile&code_challenge=a%2Bb%2Fc-d_e&code_challenge_method=S256&prompt=select_account&resource=r1&resource=r2"
         );
     }
 

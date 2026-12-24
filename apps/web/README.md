@@ -19,7 +19,7 @@ src/lib/server/
 ├── allowlist.ts           # Core: email/domain allowlist authorization
 ├── auth.ts                # Core: Better Auth setup (delegates session store to backend.ts)
 ├── backend.ts             # Core: SINGLE variant entry point (locked to one adapter by bun run init)
-├── desktop-auth.ts        # Core: stateless OS-browser -> desktop deep-link OAuth callback bridge
+├── native-auth.ts         # Core: stateless OS-browser -> native deep-link OAuth callback bridge
 ├── env.ts                 # Core: typed environment config & production guardrails
 ├── security-headers.ts    # Core: CSP & HTTP security headers
 ├── todos-repo.ts          # Core: thin domain facade delegating to backend.ts
@@ -178,7 +178,7 @@ When deployed with Amazon Cognito (`COGNITO_PASSKEY_MANAGEMENT_ENABLED=true`, se
 - **Actual token vs. cookie lifetimes:** The `<= 10 min` limit caps how long the browser holds the encrypted cookie; at Cognito, both AWS CDK App Clients configure `accessTokenValidity = 1 hour` and `refreshTokenValidity = 30 days` per client (discarded refresh tokens are not revoked via `RevokeToken`, which would also invalidate the issued access token). `POST /logout` clears all `Path=/account/passkey` cookies, and a `sub` mismatch on callback clears the passkey token cookie alongside consuming the one-time OAuth state cookie.
 - **Enrollment boundary & verification:** `POST ?/enroll` requires a valid passkey token cookie (proving the browser's Cognito session matches the signed-in user before redirecting to Managed Login `/passkeys/add`) and sets a short-lived pending cookie so spoofed `?result=success` URLs are ignored. Note that Cognito itself authorizes `/passkeys/add` by its Managed Login browser session cookie rather than by this app.
 - **Fixed operations, re-list before delete, and rate limits:** Only `ListWebAuthnCredentials` and `DeleteWebAuthnCredential` are callable (hardcoded `X-Amz-Target`, plain `fetch`, no raw Cognito error messages logged or rendered). `POST ?/delete` re-lists credentials with the same token before deleting. A process-local per-user sliding-window rate limiter guards every outbound Cognito call (enforced per instance across Lambda/ECS tasks).
-- **Desktop shell handoff:** Because Cognito Managed Login and WebAuthn rely on OS-browser cookies, `apps/desktop/src-tauri/src/navigation.rs` classifies `/account/passkey` and its subpaths as `NavigationDecision::External` so selecting **Passkeys** opens the page directly in the OS browser.
+- **Native shell handoff:** Because Cognito Managed Login and WebAuthn rely on OS-browser cookies, `apps/native/src-tauri/src/navigation.rs` classifies `/account/passkey` and its subpaths as `NavigationDecision::External` so selecting **Passkeys** opens the page directly in the OS browser.
 
 ## Typecheck, Unit Tests & Production Build
 

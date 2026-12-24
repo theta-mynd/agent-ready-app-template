@@ -39,7 +39,7 @@ const SCAFFOLD_CASES: readonly ScaffoldCase[] = [
 	{ label: 'web standard gcp', target: 'web', variant: 'standard', cloud: 'gcp' },
 	{ label: 'web standard aws', target: 'web', variant: 'standard', cloud: 'aws' },
 	{ label: 'web standard azure', target: 'web', variant: 'standard', cloud: 'azure' },
-	{ label: 'desktop', target: 'desktop' },
+	{ label: 'native', target: 'native' },
 	{ label: 'both light gcp', target: 'both', variant: 'light', cloud: 'gcp' },
 	{ label: 'both standard azure', target: 'both', variant: 'standard', cloud: 'azure' },
 	{ label: 'desktop-local', target: 'desktop-local' }

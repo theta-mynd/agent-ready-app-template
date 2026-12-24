@@ -2,7 +2,7 @@
 #![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
 
 fn main() {
-    agent_ready_app_desktop_lib::run();
+    agent_ready_app_native_lib::run();
 }
 
 #[cfg(test)]
@@ -12,12 +12,12 @@ mod tests {
     use tauri::webview::NewWindowResponse;
     use url::Url;
 
-    use agent_ready_app_desktop_lib::config::WindowTarget;
-    use agent_ready_app_desktop_lib::navigation::HandoffThrottles;
-    use agent_ready_app_desktop_lib::navigation::NavigationPolicy;
-    use agent_ready_app_desktop_lib::navigation::NewWindowPlan;
-    use agent_ready_app_desktop_lib::navigation::Refusal;
-    use agent_ready_app_desktop_lib::new_window_response;
+    use agent_ready_app_native_lib::config::WindowTarget;
+    use agent_ready_app_native_lib::navigation::HandoffThrottles;
+    use agent_ready_app_native_lib::navigation::NavigationPolicy;
+    use agent_ready_app_native_lib::navigation::NewWindowPlan;
+    use agent_ready_app_native_lib::navigation::Refusal;
+    use agent_ready_app_native_lib::new_window_response;
 
     #[test]
     fn no_new_window_plan_creates_a_second_window() {

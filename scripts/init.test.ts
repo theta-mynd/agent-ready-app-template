@@ -42,7 +42,7 @@ function createTempRepoCopy(): string {
 		'proto',
 		'.github',
 		'scripts',
-		'apps/desktop',
+		'apps/native',
 		'apps/desktop-local',
 		'infra',
 		'apps/api',
@@ -381,7 +381,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			const stdEnvExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
 			expect(stdEnvExample).toContain('ENABLE_MOCK_SCREENS=false');
-			expect(stdEnvExample).toContain('# DESKTOP_DEEP_LINK_SCHEME=demostdapp');
+			expect(stdEnvExample).toContain('# NATIVE_DEEP_LINK_SCHEME=demostdapp');
 			expectApiBaseUrlMatchesApiPort(tempRoot);
 
 			for (const file of [
@@ -462,7 +462,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(gcpStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/"');
 			expect(gcpStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/web"');
 			expect(gcpStdDependabot).toContain('dependency-name: "typescript"\n        versions: ["7.0.x"]');
-			expect(gcpStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/desktop"');
+			expect(gcpStdDependabot).toContain('package-ecosystem: "bun"\n    directory: "/apps/native"');
 			expect(gcpStdDependabot).not.toContain('package-ecosystem: "npm"');
 			expect(gcpStdDependabot).toContain('package-ecosystem: "docker"\n    directory: "/apps/web"');
 			expect(gcpStdDependabot).toContain('package-ecosystem: "docker"\n    directory: "/apps/api"');
@@ -480,7 +480,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 
 			// Desktop & Rust API renamed
 			const tauriConf = JSON.parse(
-				readFileSync(join(tempRoot, 'apps/desktop/src-tauri/tauri.conf.json'), 'utf8')
+				readFileSync(join(tempRoot, 'apps/native/src-tauri/tauri.conf.json'), 'utf8')
 			) as {
 				productName: string;
 				identifier: string;
@@ -491,18 +491,18 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(tauriConf.plugins['deep-link'].desktop.schemes).toEqual(['demostdapp']);
 			// The desktop shell and the web server's development default name the same scheme.
 			expect(
-				readFileSync(join(tempRoot, 'apps/desktop/src-tauri/src/identity.rs'), 'utf8')
+				readFileSync(join(tempRoot, 'apps/native/src-tauri/src/identity.rs'), 'utf8')
 			).toContain('pub const DEEP_LINK_SCHEME: &str = "demostdapp";');
 			const webDesktopAuth = readFileSync(
-				join(tempRoot, 'apps/web/src/lib/server/desktop-auth.ts'),
+				join(tempRoot, 'apps/web/src/lib/server/native-auth.ts'),
 				'utf8'
 			);
 			expect(webDesktopAuth).toContain(
-				"export const DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME = 'demostdapp';"
+				"export const DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME = 'demostdapp';"
 			);
 			expect(webDesktopAuth).not.toContain("= 'agentreadyapp'");
 			const webEnvExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
-			expect(webEnvExample).toContain('# DESKTOP_DEEP_LINK_SCHEME=demostdapp');
+			expect(webEnvExample).toContain('# NATIVE_DEEP_LINK_SCHEME=demostdapp');
 			expect(webEnvExample).toContain('Defaults to `demostdapp` in development');
 			expect(readFileSync(join(tempRoot, 'apps/api/Cargo.toml'), 'utf8')).toContain(
 				'name = "demo-std-app-api"'
@@ -526,8 +526,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(readFileSync(join(tempRoot, 'apps/api/Dockerfile'), 'utf8')).toContain(
 				'/app/demo-std-app-api'
 			);
-			expect(readFileSync(join(tempRoot, 'apps/desktop/src-tauri/Cargo.lock'), 'utf8')).toContain(
-				'name = "demo-std-app-desktop"'
+			expect(readFileSync(join(tempRoot, 'apps/native/src-tauri/Cargo.lock'), 'utf8')).toContain(
+				'name = "demo-std-app-native"'
 			);
 
 			// Real bun install (--frozen-lockfile) + check + unit tests + build
@@ -594,7 +594,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(false);
 			const lightEnvExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
 			expect(lightEnvExample).toContain('ENABLE_MOCK_SCREENS=false');
-			expect(lightEnvExample).toContain('# DESKTOP_DEEP_LINK_SCHEME=demolight');
+			expect(lightEnvExample).toContain('# NATIVE_DEEP_LINK_SCHEME=demolight');
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/gen'))).toBe(false);
 			const lightCompose = readFileSync(join(tempRoot, 'compose.yaml'), 'utf8');
 			expect(lightCompose).toContain(
@@ -1703,7 +1703,7 @@ describe('pinned toolchain versions stay aligned', () => {
 		const channel = (rel: string) => /^channel\s*=\s*"([^"]+)"/m.exec(read(rel))?.[1];
 		const rustVersion = channel('apps/api/rust-toolchain.toml');
 		expect(rustVersion).toMatch(/^\d+\.\d+\.\d+$/);
-		expect(channel('apps/desktop/src-tauri/rust-toolchain.toml')).toBe(rustVersion);
+		expect(channel('apps/native/src-tauri/rust-toolchain.toml')).toBe(rustVersion);
 		expect(channel('apps/desktop-local/src-tauri/rust-toolchain.toml')).toBe(rustVersion);
 
 		const builder = /^FROM\s+(?:--platform=\S+\s+)?rust:(\S+)/m.exec(
@@ -1724,7 +1724,7 @@ describe('pinned toolchain versions stay aligned', () => {
 	it('documents one dated nightly toolchain for opt-in Rust branch coverage across all crates', () => {
 		const readmes = [
 			'apps/api/README.md',
-			'apps/desktop/README.md',
+			'apps/native/README.md',
 			'apps/desktop-local/README.md'
 		];
 		const nightlyPattern = /\bnightly-\d{4}-\d{2}-\d{2}\b/g;
@@ -1928,7 +1928,7 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 				expect(existsSync(join(tempRoot, '.github/workflows/desktop-local-ci.yml'))).toBe(false);
 				expect(existsSync(join(tempRoot, '.github/workflows/release-assets.yml'))).toBe(false);
 				expect(existsSync(join(tempRoot, 'apps/web/package.json'))).toBe(true);
-				expect(existsSync(join(tempRoot, 'apps/desktop/package.json'))).toBe(true);
+				expect(existsSync(join(tempRoot, 'apps/native/package.json'))).toBe(true);
 				const dependabot = readFileSync(join(tempRoot, '.github/dependabot.yml'), 'utf8');
 				expect(dependabot).not.toContain('desktop-local');
 			} finally {
@@ -1991,7 +1991,7 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 			for (const removed of [
 				'apps/web',
 				'apps/api',
-				'apps/desktop',
+				'apps/native',
 				'infra',
 				'compose.yaml',
 				'.dockerignore',
@@ -2002,7 +2002,7 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 				'.github/workflows/web-app-ci.yml',
 				'.github/workflows/rust-api-ci.yml',
 				'.github/workflows/proto-stubs-ci.yml',
-				'.github/workflows/desktop-ci.yml',
+				'.github/workflows/native-desktop-ci.yml',
 				'.github/workflows/terraform-validate.yml',
 				'.github/workflows/deploy-gcp.yml',
 				'.github/workflows/deploy-gcp-standard.yml',
@@ -2050,7 +2050,7 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 			);
 			expect(dependabot).not.toContain('directory: "/apps/web"');
 			expect(dependabot).not.toContain('directory: "/apps/api"');
-			expect(dependabot).not.toContain('directory: "/apps/desktop"');
+			expect(dependabot).not.toContain('directory: "/apps/native"');
 			expect(dependabot).not.toContain('directory: "/infra"');
 			expect(dependabot).not.toContain('package-ecosystem: "docker"');
 

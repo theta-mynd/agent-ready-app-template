@@ -135,20 +135,20 @@ describe('hooks.server handle', () => {
 		expect(svelteKitHandlerMock).toHaveBeenCalledTimes(4);
 	});
 
-	it('bridges desktop-tagged OAuth callbacks to the configured custom deep-link scheme before Better Auth', async () => {
+	it('bridges native-tagged OAuth callbacks to the configured custom deep-link scheme before Better Auth', async () => {
 		getServerConfigMock.mockReturnValue(
 			makeConfig({
 				microsoftClientId: '11111111-2222-3333-4444-555555555555',
 				microsoftClientSecret: 'ms-secret',
 				microsoftTenantId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
 				microsoftConfigured: true,
-				desktopDeepLinkScheme: 'myapp'
+				nativeDeepLinkScheme: 'myapp'
 			})
 		);
 
 		const bridged = await handle({
 			event: makeEvent(
-				'/api/auth/callback/microsoft?code=auth-code&state=arat-desktop.rawState123&session_state=ignored'
+				'/api/auth/callback/microsoft?code=auth-code&state=arat-native.rawState123&session_state=ignored'
 			) as unknown as Parameters<Handle>[0]['event'],
 			resolve
 		});
@@ -169,7 +169,7 @@ describe('hooks.server handle', () => {
 		// configured is still 404, not a handoff page.
 		const unconfigured = await handle({
 			event: makeEvent(
-				'/api/auth/callback/google?code=auth-code&state=arat-desktop.rawState123'
+				'/api/auth/callback/google?code=auth-code&state=arat-native.rawState123'
 			) as unknown as Parameters<Handle>[0]['event'],
 			resolve
 		});
@@ -178,7 +178,7 @@ describe('hooks.server handle', () => {
 		expect(svelteKitHandlerMock).not.toHaveBeenCalled();
 
 		// Only GET callbacks are bridged.
-		const postPath = '/api/auth/callback/microsoft?code=auth-code&state=arat-desktop.rawState123';
+		const postPath = '/api/auth/callback/microsoft?code=auth-code&state=arat-native.rawState123';
 		const posted = await handle({
 			event: {
 				...makeEvent(postPath),
@@ -201,19 +201,19 @@ describe('hooks.server handle', () => {
 		expect(regular.status).toBe(200);
 		expect(svelteKitHandlerMock).toHaveBeenCalledTimes(1);
 
-		// When desktopDeepLinkScheme is disabled (null), even prefixed state goes to Better Auth.
+		// When nativeDeepLinkScheme is disabled (null), even prefixed state goes to Better Auth.
 		getServerConfigMock.mockReturnValue(
 			makeConfig({
 				microsoftClientId: '11111111-2222-3333-4444-555555555555',
 				microsoftClientSecret: 'ms-secret',
 				microsoftTenantId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
 				microsoftConfigured: true,
-				desktopDeepLinkScheme: null
+				nativeDeepLinkScheme: null
 			})
 		);
 		const disabled = await handle({
 			event: makeEvent(
-				'/api/auth/callback/microsoft?code=auth-code&state=arat-desktop.rawState123'
+				'/api/auth/callback/microsoft?code=auth-code&state=arat-native.rawState123'
 			) as unknown as Parameters<Handle>[0]['event'],
 			resolve
 		});
@@ -517,7 +517,7 @@ describe('hooks.server handle', () => {
 		expect(() => init()).toThrow(/ENABLE_MOCK_SCREENS/);
 	});
 
-	it('logs an ignored DESKTOP_DEEP_LINK_SCHEME once at startup without stopping the server', async () => {
+	it('logs an ignored NATIVE_DEEP_LINK_SCHEME once at startup without stopping the server', async () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		try {
 			getServerConfigMock.mockReturnValue(makeConfig());
@@ -525,11 +525,11 @@ describe('hooks.server handle', () => {
 			expect(warn).not.toHaveBeenCalled();
 
 			getServerConfigMock.mockReturnValue(
-				makeConfig({ desktopDeepLinkSchemeWarning: 'DESKTOP_DEEP_LINK_SCHEME is ignored.' })
+				makeConfig({ nativeDeepLinkSchemeWarning: 'NATIVE_DEEP_LINK_SCHEME is ignored.' })
 			);
 			await init();
 			expect(warn).toHaveBeenCalledTimes(1);
-			expect(warn).toHaveBeenCalledWith('[auth] DESKTOP_DEEP_LINK_SCHEME is ignored.');
+			expect(warn).toHaveBeenCalledWith('[auth] NATIVE_DEEP_LINK_SCHEME is ignored.');
 		} finally {
 			warn.mockRestore();
 		}

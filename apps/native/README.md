@@ -1,6 +1,6 @@
-# apps/desktop
+# apps/native
 
-Tauri v2 desktop wrapper for [`apps/web`](../web/README.md) in the **Light** architecture.
+Tauri v2 native shell (desktop and mobile) for [`apps/web`](../web/README.md) in the **Light** and **Standard** architectures.
 
 ## Overview
 
@@ -18,7 +18,7 @@ Tauri v2 desktop wrapper for [`apps/web`](../web/README.md) in the **Light** arc
   - **macOS:** Xcode Command Line Tools
   - **Linux:** `libwebkit2gtk-4.1-dev` and standard Tauri v2 system packages
 
-> **Toolchain bumps:** Dependabot monitors Dockerfiles (`docker` ecosystem) and Cargo/Bun manifests, but does not update `rust-toolchain.toml` or `.bun-version`. When upgrading Rust, update [`src-tauri/rust-toolchain.toml`](./src-tauri/rust-toolchain.toml) together with `apps/api/rust-toolchain.toml`, `apps/desktop-local/src-tauri/rust-toolchain.toml`, `apps/api/Dockerfile`, and the `dtolnay/rust-toolchain` `toolchain:` inputs in `.github/workflows/{desktop-ci,desktop-local-ci,rust-api-ci,web-app-ci}.yml`, and re-verify (updating together if needed) the opt-in nightly branch-coverage date (`nightly-2026-12-01`) documented in `apps/api/README.md`, `apps/desktop/README.md`, and `apps/desktop-local/README.md`. When upgrading Bun, update root `.bun-version` together with `apps/web/Dockerfile`.
+> **Toolchain bumps:** Dependabot monitors Dockerfiles (`docker` ecosystem) and Cargo/Bun manifests, but does not update `rust-toolchain.toml` or `.bun-version`. When upgrading Rust, update [`src-tauri/rust-toolchain.toml`](./src-tauri/rust-toolchain.toml) together with `apps/api/rust-toolchain.toml`, `apps/desktop-local/src-tauri/rust-toolchain.toml`, `apps/api/Dockerfile`, and the `dtolnay/rust-toolchain` `toolchain:` inputs in `.github/workflows/{native-desktop-ci,desktop-local-ci,rust-api-ci,web-app-ci}.yml`, and re-verify (updating together if needed) the opt-in nightly branch-coverage date (`nightly-2026-12-01`) documented in `apps/api/README.md`, `apps/native/README.md`, and `apps/desktop-local/README.md`. When upgrading Bun, update root `.bun-version` together with `apps/web/Dockerfile`.
 
 ## Local Development
 
@@ -33,7 +33,7 @@ Tauri v2 desktop wrapper for [`apps/web`](../web/README.md) in the **Light** arc
 2. In another terminal, install the Tauri CLI wrapper dependencies and launch the desktop window:
 
    ```bash
-   cd apps/desktop
+   cd apps/native
    bun install
    bun run dev
    ```
@@ -50,9 +50,9 @@ The shell registers the custom URI scheme `agentreadyapp://` in [`src-tauri/taur
 
 - **`agentreadyapp://auth/callback?...` / `agentreadyapp://auth/callback/<provider>?...`:** Rewrites onto `<app-origin>/api/auth/callback/<provider>?...` (`google` default, `cognito`, or `microsoft`) and navigates the main WebView window, focusing and unminimizing the desktop app.
 - **`agentreadyapp://open/<path>?<query>`:** Navigates the main WebView window to `<app-origin>/<path>?<query>` (sanitized to stay strictly within `<app-origin>`).
-- **WebView OAuth Interception & Return Handoff:** Any attempt to navigate directly to Google OAuth (`accounts.google.com`, `oauth2.googleapis.com`), Amazon Cognito (`*.auth.<region>.amazoncognito.com` or `COGNITO_DOMAIN`), or Microsoft Entra ID (`login.microsoftonline.com`, `login.live.com`, `login.microsoft.com`, or `MICROSOFT_AUTHORITY`) inside the WebView is cancelled and handed off to the OS default browser via `tauri-plugin-opener`. When the authorization URL carries a single `redirect_uri` targeting `<app-origin>/api/auth/callback/<provider>` and a `state` parameter, `NavigationPolicy::prepare_handoff_url` prefixes `state` with `arat-desktop.` before opening the OS browser. After sign-in, the web server (`apps/web/src/lib/server/desktop-auth.ts`) recognizes the prefix on `GET /api/auth/callback/<provider>`, strips it, and returns a script-free HTML handoff page with an **Open Desktop App** button targeting `<scheme>://auth/callback/<provider>?...` (carrying only `state`, `code`, `iss`, `error` and `error_description`). The page does not redirect by itself: the person confirms that they started the sign-in from the desktop app and selects the button. Tauri receives the deep link and navigates the WebView to `<app-origin>/api/auth/callback/<provider>?...`, where Better Auth verifies the unwrapped `state` against the WebView's own state cookie and sets the session cookie on the WebView.
-- **Web Server Configuration (`DESKTOP_DEEP_LINK_SCHEME`):** In local development (`NODE_ENV !== 'production'`), `apps/web` defaults `DESKTOP_DEEP_LINK_SCHEME` to `agentreadyapp` (`DEFAULT_DEV_DESKTOP_DEEP_LINK_SCHEME` in `apps/web/src/lib/server/desktop-auth.ts`; `bun run init --name=<slug>` and the scaffold CLI rewrite it together with the desktop scheme). In production, set `DESKTOP_DEEP_LINK_SCHEME` on the web server to the same custom scheme configured in `src-tauri/tauri.conf.json` and `src-tauri/src/identity.rs` (when unset in production, the desktop handoff bridge stays disabled). The bundled `infra/` stacks do not set this variable, so add it to the environment of the deployed web service yourself. A value that is not a usable custom scheme (a placeholder such as `your-app-scheme`, `http`, …) disables the bridge and is logged once at server startup.
-- **Handoff Trust Model:** A custom URL scheme is not owned by one application: the operating system delivers `<scheme>://` links to whichever installed application registered the scheme, and the `arat-desktop.` prefix is not a secret. The authorization response is only redeemable together with the state cookie (and PKCE verifier) of the client that started the sign-in, which protects a sign-in started in the desktop WebView. It cannot protect a person who is led to the handoff page by a sign-in they did not start, which is why the page asks for confirmation instead of forwarding automatically. Enable the bridge only on deployments that ship the desktop app, choose an application-specific scheme (see [Release Identity Checklist](#release-identity-checklist)), and if untrusted local applications are part of your threat model, move the desktop sign-in to a redirect that the operating system binds to your application (claimed `https` links or a loopback redirect, RFC 8252 §7.2–7.3) instead of a custom scheme.
+- **WebView OAuth Interception & Return Handoff:** Any attempt to navigate directly to Google OAuth (`accounts.google.com`, `oauth2.googleapis.com`), Amazon Cognito (`*.auth.<region>.amazoncognito.com` or `COGNITO_DOMAIN`), or Microsoft Entra ID (`login.microsoftonline.com`, `login.live.com`, `login.microsoft.com`, or `MICROSOFT_AUTHORITY`) inside the WebView is cancelled and handed off to the OS default browser via `tauri-plugin-opener`. When the authorization URL carries a single `redirect_uri` targeting `<app-origin>/api/auth/callback/<provider>` and a `state` parameter, `NavigationPolicy::prepare_handoff_url` prefixes `state` with `arat-native.` before opening the OS browser. After sign-in, the web server (`apps/web/src/lib/server/native-auth.ts`) recognizes the prefix on `GET /api/auth/callback/<provider>`, strips it, and returns a script-free HTML handoff page with an **Open App** button targeting `<scheme>://auth/callback/<provider>?...` (carrying only `state`, `code`, `iss`, `error` and `error_description`). The page does not redirect by itself: the person confirms that they started the sign-in from the app and selects the button. Tauri receives the deep link and navigates the WebView to `<app-origin>/api/auth/callback/<provider>?...`, where Better Auth verifies the unwrapped `state` against the WebView's own state cookie and sets the session cookie on the WebView.
+- **Web Server Configuration (`NATIVE_DEEP_LINK_SCHEME`):** In local development (`NODE_ENV !== 'production'`), `apps/web` defaults `NATIVE_DEEP_LINK_SCHEME` to `agentreadyapp` (`DEFAULT_DEV_NATIVE_DEEP_LINK_SCHEME` in `apps/web/src/lib/server/native-auth.ts`; `bun run init --name=<slug>` and the scaffold CLI rewrite it together with the native scheme). In production, set `NATIVE_DEEP_LINK_SCHEME` on the web server to the same custom scheme configured in `src-tauri/tauri.conf.json` and `src-tauri/src/identity.rs` (when unset in production, the native handoff bridge stays disabled). The bundled `infra/` stacks do not set this variable, so add it to the environment of the deployed web service yourself. A value that is not a usable custom scheme (a placeholder such as `your-app-scheme`, `http`, …) disables the bridge and is logged once at server startup.
+- **Handoff Trust Model:** A custom URL scheme is not owned by one application: the operating system delivers `<scheme>://` links to whichever installed application registered the scheme, and the `arat-native.` prefix is not a secret. The authorization response is only redeemable together with the state cookie (and PKCE verifier) of the client that started the sign-in, which protects a sign-in started in the native WebView. It cannot protect a person who is led to the handoff page by a sign-in they did not start, which is why the page asks for confirmation instead of forwarding automatically. Enable the bridge only on deployments that ship the native app, choose an application-specific scheme (see [Release Identity Checklist](#release-identity-checklist)), and if untrusted local applications are part of your threat model, move the sign-in to a redirect that the operating system binds to your application (claimed `https` links or a loopback redirect, RFC 8252 §7.2–7.3) instead of a custom scheme.
 - **Custom Identity Provider Hosts:** If the web app uses a Cognito custom domain or a non-default Entra ID authority, pass the same `COGNITO_DOMAIN` / `MICROSOFT_AUTHORITY` values to the desktop build (at compile time or runtime). Without them the shell does not recognise that host as a sign-in page: it still opens in the OS browser, but as an ordinary external link that shares the rate limit of external links (see [WebView Trust Boundary](#webview-trust-boundary)).
 - **OS Deep-Link Registration (Dev vs. Bundled App):** In debug builds on Windows and on Linux, `register_all()` registers the `agentreadyapp://` scheme automatically for local testing. On macOS, Launch Services reads custom URL schemes from the `.app` bundle's `Info.plist`, so `bun run dev` (bare debug binary) cannot receive deep links; test the full deep-link return on macOS with a bundled debug app (`bun run build -- --debug --bundles app`, then open `src-tauri/target/debug/bundle/macos/Agent Ready App.app`) or a release installer (`bun run build`).
 
@@ -78,7 +78,7 @@ Extending the boundary in a derived project:
 Before building a release installer (`bun run build` / `cargo build --release`), customize **both** the bundle identifier and the deep-link URI scheme so separate apps derived from this template do not collide on user machines:
 
 1. **Bundle identifier (`identifier` in [`src-tauri/tauri.conf.json`](./src-tauri/tauri.conf.json)):** Replace the template placeholder `com.example.agent-ready-app` (or any `com.example.*` value) with a reverse-DNS identifier under a domain you own (for example, `com.yourcompany.yourapp`). Sharing a bundle identifier causes different apps to share OS WebView data directories, local storage, and single-instance locks.
-2. **Deep-link URI scheme (`plugins.deep-link.desktop.schemes` in [`src-tauri/tauri.conf.json`](./src-tauri/tauri.conf.json) and `DEEP_LINK_SCHEME` in [`src-tauri/src/identity.rs`](./src-tauri/src/identity.rs)):** Replace the template placeholder `agentreadyapp` in **both** files with the same application-specific scheme (for example, `yourapp`), and set `DESKTOP_DEEP_LINK_SCHEME=yourapp` on the deployed `apps/web` service so OS-browser OAuth callbacks hand back to your custom scheme. Sharing a URL scheme causes OS deep-link registration collisions so OAuth callbacks can be routed to another application.
+2. **Deep-link URI scheme (`plugins.deep-link.desktop.schemes` in [`src-tauri/tauri.conf.json`](./src-tauri/tauri.conf.json) and `DEEP_LINK_SCHEME` in [`src-tauri/src/identity.rs`](./src-tauri/src/identity.rs)):** Replace the template placeholder `agentreadyapp` in **both** files with the same application-specific scheme (for example, `yourapp`), and set `NATIVE_DEEP_LINK_SCHEME=yourapp` on the deployed `apps/web` service so OS-browser OAuth callbacks hand back to your custom scheme. Sharing a URL scheme causes OS deep-link registration collisions so OAuth callbacks can be routed to another application.
 
 > **Note on `bun run init` / scaffold CLI:** `bun run init` and the scaffold CLI only rewrite `identifier` and the deep-link scheme when `--name <slug>` is passed. Even with `--name`, the rewritten `identifier` still keeps the RFC 2606 `com.example.` prefix (`com.example.<slug>`), so you must still replace `com.example.` with your own reverse-DNS domain before building a release.
 
@@ -99,28 +99,28 @@ Third-party license notices for the compiled Rust crates are generated with [`ca
 - **Regenerating and verifying locally:** use cargo-about **0.9.2**, the version CI installs (another version can generate different output and fail the CI drift check). Its binary needs the `cli` feature: `cargo install --locked --features cli cargo-about@0.9.2`.
 
   ```bash
-  cd apps/desktop
+  cd apps/native
   bun run licenses:generate
   bun run licenses:check
   ```
 
   `licenses:check` runs [`scripts/check-licenses.ts`](./scripts/check-licenses.ts) with Bun (no POSIX shell needed, so it also works on Windows), ignoring CRLF/LF differences.
 - **After dependency updates:** whenever `src-tauri/Cargo.lock` changes (including Dependabot `cargo` pull requests), run `bun run licenses:generate` and commit the regenerated `src-tauri/resources/licenses.html` in the same change.
-- **CI enforcement:** [`.github/workflows/desktop-ci.yml`](../../.github/workflows/desktop-ci.yml) runs `cargo about generate --locked --fail` and fails on either an unapproved crate license (any SPDX license outside `accepted` in `src-tauri/about.toml`) or drift against the committed `src-tauri/resources/licenses.html`.
+- **CI enforcement:** [`.github/workflows/native-desktop-ci.yml`](../../.github/workflows/native-desktop-ci.yml) runs `cargo about generate --locked --fail` and fails on either an unapproved crate license (any SPDX license outside `accepted` in `src-tauri/about.toml`) or drift against the committed `src-tauri/resources/licenses.html`.
 - **Coverage boundary:**
-  - **Covered:** Compiled Rust crates in `apps/desktop/src-tauri` for the `targets` listed in `src-tauri/about.toml` (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) (`src-tauri/resources/licenses.html`). When the web app is also placed (`--target=both`), its npm dependencies are covered separately via `apps/web/build/licenses.txt` and the in-app `/licenses` page in [`apps/web`](../web/README.md).
+  - **Covered:** Compiled Rust crates in `apps/native/src-tauri` for the `targets` listed in `src-tauri/about.toml` (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) (`src-tauri/resources/licenses.html`). When the web app is also placed (`--target=both`), its npm dependencies are covered separately via `apps/web/build/licenses.txt` and the in-app `/licenses` page in [`apps/web`](../web/README.md).
   - **Not covered:** OS-provided WebView runtimes (macOS WebKit, Windows Edge WebView2 Runtime, Linux WebKitGTK) and system shared libraries supplied by the host operating system, as well as container base-image OS packages (`distroless`, `glibc`, `ca-certificates`) for server workloads. Derived projects should decide whether their distribution requires separate notices for those components.
 
 ## Verification & Build
 
-Run formatting, lint, and unit tests from `apps/desktop/` (or directly with `cargo`):
+Run formatting, lint, and unit tests from `apps/native/` (or directly with `cargo`):
 
 ```bash
-cd apps/desktop
+cd apps/native
 bun run check
 ```
 
-Equivalent `cargo` commands inside `apps/desktop/src-tauri/`:
+Equivalent `cargo` commands inside `apps/native/src-tauri/`:
 
 ```bash
 cargo fmt --check
@@ -128,7 +128,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-For an opt-in machine-readable Rust coverage summary inside `apps/desktop/src-tauri/` (`target/llvm-cov/coverage-summary.json`, git-ignored under `target/`), install optional [`cargo-llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) and the `llvm-tools` rustup component on the pinned toolchain, then run:
+For an opt-in machine-readable Rust coverage summary inside `apps/native/src-tauri/` (`target/llvm-cov/coverage-summary.json`, git-ignored under `target/`), install optional [`cargo-llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) and the `llvm-tools` rustup component on the pinned toolchain, then run:
 
 ```bash
 mkdir -p target/llvm-cov
@@ -137,7 +137,7 @@ cargo llvm-cov --all-targets --json --summary-only --output-path target/llvm-cov
 
 For line-level LCOV output next to the summary, follow up with `cargo llvm-cov report --lcov --output-path target/llvm-cov/lcov.info`, which reuses the previous run without rerunning the tests (`--output-path` cannot be passed twice to one command). The pinned stable toolchain (`src-tauri/rust-toolchain.toml`) reports line, region, and function coverage; branch coverage (`--branch` / `-Z coverage-options=branch`) requires a nightly Rust toolchain.
 
-For opt-in **branch coverage** inside `apps/desktop/src-tauri/` without changing `src-tauri/rust-toolchain.toml` or `src-tauri/Cargo.lock`, install the tested dated nightly toolchain once (~650 MB) and run `cargo-llvm-cov` with a separate `CARGO_LLVM_COV_TARGET_DIR` (~1.0 GB under git-ignored `target/`) so switching between stable and nightly does not rebuild dependencies:
+For opt-in **branch coverage** inside `apps/native/src-tauri/` without changing `src-tauri/rust-toolchain.toml` or `src-tauri/Cargo.lock`, install the tested dated nightly toolchain once (~650 MB) and run `cargo-llvm-cov` with a separate `CARGO_LLVM_COV_TARGET_DIR` (~1.0 GB under git-ignored `target/`) so switching between stable and nightly does not rebuild dependencies:
 
 ```bash
 # One-time setup
