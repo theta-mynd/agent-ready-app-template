@@ -957,11 +957,33 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			) as {
 				productName: string;
 				identifier: string;
-				plugins: { 'deep-link': { desktop: { schemes: string[] } } };
+				plugins: {
+					'deep-link': { desktop: { schemes: string[] }; mobile: { scheme: string[] }[] };
+				};
 			};
 			expect(tauriConf.productName).toBe('My Desk');
 			expect(tauriConf.identifier).toBe('com.example.my-desk');
 			expect(tauriConf.plugins['deep-link'].desktop.schemes).toEqual(['mydesk']);
+			expect(tauriConf.plugins['deep-link'].mobile.map((entry) => entry.scheme)).toEqual([
+				['mydesk']
+			]);
+
+			// Every committed Android project file is placed, and nothing else from gen/android.
+			const androidDir = 'apps/native/src-tauri/gen/android';
+			const tracked = Bun.spawnSync(['git', 'ls-files', '-z', '--', androidDir], { cwd: REPO_ROOT })
+				.stdout.toString()
+				.split('\0')
+				.filter((file) => file !== '')
+				.sort();
+			expect(tracked).toContain(`${androidDir}/app/build.gradle.kts`);
+			const placed = readdirSync(join(destDir, androidDir), { recursive: true, withFileTypes: true })
+				.filter((entry) => entry.isFile())
+				.map((entry) => relative(destDir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+				.sort();
+			expect(placed).toEqual(tracked);
+			expect(
+				readFileSync(join(destDir, androidDir, 'app/src/main/AndroidManifest.xml'), 'utf8')
+			).toContain('android:scheme="mydesk"');
 
 			const mainRs = readFileSync(join(destDir, 'apps/native/src-tauri/src/main.rs'), 'utf8');
 			expect(mainRs).toContain('my_desk_native_lib::run()');
