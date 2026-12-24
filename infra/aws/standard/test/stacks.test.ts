@@ -291,4 +291,26 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     expect(DB_BOOTSTRAP_SCRIPT).toContain('sslmode=verify-full&sslrootcert=');
     expect(DB_BOOTSTRAP_SCRIPT).toContain('secretsmanager.PutSecretValue');
   });
+
+  it('hashes notification settings into BudgetName so adding or changing email replaces cleanly', () => {
+    const budgetNameOf = (ctx: Record<string, string>) => {
+      const { stacks, report } = synth({ env: 'dev', ...ctx });
+      expect(violations(report)).toEqual([]);
+      const [[, res]] = resources(stacks.AgentReadyAppDevBudget, 'AWS::Budgets::Budget');
+      return (res.Properties.Budget as { BudgetName: string }).BudgetName;
+    };
+
+    const withoutEmail = budgetNameOf({});
+    const withoutEmailAgain = budgetNameOf({});
+    const higherLimit = budgetNameOf({ budgetAmountUsd: '200' });
+    const withEmailA = budgetNameOf({ budgetNotificationEmail: 'alerts-a@example.com' });
+    const withEmailB = budgetNameOf({ budgetNotificationEmail: 'alerts-b@example.com' });
+
+    expect(withoutEmail).toMatch(/^agent-ready-app-dev-monthly-cost-[0-9a-f]{8}$/);
+    expect(withoutEmailAgain).toBe(withoutEmail);
+    expect(higherLimit).toBe(withoutEmail);
+    expect(withEmailA).toMatch(/^agent-ready-app-dev-monthly-cost-[0-9a-f]{8}$/);
+    expect(withEmailA).not.toBe(withoutEmail);
+    expect(withEmailB).not.toBe(withEmailA);
+  });
 });

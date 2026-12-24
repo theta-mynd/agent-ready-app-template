@@ -243,7 +243,7 @@ describe('dev default (wafMode=none, no custom domain)', () => {
 
     budget.hasResourceProperties('AWS::Budgets::Budget', {
       Budget: Match.objectLike({
-        BudgetName: 'agent-ready-light-dev-monthly-budget',
+        BudgetName: Match.stringLikeRegexp('^agent-ready-light-dev-monthly-budget-[0-9a-f]{8}$'),
         BudgetType: 'COST',
         TimeUnit: 'MONTHLY',
         BudgetLimit: { Amount: 10, Unit: 'USD' },
@@ -504,5 +504,26 @@ describe('custom domain, prod hardening, PasswordLoginGuard, and GitHub OIDC', (
     expect(runEnv('dev').stdout).toContain('STACK_PREFIX=AgentReadyLightDev\nPREFIX=agent-ready-light-dev\n');
     expect(runEnv('prod').stdout).toContain('STACK_PREFIX=AgentReadyLightProd\nPREFIX=agent-ready-light-prod\n');
     expect(runEnv('staging').status).toBe(2);
+  });
+
+  it('hashes notification settings into BudgetName so adding or changing email replaces cleanly', () => {
+    const budgetNameOf = (ctx: Record<string, string>) => {
+      const { stacks } = synth(ctx);
+      const [[, res]] = resources(stacks.AgentReadyLightDevBudget, 'AWS::Budgets::Budget');
+      return (res.Properties.Budget as { BudgetName: string }).BudgetName;
+    };
+
+    const withoutEmail = budgetNameOf({});
+    const withoutEmailAgain = budgetNameOf({});
+    const higherLimit = budgetNameOf({ budgetAmountUsd: '25' });
+    const withEmailA = budgetNameOf({ budgetAlertEmail: 'alerts-a@example.com' });
+    const withEmailB = budgetNameOf({ budgetAlertEmail: 'alerts-b@example.com' });
+
+    expect(withoutEmail).toMatch(/^agent-ready-light-dev-monthly-budget-[0-9a-f]{8}$/);
+    expect(withoutEmailAgain).toBe(withoutEmail);
+    expect(higherLimit).toBe(withoutEmail);
+    expect(withEmailA).toMatch(/^agent-ready-light-dev-monthly-budget-[0-9a-f]{8}$/);
+    expect(withEmailA).not.toBe(withoutEmail);
+    expect(withEmailB).not.toBe(withEmailA);
   });
 });

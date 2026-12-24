@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { CfnOutput, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnBudget } from 'aws-cdk-lib/aws-budgets';
 import { PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
@@ -25,8 +26,9 @@ export class BudgetStack extends Stack {
     super(scope, id, props);
     const { config } = props;
 
+    const topicName = `${config.prefix}-budget-alerts`;
     this.alertTopic = new Topic(this, 'BudgetAlertTopic', {
-      topicName: `${config.prefix}-budget-alerts`,
+      topicName,
       displayName: `${config.prefix} AWS Budget Alerts`,
       enforceSSL: true,
     });
@@ -62,7 +64,25 @@ export class BudgetStack extends Stack {
       });
     }
 
-    const budgetName = `${config.prefix}-monthly-budget`;
+    const notificationsWithSubscribers = BUDGET_ALERT_THRESHOLDS.map((threshold) => ({
+      notification: {
+        notificationType: 'ACTUAL',
+        comparisonOperator: 'GREATER_THAN',
+        thresholdType: 'PERCENTAGE',
+        threshold,
+      },
+      subscribers,
+    }));
+
+    // CloudFormation requires replacing AWS::Budgets::Budget when NotificationsWithSubscribers
+    // changes, which fails if BudgetName stays fixed. Hash the whole property so that any
+    // notification change (email, threshold, type, operator) also changes the name. resolve()
+    // turns the topic ARN token into a stable Ref, so topicName is added to cover topic renames.
+    const notificationHash = createHash('sha256')
+      .update(JSON.stringify({ topicName, notifications: this.resolve(notificationsWithSubscribers) }))
+      .digest('hex')
+      .slice(0, 8);
+    const budgetName = `${config.prefix}-monthly-budget-${notificationHash}`;
     this.budget = new CfnBudget(this, 'MonthlyBudget', {
       budget: {
         budgetName,
@@ -73,18 +93,10 @@ export class BudgetStack extends Stack {
           unit: 'USD',
         },
       },
-      notificationsWithSubscribers: BUDGET_ALERT_THRESHOLDS.map((threshold) => ({
-        notification: {
-          notificationType: 'ACTUAL',
-          comparisonOperator: 'GREATER_THAN',
-          thresholdType: 'PERCENTAGE',
-          threshold,
-        },
-        subscribers,
-      })),
+      notificationsWithSubscribers,
     });
 
-    new CfnOutput(this, 'BudgetName', { value: budgetName });
+    new CfnOutput(this, 'BudgetName', { value: this.budget.ref });
     new CfnOutput(this, 'BudgetAlertTopicArn', { value: this.alertTopic.topicArn });
   }
 }

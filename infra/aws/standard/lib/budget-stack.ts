@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { CfnOutput, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnBudget } from 'aws-cdk-lib/aws-budgets';
 import type { Construct } from 'constructs';
@@ -35,9 +36,18 @@ export class BudgetStack extends Stack {
         }))
       : undefined;
 
+    // CloudFormation requires replacing AWS::Budgets::Budget when NotificationsWithSubscribers
+    // changes, which fails if BudgetName stays fixed. Hash the whole property so that any
+    // notification change (email, threshold, type, operator) also changes the name.
+    const notificationHash = createHash('sha256')
+      .update(JSON.stringify(notificationsWithSubscribers ?? null))
+      .digest('hex')
+      .slice(0, 8);
+    const budgetName = `${config.prefix}-monthly-cost-${notificationHash}`;
+
     const budget = new CfnBudget(this, 'MonthlyCostBudget', {
       budget: {
-        budgetName: `${config.prefix}-monthly-cost`,
+        budgetName,
         budgetType: 'COST',
         timeUnit: 'MONTHLY',
         budgetLimit: {
