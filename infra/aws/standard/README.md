@@ -97,7 +97,13 @@ bun run synth -- -c env=prod -c domainName=app.example.com -c hostedZoneId=Z0000
      -c env=dev -c githubRepository=<owner>/<repo>
    ```
    Store the `DeployRoleArn` output in the GitHub Environment (`dev` or `prod`) secret/variable `AWS_ROLE_TO_ASSUME`.
-   *(If `dev` and `prod` share an AWS account, pass `-c githubOidcProviderArn=<provider-arn>` to the second environment.)*
+   - **GHE.com (`*.ghe.com`):** pass `-c githubOidcHost=token.actions.<subdomain>.ghe.com` (defaults to `token.actions.githubusercontent.com`).
+   - **Immutable ID-based OIDC subject claims (default for github.com repositories created, renamed, or transferred after July 15, 2026):** check the repository's subject claim format before deploying (on GHE.com, add `--hostname <subdomain>.ghe.com`):
+     ```bash
+     gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+     ```
+     If `sub_claim_prefix` contains numeric IDs (`repo:<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>`), pass that value without the leading `repo:` as `-c githubRepositoryId=<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>` alongside `-c githubRepository=<owner>/<repo>`. Without it, the role trusts the name-based subject and `AssumeRoleWithWebIdentity` is denied.
+   - **Sharing an AWS account across environments:** pass `-c githubOidcProviderArn=<provider-arn>` to the second environment (the provider ARN must match `githubOidcHost`).
 2. **Run `.github/workflows/deploy-aws-standard.yml`** (or execute locally via `scripts/deploy-service.sh` and `scripts/run-jobs.sh`):
    - Deploys `Network`, `Data`, `Edge`, `Auth`, and `Budget` stacks.
    - Builds and pushes immutable `linux/arm64` images to ECR tagged by `GITHUB_SHA`.
