@@ -685,15 +685,40 @@ mod tests {
             .as_str()
             .and_then(|version| version.split(['-', '+']).next())
             .expect("tauri.conf.json must define a string version");
-        let plist_version = info_plist
-            .split_once("<key>CFBundleShortVersionString</key>")
-            .and_then(|(_, rest)| rest.split_once("<string>"))
-            .and_then(|(_, rest)| rest.split_once("</string>"))
-            .map(|(value, _)| value);
+        let plist_string = |key: &str| {
+            let tag = format!("<key>{key}</key>");
+            info_plist
+                .split_once(&tag)
+                .and_then(|(_, rest)| rest.split_once("<string>"))
+                .and_then(|(_, rest)| rest.split_once("</string>"))
+                .map(|(value, _)| value)
+        };
         assert_eq!(
-            plist_version,
+            plist_string("CFBundleShortVersionString"),
             Some(version),
-            "set CFBundleShortVersionString and CFBundleVersion in Info.plist to the tauri.conf.json version"
+            "set CFBundleShortVersionString in Info.plist to the tauri.conf.json version"
+        );
+        assert_eq!(
+            plist_string("CFBundleVersion"),
+            Some(version),
+            "set CFBundleVersion in Info.plist to the tauri.conf.json version"
+        );
+        let project_yml_value = |key: &str| {
+            let prefix = format!("{key}:");
+            project_yml.lines().map(str::trim).find_map(|line| {
+                line.strip_prefix(&prefix)
+                    .map(|value| value.trim().trim_matches('"').trim_matches('\''))
+            })
+        };
+        assert_eq!(
+            project_yml_value("CFBundleShortVersionString"),
+            Some(version),
+            "set CFBundleShortVersionString in project.yml to the tauri.conf.json version"
+        );
+        assert_eq!(
+            project_yml_value("CFBundleVersion"),
+            Some(version),
+            "set CFBundleVersion in project.yml to the tauri.conf.json version"
         );
         let scheme_entry = format!("<string>{}</string>", identity::DEEP_LINK_SCHEME);
         assert!(
