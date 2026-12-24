@@ -64,17 +64,22 @@ export class BudgetStack extends Stack {
       });
     }
 
+    const notificationsWithSubscribers = BUDGET_ALERT_THRESHOLDS.map((threshold) => ({
+      notification: {
+        notificationType: 'ACTUAL',
+        comparisonOperator: 'GREATER_THAN',
+        thresholdType: 'PERCENTAGE',
+        threshold,
+      },
+      subscribers,
+    }));
+
     // CloudFormation requires replacing AWS::Budgets::Budget when NotificationsWithSubscribers
-    // changes, which fails if BudgetName stays fixed. Hash only token-free values (topicName, not
-    // topicArn) so the name is deterministic and changes only when notifications change.
+    // changes, which fails if BudgetName stays fixed. Hash the whole property so that any
+    // notification change (email, threshold, type, operator) also changes the name. resolve()
+    // turns the topic ARN token into a stable Ref, so topicName is added to cover topic renames.
     const notificationHash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          thresholds: BUDGET_ALERT_THRESHOLDS,
-          topicName,
-          email: config.budgetAlertEmail ?? null,
-        }),
-      )
+      .update(JSON.stringify({ topicName, notifications: this.resolve(notificationsWithSubscribers) }))
       .digest('hex')
       .slice(0, 8);
     const budgetName = `${config.prefix}-monthly-budget-${notificationHash}`;
@@ -88,15 +93,7 @@ export class BudgetStack extends Stack {
           unit: 'USD',
         },
       },
-      notificationsWithSubscribers: BUDGET_ALERT_THRESHOLDS.map((threshold) => ({
-        notification: {
-          notificationType: 'ACTUAL',
-          comparisonOperator: 'GREATER_THAN',
-          thresholdType: 'PERCENTAGE',
-          threshold,
-        },
-        subscribers,
-      })),
+      notificationsWithSubscribers,
     });
 
     new CfnOutput(this, 'BudgetName', { value: this.budget.ref });

@@ -37,15 +37,10 @@ export class BudgetStack extends Stack {
       : undefined;
 
     // CloudFormation requires replacing AWS::Budgets::Budget when NotificationsWithSubscribers
-    // changes, which fails if BudgetName stays fixed. Hashing the resolved notification config
-    // changes the name only when notifications change.
+    // changes, which fails if BudgetName stays fixed. Hash the whole property so that any
+    // notification change (email, threshold, type, operator) also changes the name.
     const notificationHash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          thresholds: ALERT_THRESHOLDS_PERCENT,
-          email: config.budgetNotificationEmail ?? null,
-        }),
-      )
+      .update(JSON.stringify(notificationsWithSubscribers ?? null))
       .digest('hex')
       .slice(0, 8);
     const budgetName = `${config.prefix}-monthly-cost-${notificationHash}`;
