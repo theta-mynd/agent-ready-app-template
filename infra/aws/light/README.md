@@ -73,11 +73,11 @@ aws s3 cp ../../../apps/web/.lambda/app.zip "s3://${CODE_BUCKET}/${CODE_KEY}"
    ```
    Store the `DeployRoleArn` output in the GitHub Environment (`dev` or `prod`) secret/variable `AWS_ROLE_TO_ASSUME`.
    - **GHE.com (`*.ghe.com`):** pass `-c githubOidcHost=token.actions.<subdomain>.ghe.com` (defaults to `token.actions.githubusercontent.com`).
-   - **Immutable ID-based OIDC subject claims (`use_immutable_subject: true`):** check the repository's subject claim format before deploying:
+   - **Immutable ID-based OIDC subject claims (default for github.com repositories created, renamed, or transferred after July 15, 2026):** check the repository's subject claim format before deploying (on GHE.com, add `--hostname <subdomain>.ghe.com`):
      ```bash
      gh api repos/<owner>/<repo>/actions/oidc/customization/sub
      ```
-     If it uses immutable numeric IDs (`repo:OWNER@OWNER-ID/REPO@REPO-ID:environment:<env>`), pass `-c githubRepositoryId=<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>` alongside `-c githubRepository=<owner>/<repo>`.
+     If `sub_claim_prefix` contains numeric IDs (`repo:<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>`), pass that value without the leading `repo:` as `-c githubRepositoryId=<OWNER>@<OWNER-ID>/<REPO>@<REPO-ID>` alongside `-c githubRepository=<owner>/<repo>`. Without it, the role trusts the name-based subject and `AssumeRoleWithWebIdentity` is denied.
    - **Sharing an AWS account across environments:** pass `-c githubOidcProviderArn=<provider-arn>` to the second environment (the provider ARN must match `githubOidcHost`).
 
 2. **Trigger [`.github/workflows/deploy-aws-light.yml`](../../../.github/workflows/deploy-aws-light.yml)** once `AWS_ROLE_TO_ASSUME` is configured in the GitHub `dev` and `prod` Environments.
