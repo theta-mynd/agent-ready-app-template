@@ -1934,6 +1934,7 @@ function buildDesktopLocalInitPlan(root: string, options: InitOptions): PlannedA
 	addDelete('.github/workflows/rust-api-ci.yml', 'Remove Rust API CI workflow');
 	addDelete('.github/workflows/proto-stubs-ci.yml', 'Remove TypeScript Connect stub sync CI workflow');
 	addDelete('.github/workflows/native-desktop-ci.yml', 'Remove Native Desktop CI workflow');
+	addDelete('.github/workflows/native-mobile-ci.yml', 'Remove Native Mobile CI workflow');
 	addDelete('.github/workflows/terraform-validate.yml', 'Remove GCP Terraform validate workflow');
 	addDelete('.github/workflows/deploy-gcp.yml', 'Remove GCP Light deploy workflow');
 	addDelete('.github/workflows/deploy-gcp-standard.yml', 'Remove GCP Standard deploy workflow');

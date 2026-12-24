@@ -148,6 +148,7 @@
 	"licenses_repository": "リポジトリ",
 	"licenses_author": "作者: {author}",
 	"licenses_view_notice": "ライセンス本文を表示",
+	"licenses_native_notice_link": "ネイティブアプリのサードパーティライセンス",
 	"mock_page_title": "モック画面 — {appName}",
 	"mock_title": "モック画面",
 	"mock_description": "各画面を UI の状態ごとに fixture のデータで表示します。ENABLE_MOCK_SCREENS=true のときだけ表示されます。",

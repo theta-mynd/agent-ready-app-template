@@ -1,13 +1,19 @@
 # cargo-about configuration for apps/native (Tauri v2 Rust binary).
 # Regenerate notices with `bun run licenses:generate` inside apps/native/.
 
-# Include all supported desktop build targets so generated notices are
-# byte-for-byte identical across macOS, Linux, and Windows hosts/CI.
+# Include all supported desktop and mobile build targets so generated notices are
+# byte-for-byte identical across macOS, Linux, Windows, Android, and iOS hosts/CI.
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "x86_64-linux-android",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+    "x86_64-apple-ios",
 ]
 
 ignore-build-dependencies = true

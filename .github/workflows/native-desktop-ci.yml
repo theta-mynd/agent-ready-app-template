@@ -76,4 +76,4 @@ jobs:
           tmp="$(mktemp)"
           trap 'rm -f "$tmp"' EXIT
           cargo about generate --locked --fail -o "$tmp" about.hbs
-          diff -u resources/licenses.html "$tmp"
+          diff -u ../public/licenses.html "$tmp"
