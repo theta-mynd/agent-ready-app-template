@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-24
+* **Update**: Added bounded PostgreSQL pool timeouts (`10s` connect / `5s` statement / `8s` query) in `apps/web/src/lib/server/standard/auth-db.ts` and updated the Aurora `0 ACU` wake-up note in [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)) ([Issue #365](https://github.com/theta-mynd/agent-ready-app-template/issues/365)).
 * **Update**: Aligned the Aurora `0 ACU` wake-up note in [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)) with the implemented `apps/api` pool and `apps/web` RPC timeouts ([Issue #363](https://github.com/theta-mynd/agent-ready-app-template/issues/363)).
 
 ## 2026-12-02
