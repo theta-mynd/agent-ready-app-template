@@ -4,7 +4,7 @@ use url::Url;
 
 use crate::config::DEEP_LINK_SCHEME;
 
-/// Holds deep links until the main WebView has started its first page load.
+/// Holds deep links until the main WebView has begun its first page load.
 ///
 /// On mobile (Android and iOS) the WebView runtime posts the initial page load to the UI thread,
 /// so a navigation requested during `setup` runs before it and is then replaced by the initial

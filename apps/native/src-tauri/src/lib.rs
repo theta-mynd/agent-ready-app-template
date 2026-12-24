@@ -109,6 +109,17 @@ fn log_refusal(refusal: Option<Refusal>, url: &Url) {
     }
 }
 
+/// Opens the gate and handles the links it held, after the calling WebView callback has returned.
+fn release_held_deep_links(app: &AppHandle, gate: &DeepLinkGate, app_origin: Option<&Url>) {
+    let held = gate.open();
+    if held.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    let origin = app_origin.cloned();
+    std::thread::spawn(move || handle_deep_links(&app, &held, origin.as_ref()));
+}
+
 fn focus_main_window(_app: &AppHandle) {
     #[cfg(desktop)]
     if let Some(window) = _app.get_webview_window("main") {
@@ -216,6 +227,8 @@ pub fn run() {
             let link_gate = Arc::new(DeepLinkGate::new(cfg!(mobile)));
             let load_gate = Arc::clone(&link_gate);
             let load_origin = app_url.clone();
+            #[cfg(target_os = "ios")]
+            let (nav_gate, nav_origin) = (Arc::clone(&link_gate), app_url.clone());
             let builder = WebviewWindowBuilder::new(app, "main", webview_url);
             #[cfg(desktop)]
             let builder = builder
@@ -229,19 +242,16 @@ pub fn run() {
                     if payload.event() != PageLoadEvent::Started {
                         return;
                     }
-                    let held = load_gate.open();
-                    if held.is_empty() {
-                        return;
-                    }
-                    let handle = window.app_handle().clone();
-                    let origin = load_origin.clone();
-                    // Navigate after this WebView callback has returned.
-                    std::thread::spawn(move || {
-                        handle_deep_links(&handle, &held, origin.as_ref());
-                    });
+                    release_held_deep_links(window.app_handle(), &load_gate, load_origin.as_ref());
                 })
                 // Both handlers only carry out the plan the policy returns.
                 .on_navigation(move |url| {
+                    // WKWebView reports `Started` only once the server has answered, so a launch
+                    // without a connection would hold every deep link until the app is restarted.
+                    // It also asks for this decision on the initial load, which Android does not.
+                    #[cfg(target_os = "ios")]
+                    release_held_deep_links(&nav_handle, &nav_gate, nav_origin.as_ref());
+
                     if deep_link::is_licenses_deep_link(url) {
                         let plan = nav_policy.plan_licenses(&nav_throttles, Instant::now());
                         if plan.open_in_os {
@@ -667,6 +677,23 @@ mod tests {
         assert!(
             info_plist.contains("<key>CFBundleURLSchemes</key>"),
             "Info.plist must declare CFBundleURLSchemes for deep-link callbacks"
+        );
+        // `tauri ios build` rewrites the bundle versions from `tauri.conf.json` (without a
+        // prerelease tag), so a version bump that leaves them behind makes every iOS build modify
+        // the committed project.
+        let version = config["version"]
+            .as_str()
+            .and_then(|version| version.split(['-', '+']).next())
+            .expect("tauri.conf.json must define a string version");
+        let plist_version = info_plist
+            .split_once("<key>CFBundleShortVersionString</key>")
+            .and_then(|(_, rest)| rest.split_once("<string>"))
+            .and_then(|(_, rest)| rest.split_once("</string>"))
+            .map(|(value, _)| value);
+        assert_eq!(
+            plist_version,
+            Some(version),
+            "set CFBundleShortVersionString and CFBundleVersion in Info.plist to the tauri.conf.json version"
         );
         let scheme_entry = format!("<string>{}</string>", identity::DEEP_LINK_SCHEME);
         assert!(
