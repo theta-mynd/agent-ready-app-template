@@ -1676,10 +1676,10 @@ describe('pinned toolchain versions stay aligned', () => {
 		const bunVersion = read('.bun-version').trim();
 		expect(bunVersion).toMatch(/^\d+\.\d+\.\d+$/);
 
-		const stages = [...read('apps/web/Dockerfile').matchAll(/^FROM\s+oven\/bun:(\S+)/gm)].map(
-			(match) => `apps/web/Dockerfile: ${match[1]}`
-		);
-		expect(stages.length).toBeGreaterThan(0);
+		const stages = [
+			...read('apps/web/Dockerfile').matchAll(/^FROM\s+(?:--platform=\S+\s+)?oven\/bun:(\S+)/gm)
+		].map((match) => `apps/web/Dockerfile: ${match[1]}`);
+		expect(stages).toHaveLength(4);
 		for (const stage of stages) {
 			expect(stage).toMatch(
 				new RegExp(`^apps/web/Dockerfile: ${bunVersion.replaceAll('.', '\\.')}(-distroless)?$`)
@@ -1706,7 +1706,9 @@ describe('pinned toolchain versions stay aligned', () => {
 		expect(channel('apps/desktop/src-tauri/rust-toolchain.toml')).toBe(rustVersion);
 		expect(channel('apps/desktop-local/src-tauri/rust-toolchain.toml')).toBe(rustVersion);
 
-		const builder = /^FROM\s+rust:(\S+)/m.exec(read('apps/api/Dockerfile'))?.[1];
+		const builder = /^FROM\s+(?:--platform=\S+\s+)?rust:(\S+)/m.exec(
+			read('apps/api/Dockerfile')
+		)?.[1];
 		expect(builder).toBe(`${rustVersion}-bookworm`);
 
 		const toolchainSteps = workflowValues(/^\s*(?:-\s+)?uses:\s*(dtolnay\/rust-toolchain)@/);
@@ -1748,6 +1750,28 @@ describe('pinned toolchain versions stay aligned', () => {
 			expect(install.endsWith(`: ${fallback}`)).toBe(true);
 		}
 		expect(workflowValues(/\b(az bicep upgrade)\b/)).toEqual([]);
+	});
+
+	it('runs heavy Dockerfile build stages on $BUILDPLATFORM with cross-compilation support', () => {
+		const apiDockerfile = read('apps/api/Dockerfile');
+		expect(apiDockerfile).toMatch(/^FROM\s+--platform=\$BUILDPLATFORM\s+rust:\S+\s+AS\s+builder/m);
+		expect(apiDockerfile).toContain('ARG BUILDARCH');
+		expect(apiDockerfile).toContain('ARG TARGETARCH');
+		expect(apiDockerfile).toContain('g++-aarch64-linux-gnu');
+		expect(apiDockerfile).toContain('g++-x86-64-linux-gnu');
+		expect(apiDockerfile).toContain('aarch64-unknown-linux-gnu');
+		expect(apiDockerfile).toContain('x86_64-unknown-linux-gnu');
+		expect(apiDockerfile).toContain(
+			'COPY --from=builder /workspace/agent-ready-app-api /app/agent-ready-app-api'
+		);
+
+		const webDockerfile = read('apps/web/Dockerfile');
+		expect(webDockerfile).toMatch(/^FROM\s+--platform=\$BUILDPLATFORM\s+oven\/bun:\S+\s+AS\s+deps/m);
+		expect(webDockerfile).toMatch(
+			/^FROM\s+--platform=\$BUILDPLATFORM\s+oven\/bun:\S+\s+AS\s+builder/m
+		);
+		expect(webDockerfile).toMatch(/^FROM\s+oven\/bun:\S+\s+AS\s+prod-deps/m);
+		expect(webDockerfile).toMatch(/^FROM\s+oven\/bun:\S+-distroless\s+AS\s+runtime/m);
 	});
 });
 
