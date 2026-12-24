@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { CfnOutput, Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnBudget } from 'aws-cdk-lib/aws-budgets';
 import { PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
@@ -25,8 +26,9 @@ export class BudgetStack extends Stack {
     super(scope, id, props);
     const { config } = props;
 
+    const topicName = `${config.prefix}-budget-alerts`;
     this.alertTopic = new Topic(this, 'BudgetAlertTopic', {
-      topicName: `${config.prefix}-budget-alerts`,
+      topicName,
       displayName: `${config.prefix} AWS Budget Alerts`,
       enforceSSL: true,
     });
@@ -62,7 +64,20 @@ export class BudgetStack extends Stack {
       });
     }
 
-    const budgetName = `${config.prefix}-monthly-budget`;
+    // CloudFormation requires replacing AWS::Budgets::Budget when NotificationsWithSubscribers
+    // changes, which fails if BudgetName stays fixed. Hash only token-free values (topicName, not
+    // topicArn) so the name is deterministic and changes only when notifications change.
+    const notificationHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          thresholds: BUDGET_ALERT_THRESHOLDS,
+          topicName,
+          email: config.budgetAlertEmail ?? null,
+        }),
+      )
+      .digest('hex')
+      .slice(0, 8);
+    const budgetName = `${config.prefix}-monthly-budget-${notificationHash}`;
     this.budget = new CfnBudget(this, 'MonthlyBudget', {
       budget: {
         budgetName,
@@ -84,7 +99,7 @@ export class BudgetStack extends Stack {
       })),
     });
 
-    new CfnOutput(this, 'BudgetName', { value: budgetName });
+    new CfnOutput(this, 'BudgetName', { value: this.budget.ref });
     new CfnOutput(this, 'BudgetAlertTopicArn', { value: this.alertTopic.topicArn });
   }
 }
