@@ -275,7 +275,9 @@ describe('renderNativeCallbackBridgeResponse', () => {
 			'<a class="btn" href="myapp://auth/callback/google?state=abc&amp;code=123">'
 		);
 		expect(html).toContain('Open App');
-		expect(html).toContain('Continue only if you started this sign-in from the app');
+		expect(html).toContain(
+			'Continue only if you started this sign-in from the installed app on this device, not from a web browser.'
+		);
 	});
 });
 

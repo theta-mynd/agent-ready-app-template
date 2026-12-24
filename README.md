@@ -53,7 +53,7 @@ Starter web screens built with [`shadcn-svelte`](https://www.shadcn-svelte.com) 
 
 ### Option A: Add to an Existing Repository (`bunx` — No Clone Required)
 
-Run directly from the root of an existing (or empty) repository to place `web`, `desktop`, `both`, or `desktop-local` without overwriting existing files by default:
+Run directly from the root of an existing (or empty) repository to place `web`, `native`, `both`, or `desktop-local` without overwriting existing files by default:
 
 ```bash
 # Interactive mode (prompts for target, cloud, variant, app slug, and optional CI/docs)
@@ -71,19 +71,19 @@ bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --c
 # Place Azure Light web stack (apps/web + Cosmos DB + Azure Bicep infra/ + compose.yaml) with CI/CD
 bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --cloud=azure --name=my-app --with-ci --yes
 
-# Place the cloud-backed Tauri desktop wrapper only (apps/desktop/)
-bunx github:theta-mynd/agent-ready-app-template --target=desktop --name=my-app --yes
+# Place the cloud-backed Tauri native shell only (apps/native/)
+bunx github:theta-mynd/agent-ready-app-template --target=native --name=my-app --yes
 
 # Place the cloud-free standalone local Tauri desktop app (apps/desktop-local/ + SQLite; zero cloud files)
 bunx github:theta-mynd/agent-ready-app-template --target=desktop-local --name=my-app --with-ci --yes
 
-# Place both web (Azure Standard: apps/web + apps/api + Azure Bicep infra/ + proto/ + docker/) and desktop, plus CI/CD
+# Place both web (Azure Standard: apps/web + apps/api + Azure Bicep infra/ + proto/ + docker/) and native, plus CI/CD
 bunx github:theta-mynd/agent-ready-app-template --target=both --variant=standard --cloud=azure --name=my-saas --with-ci --yes
 ```
 
 Key behaviors for existing repositories:
 - **Focused `infra/` (or zero cloud files for `desktop-local`):** Cloud targets promote only the selected cloud & variant (e.g., `gcp/light`, `aws/standard`, or `azure/light`) directly under `infra/`; `--target=desktop-local` places only `apps/desktop-local/` (no `infra/`, root `compose.yaml`, `docker/`, or `proto/`), rejects `--cloud` / `--variant` / `--keep-api`, derives non-colliding `-local` package/bundle IDs from `--name`, and can be added side-by-side into an existing cloud repository (merging `.github/dependabot.yml` losslessly).
-- **Per-app `.gitignore`:** `apps/web/`, `apps/api/`, `apps/desktop/`, `apps/desktop-local/`, and `infra/` each carry their own `.gitignore` (dependencies, build output, generated code, `.env*`), so your root `.gitignore` is never modified.
+- **Per-app `.gitignore`:** `apps/web/`, `apps/api/`, `apps/native/`, `apps/desktop-local/`, and `infra/` each carry their own `.gitignore` (dependencies, build output, generated code, `.env*`), so your root `.gitignore` is never modified.
 - **Safe conflict handling:** Existing files (such as `compose.yaml`) are skipped by default and listed in the summary; pass `--force` only if you want to overwrite them.
 - **Upstream feedback skill (always placed):** Places the `arat-feedback` Agent Skill (`.agents/skills/arat-feedback/SKILL.md`), links it at `.claude/skills/arat-feedback` for Claude Code (web and `desktop-local` targets also get `apps/<app>/.claude/skills/<name>` links to the bundled Svelte skills; a directory copy is used where symlinks cannot be created), and appends/updates a managed section in `AGENTS.md` (preserving existing `AGENTS.md` content) instructing agents to use it for sanitized upstream issues after user approval.
 - **Opt-in root extras:** `.github/workflows/*` + `.github/dependabot.yml` + `.gitleaks.toml` (`--with-ci`) and full `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `docs/` (`--with-docs`) are only copied when explicitly requested.
@@ -173,7 +173,7 @@ What `bun run init` does across the 6 supported `(cloud, variant)` combinations:
 - **UI & i18n:** `shadcn-svelte` (Home: `sidebar-07`, Login: `login-03`) with `mode-watcher` (`light` / `dark` / `system`), **Paraglide JS** (`@inlang/paraglide-js`, `en` / `ja`, cookie-first strategy with SSR `Accept-Language` detection), and bundled `shadcn-svelte` and official Svelte skills under `apps/web/.agents/skills/`
 - **Authentication:** `better-auth` in **Stateless JWE Cookie** mode + **Google OAuth 2.0** (optional Cognito Managed Login toggle via env vars), env-based user/domain allowlist, and E2E-only password login (`ENABLE_E2E_PASSWORD_AUTH=false` in production)
 - **Datastore:** **Cloud Firestore (Standard Edition, Native Mode)** within the Always Free daily tier, accessed server-side only via the Cloud Run runtime service account (local dev uses the official Firestore Emulator via `compose.yaml`)
-- **Desktop (`apps/desktop`):** Tauri v2 wrapper around `apps/web` (delegates OAuth / Cognito Managed Login to the OS browser and returns via Deep Link)
+- **Native shell (`apps/native`):** Tauri v2 desktop wrapper around `apps/web` (delegates OAuth / Cognito Managed Login to the OS browser and returns via Deep Link)
 - **Infra & Guardrails (`infra/gcp/light`):** Terraform for Cloud Run v2, Firestore, Artifact Registry (cleanup policy), Secret Manager, Workload Identity Federation (OIDC), Cloud Logging, and Cloud Billing Budget alerts (`$5` / `$8` / `$10`)
 - **Design Docs:** [gcp/light-architecture.drawio](./docs/architecture/gcp/light-architecture.drawio) | [Architecture Diagrams](./docs/architecture/README.md) | [ADRs (OKF v0.3)](./docs/adr/index.md) | [ADR-0001](./docs/adr/0001-light-architecture.md)
 
@@ -268,7 +268,7 @@ agent-ready-app-template/
 │   │   ├── lambda/            # AWS Light Lambda Web Functions entrypoint & Aurora DSQL db-job
 │   │   └── src/lib/server/    # Core facade (backend.ts, auth.ts) + light/{gcp,aws,azure}/ + standard/
 │   ├── api/                   # Rust Connect RPC + Axum + sqlx + PostgreSQL 18 RLS API (Standard)
-│   ├── desktop/               # Tauri v2 desktop wrapper (Google OAuth, Cognito Managed Login, & Microsoft Entra ID + Deep Link)
+│   ├── native/                # Tauri v2 desktop wrapper (Google OAuth, Cognito Managed Login, & Microsoft Entra ID + Deep Link)
 │   └── desktop-local/         # Cloud-free single-binary Tauri v2 app (SvelteKit static SPA + bundled SQLite + Argon2id + reqwest API sample)
 ├── infra/
 │   ├── gcp/                   # Terraform (light/ and standard/ root modules)
@@ -293,7 +293,7 @@ agent-ready-app-template/
 │   ├── init.test.ts           # End-to-end matrix tests for `bun run init` (`bun run test:init`)
 │   ├── pack-scaffold-source.ts      # Builds the slim scaffold source Release asset + `.sha256` (`bun run pack:scaffold-source`)
 │   ├── pack-scaffold-source.test.ts # Scaffold-from-archive equals scaffold-from-checkout tests (`bun run test:scaffold-source`)
-│   ├── scaffold.ts            # `bunx` scaffold CLI for existing repositories (web / desktop / both / desktop-local)
+│   ├── scaffold.ts            # `bunx` scaffold CLI for existing repositories (web / native / both / desktop-local)
 │   ├── scaffold.test.ts       # Tests for `scripts/scaffold.ts` (`bun run test:scaffold`)
 │   └── upstream-feedback.ts   # Shared `arat-feedback` skill (`.agents/skills/arat-feedback/SKILL.md`) & managed `AGENTS.md` generator
 ├── AGENTS.md                  # Shared repository rules & release policy for AI agents

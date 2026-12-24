@@ -1,6 +1,6 @@
 # apps/native
 
-Tauri v2 native shell (desktop and mobile) for [`apps/web`](../web/README.md) in the **Light** and **Standard** architectures.
+Tauri v2 native shell for [`apps/web`](../web/README.md) in the **Light** and **Standard** architectures. It currently builds for desktop (Windows, macOS, and Linux); Android and iOS targets are planned in [#374](https://github.com/theta-mynd/agent-ready-app-template/issues/374).
 
 ## Overview
 

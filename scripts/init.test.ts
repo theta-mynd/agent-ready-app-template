@@ -529,6 +529,9 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(readFileSync(join(tempRoot, 'apps/native/src-tauri/Cargo.lock'), 'utf8')).toContain(
 				'name = "demo-std-app-native"'
 			);
+			expect(readFileSync(join(tempRoot, 'apps/native/bun.lock'), 'utf8')).toContain(
+				'"name": "demo-std-app-native"'
+			);
 
 			// Real bun install (--frozen-lockfile) + check + unit tests + build
 			const appDir = join(tempRoot, 'apps/web');

@@ -17,8 +17,8 @@
  * registered the scheme. The authorization code is only redeemable together with the state cookie of
  * the client that started the flow, which protects a sign-in the native shell started. It does not
  * protect a person who is led to this page by a flow they did not start. The page therefore never
- * forwards by itself: it asks the person to confirm that they started the sign-in from the app,
- * and only an explicit click leaves the browser. Keep the bridge disabled (unset
+ * forwards by itself: it asks the person to confirm that they started the sign-in from the installed
+ * app, and only an explicit click leaves the browser. Keep the bridge disabled (unset
  * `NATIVE_DEEP_LINK_SCHEME` in production) on deployments that do not ship the native app.
  */
 
@@ -229,7 +229,7 @@ export function renderNativeCallbackBridgeResponse(deepLinkUrl: string): Respons
 <body>
 	<main>
 		<h1>Finish signing in to the app</h1>
-		<p>Continue only if you started this sign-in from the app on this device. You can close this tab once the app opens.</p>
+		<p>Continue only if you started this sign-in from the installed app on this device, not from a web browser. You can close this tab once the app opens.</p>
 		<a class="btn" href="${escapedUrl}">Open App</a>
 		<p class="secondary">If you did not start it, close this tab.</p>
 		<a class="secondary" href="/login">Return to web sign-in</a>
