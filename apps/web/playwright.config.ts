@@ -48,10 +48,17 @@ const BASE_URL = `http://localhost:${PORT}`;
 // Separate report files so the two runs do not overwrite each other.
 const REPORT = `test-reports/${MOCK_SCREENS ? 'mock' : 'e2e'}.json`;
 
+// Optional overrides used by `test-e2e-standard.ts --parallel <n>` so each isolated shard writes its
+// traces/artifacts and blob report into separate directories instead of racing on shared paths.
+const OUTPUT_DIR =
+	process.env.E2E_OUTPUT_DIR?.trim() ||
+	(MOCK_SCREENS ? '.svelte-kit/test-results-mock' : '.svelte-kit/test-results');
+const BLOB_REPORT_DIR = process.env.E2E_BLOB_REPORT_DIR?.trim() || '';
+
 export default defineConfig({
 	testDir: './e2e',
 	// Separate output dirs, so a run started next to the other one does not wipe its traces.
-	outputDir: MOCK_SCREENS ? '.svelte-kit/test-results-mock' : '.svelte-kit/test-results',
+	outputDir: OUTPUT_DIR,
 	// The mock run signs in once in its global setup and reuses the session for screens that need one.
 	...(MOCK_SCREENS
 		? { testMatch: '**/mock-screens.spec.ts', globalSetup: './e2e/mock-screens.setup.ts' }
@@ -60,10 +67,13 @@ export default defineConfig({
 	forbidOnly: Boolean(process.env.CI),
 	retries: process.env.CI ? 1 : 0,
 	workers: 1,
-	// The JSON report goes to test-reports/ because outputDir is wiped on every run.
-	reporter: process.env.CI
-		? [['github'], ['list'], ['json', { outputFile: REPORT }]]
-		: [['list'], ['json', { outputFile: REPORT }]],
+	// The JSON report goes to test-reports/ because outputDir is wiped on every run. When
+	// `E2E_BLOB_REPORT_DIR` is set by the parallel runner, each shard emits a blob report instead.
+	reporter: BLOB_REPORT_DIR
+		? [['blob', { outputDir: BLOB_REPORT_DIR }]]
+		: process.env.CI
+			? [['github'], ['list'], ['json', { outputFile: REPORT }]]
+			: [['list'], ['json', { outputFile: REPORT }]],
 	use: {
 		baseURL: BASE_URL,
 		trace: 'on-first-retry'

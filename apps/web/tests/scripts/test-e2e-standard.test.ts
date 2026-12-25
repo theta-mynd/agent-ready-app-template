@@ -4,27 +4,37 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+	allocateParallelPorts,
 	assertPortAvailable,
 	assertStandardScaffoldExists,
 	buildApiEnv,
 	buildPlaywrightEnv,
+	buildShardDatabaseInitStatements,
 	countExecutedStandardTests,
 	DEFAULT_API_PORT,
 	DEFAULT_E2E_PORT,
 	DEFAULT_POSTGRES_PORT,
 	EXIT_OK,
 	EXIT_PREREQUISITE,
+	extractPlaywrightTestInventory,
+	hasPlaywrightShardArg,
 	isPortAvailable,
+	makeShardDatabaseName,
 	PrerequisiteError,
 	parseCargoBinaryPath,
+	parseDatabaseName,
+	parseDatabaseRole,
+	parseParallel,
 	parsePort,
 	parseStandardE2eArgs,
 	readEnvFileValue,
 	resolveComposeBaseArgs,
 	resolveStandardE2eConfig,
 	runStandardE2e,
+	verifyParallelMergedReport,
 	verifyStandardSuiteReport,
-	waitForApiHealth
+	waitForApiHealth,
+	withDatabaseName
 } from '../../scripts/test-e2e-standard.js';
 
 const tempDirs: string[] = [];
@@ -51,6 +61,7 @@ describe('parseStandardE2eArgs', () => {
 			keepDb: false,
 			noDb: false,
 			noMigrate: false,
+			parallel: 1,
 			help: false,
 			playwrightArgs: []
 		});
@@ -58,17 +69,52 @@ describe('parseStandardE2eArgs', () => {
 
 	it('parses all supported runner flags', () => {
 		expect(
-			parseStandardE2eArgs(['--no-build', '--keep-db', '--no-db', '--no-migrate', '-h'])
+			parseStandardE2eArgs([
+				'--no-build',
+				'--keep-db',
+				'--no-db',
+				'--no-migrate',
+				'--parallel',
+				'3',
+				'-h'
+			])
 		).toEqual({
 			noBuild: true,
 			keepDb: true,
 			noDb: true,
 			noMigrate: true,
+			parallel: 3,
 			help: true,
 			playwrightArgs: []
 		});
 
+		expect(parseStandardE2eArgs(['--parallel=4'])).toMatchObject({ parallel: 4 });
 		expect(parseStandardE2eArgs(['--help'])).toMatchObject({ help: true });
+	});
+
+	it('rejects invalid or missing --parallel values with PrerequisiteError', () => {
+		for (const args of [
+			['--parallel'],
+			['--parallel', '--no-build'],
+			['--parallel', '--'],
+			['--parallel', '0'],
+			['--parallel', '-2'],
+			['--parallel', '1.5'],
+			['--parallel', 'abc'],
+			['--parallel=0'],
+			['--parallel='],
+			['--parallel=nope']
+		]) {
+			expect(() => parseStandardE2eArgs(args)).toThrow(PrerequisiteError);
+		}
+		expect(() => parseParallel('0')).toThrow(PrerequisiteError);
+		expect(parseParallel('2')).toBe(2);
+	});
+
+	it('detects user-supplied --shard arguments', () => {
+		expect(hasPlaywrightShardArg(['--shard=1/2'])).toBe(true);
+		expect(hasPlaywrightShardArg(['e2e/standard.spec.ts', '--shard', '2/3'])).toBe(true);
+		expect(hasPlaywrightShardArg(['e2e/standard.spec.ts', '--grep', 'shard'])).toBe(false);
 	});
 
 	it('forwards unknown arguments and everything after `--` to Playwright', () => {
@@ -77,6 +123,7 @@ describe('parseStandardE2eArgs', () => {
 			keepDb: false,
 			noDb: false,
 			noMigrate: false,
+			parallel: 1,
 			help: false,
 			playwrightArgs: ['e2e/standard.spec.ts', '--grep', 'RLS']
 		});
@@ -88,6 +135,7 @@ describe('parseStandardE2eArgs', () => {
 			keepDb: false,
 			noDb: false,
 			noMigrate: false,
+			parallel: 1,
 			help: false,
 			playwrightArgs: ['e2e/standard.spec.ts', '--help', '--no-db']
 		});
@@ -274,6 +322,324 @@ describe('buildApiEnv & buildPlaywrightEnv', () => {
 			'postgres://auth_user:local-dev-auth-password@127.0.0.1:55293/app'
 		);
 		expect(pwEnv.INTERNAL_API_JWT_SECRET).toBe(apiEnv.INTERNAL_API_JWT_SECRET);
+		expect(pwEnv.E2E_OUTPUT_DIR).toBeUndefined();
+		expect(pwEnv.E2E_BLOB_REPORT_DIR).toBeUndefined();
+
+		const shardPwEnv = buildPlaywrightEnv(
+			{ ...baseEnv, E2E_OUTPUT_DIR: '/stale', E2E_BLOB_REPORT_DIR: '/stale-blob' },
+			config,
+			{ outputDir: '/tmp/out-1', blobReportDir: '/tmp/blob-1' }
+		);
+		expect(shardPwEnv.E2E_OUTPUT_DIR).toBe('/tmp/out-1');
+		expect(shardPwEnv.E2E_BLOB_REPORT_DIR).toBe('/tmp/blob-1');
+
+		const clearedPwEnv = buildPlaywrightEnv(
+			{ ...baseEnv, E2E_OUTPUT_DIR: '/stale', E2E_BLOB_REPORT_DIR: '/stale-blob' },
+			config
+		);
+		expect(clearedPwEnv.E2E_OUTPUT_DIR).toBeUndefined();
+		expect(clearedPwEnv.E2E_BLOB_REPORT_DIR).toBeUndefined();
+	});
+});
+
+describe('parallel shard database helpers', () => {
+	it('rewrites database name and extracts role/db while preserving URL options', () => {
+		const url = 'postgres://migrator:secret@127.0.0.1:55432/app?sslmode=disable';
+		expect(parseDatabaseName(url)).toBe('app');
+		expect(parseDatabaseRole(url, 'fallback')).toBe('migrator');
+		expect(withDatabaseName(url, 'app_e2e_1')).toBe(
+			'postgres://migrator:secret@127.0.0.1:55432/app_e2e_1?sslmode=disable'
+		);
+	});
+
+	it('generates valid <=63-char PostgreSQL shard database names', () => {
+		const shortName = makeShardDatabaseName('app', '1234_abc', 2);
+		expect(shortName).toBe('app_e2e_1234_abc_2');
+		expect(shortName).toMatch(/^[a-z_][a-z0-9_]*$/);
+
+		const longBase = `very_long_${'x'.repeat(80)}`;
+		const truncated = makeShardDatabaseName(longBase, '9999_xyz', 4);
+		expect(truncated.length).toBeLessThanOrEqual(63);
+		expect(truncated).toMatch(/_e2e_9999_xyz_4$/);
+		expect(truncated).toMatch(/^[a-z_][a-z0-9_]*$/);
+	});
+
+	it('builds least-privilege shard schema init SQL and rejects unsafe identifiers', () => {
+		const stmts = buildShardDatabaseInitStatements({
+			dbName: 'app_e2e_run_1',
+			migratorRole: 'migrator',
+			authRole: 'auth_user',
+			appRole: 'app_user'
+		});
+		expect(stmts).toContain('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+		expect(stmts).toContain('GRANT CONNECT ON DATABASE "app_e2e_run_1" TO "auth_user", "app_user"');
+		expect(stmts).toContain(
+			'ALTER ROLE "auth_user" IN DATABASE "app_e2e_run_1" SET search_path = auth'
+		);
+		expect(stmts).toContain(
+			'ALTER ROLE "app_user" IN DATABASE "app_e2e_run_1" SET search_path = app'
+		);
+		expect(
+			stmts.some((stmt) =>
+				stmt.includes('ALTER DEFAULT PRIVILEGES FOR ROLE "migrator" IN SCHEMA auth')
+			)
+		).toBe(true);
+		expect(
+			stmts.some((stmt) =>
+				stmt.includes('ALTER DEFAULT PRIVILEGES FOR ROLE "migrator" IN SCHEMA app')
+			)
+		).toBe(true);
+
+		expect(() =>
+			buildShardDatabaseInitStatements({
+				dbName: 'app"; DROP DATABASE postgres;--',
+				migratorRole: 'migrator',
+				authRole: 'auth_user',
+				appRole: 'app_user'
+			})
+		).toThrow(PrerequisiteError);
+	});
+});
+
+describe('allocateParallelPorts', () => {
+	it('allocates distinct free API and E2E ports skipping reserved and occupied ports', async () => {
+		const occupied = new Set([5432, 8081, 4174]);
+		const result = await allocateParallelPorts({
+			count: 3,
+			baseApiPort: 8080,
+			baseE2ePort: 4173,
+			reservedPorts: [5432],
+			checkPort: async (port) => !occupied.has(port)
+		});
+		expect(result.apiPorts).toEqual([8080, 8082, 8083]);
+		expect(result.e2ePorts).toEqual([4173, 4175, 4176]);
+	});
+
+	it('fails fast when a base port is occupied or the port range is exhausted', async () => {
+		await expect(
+			allocateParallelPorts({
+				count: 2,
+				baseApiPort: 8080,
+				baseE2ePort: 4173,
+				checkPort: async (port) => port !== 8080
+			})
+		).rejects.toThrow(PrerequisiteError);
+
+		await expect(
+			allocateParallelPorts({
+				count: 2,
+				baseApiPort: 65535,
+				baseE2ePort: 4173,
+				checkPort: async () => true
+			})
+		).rejects.toThrow(PrerequisiteError);
+	});
+});
+
+describe('extractPlaywrightTestInventory & verifyParallelMergedReport', () => {
+	const expectedListReport = {
+		suites: [
+			{
+				title: 'smoke.spec.ts',
+				file: 'smoke.spec.ts',
+				suites: [
+					{
+						title: 'smoke suite',
+						file: 'smoke.spec.ts',
+						specs: [
+							{
+								title: 'health check',
+								file: 'smoke.spec.ts',
+								tests: [{ projectName: 'chromium', status: 'skipped', results: [] }]
+							},
+							{
+								title: 'login redirect',
+								file: 'smoke.spec.ts',
+								tests: [{ projectName: 'chromium', status: 'skipped', results: [] }]
+							}
+						]
+					}
+				]
+			},
+			{
+				title: 'standard.spec.ts',
+				file: 'standard.spec.ts',
+				suites: [
+					{
+						title: 'standard suite',
+						file: 'standard.spec.ts',
+						specs: [
+							{
+								title: 'tenant RLS',
+								file: 'standard.spec.ts',
+								tests: [{ projectName: 'chromium', status: 'skipped', results: [] }]
+							}
+						]
+					}
+				]
+			}
+		]
+	};
+
+	it('accepts a merged report where every expected test appears exactly once with results', () => {
+		const inventory = extractPlaywrightTestInventory(expectedListReport);
+		expect(inventory.total).toBe(3);
+		expect([...inventory.specFiles].sort()).toEqual(['smoke.spec.ts', 'standard.spec.ts']);
+
+		const dir = createTempDir();
+		const mergedPath = join(dir, 'e2e.json');
+		writeFileSync(
+			mergedPath,
+			JSON.stringify({
+				suites: [
+					{
+						title: 'smoke.spec.ts',
+						file: 'smoke.spec.ts',
+						suites: [
+							{
+								title: 'smoke suite',
+								file: 'smoke.spec.ts',
+								specs: [
+									{
+										title: 'health check',
+										file: 'smoke.spec.ts',
+										tests: [{ projectName: 'chromium', results: [{ status: 'passed' }] }]
+									},
+									{
+										title: 'login redirect',
+										file: 'smoke.spec.ts',
+										tests: [{ projectName: 'chromium', results: [{ status: 'skipped' }] }]
+									}
+								]
+							}
+						]
+					},
+					{
+						title: 'standard.spec.ts',
+						file: 'standard.spec.ts',
+						suites: [
+							{
+								title: 'standard suite',
+								file: 'standard.spec.ts',
+								specs: [
+									{
+										title: 'tenant RLS',
+										file: 'standard.spec.ts',
+										tests: [{ projectName: 'chromium', results: [{ status: 'passed' }] }]
+									}
+								]
+							}
+						]
+					}
+				]
+			}),
+			'utf8'
+		);
+
+		expect(
+			verifyParallelMergedReport({
+				expectedReport: expectedListReport,
+				mergedReportPath: mergedPath
+			})
+		).toEqual({
+			ok: true,
+			total: 3
+		});
+	});
+
+	it('rejects missing, duplicate, unexpected, unexecuted, and corrupt merged reports', () => {
+		const dir = createTempDir();
+
+		const missingPath = join(dir, 'missing-test.json');
+		writeFileSync(
+			missingPath,
+			JSON.stringify({
+				suites: [expectedListReport.suites[0]].map((suite) => ({
+					...suite,
+					suites: suite.suites.map((sub) => ({
+						...sub,
+						specs: sub.specs.map((spec) => ({
+							...spec,
+							tests: [{ projectName: 'chromium', results: [{ status: 'passed' }] }]
+						}))
+					}))
+				}))
+			}),
+			'utf8'
+		);
+		const missingRes = verifyParallelMergedReport({
+			expectedReport: expectedListReport,
+			mergedReportPath: missingPath
+		});
+		expect(missingRes.ok).toBe(false);
+		if (!missingRes.ok) {
+			expect(missingRes.missing?.length).toBe(1);
+		}
+
+		const duplicatePath = join(dir, 'dup-test.json');
+		writeFileSync(
+			duplicatePath,
+			JSON.stringify({
+				suites: [
+					...expectedListReport.suites.map((suite) => ({
+						...suite,
+						suites: suite.suites.map((sub) => ({
+							...sub,
+							specs: sub.specs.map((spec) => ({
+								...spec,
+								tests: [{ projectName: 'chromium', results: [{ status: 'passed' }] }]
+							}))
+						}))
+					})),
+					{
+						title: 'standard.spec.ts',
+						file: 'standard.spec.ts',
+						suites: [
+							{
+								title: 'standard suite',
+								file: 'standard.spec.ts',
+								specs: [
+									{
+										title: 'tenant RLS',
+										file: 'standard.spec.ts',
+										tests: [{ projectName: 'chromium', results: [{ status: 'passed' }] }]
+									}
+								]
+							}
+						]
+					}
+				]
+			}),
+			'utf8'
+		);
+		const dupRes = verifyParallelMergedReport({
+			expectedReport: expectedListReport,
+			mergedReportPath: duplicatePath
+		});
+		expect(dupRes.ok).toBe(false);
+		if (!dupRes.ok) {
+			expect(dupRes.duplicates?.length).toBe(1);
+		}
+
+		const unexecPath = join(dir, 'unexec.json');
+		writeFileSync(unexecPath, JSON.stringify(expectedListReport), 'utf8');
+		const unexecRes = verifyParallelMergedReport({
+			expectedReport: expectedListReport,
+			mergedReportPath: unexecPath
+		});
+		expect(unexecRes.ok).toBe(false);
+		if (!unexecRes.ok) {
+			expect(unexecRes.unexecuted?.length).toBe(3);
+		}
+
+		const corruptPath = join(dir, 'corrupt.json');
+		writeFileSync(corruptPath, '{not json', 'utf8');
+		expect(
+			verifyParallelMergedReport({
+				expectedReport: expectedListReport,
+				mergedReportPath: corruptPath
+			}).ok
+		).toBe(false);
 	});
 });
 
@@ -543,6 +909,22 @@ describe('runStandardE2e', () => {
 	it('throws PrerequisiteError when Standard scaffold files are absent', async () => {
 		await expect(
 			runStandardE2e(parseStandardE2eArgs(['--no-db']), { repoRoot: createTempDir() })
+		).rejects.toMatchObject({
+			name: 'PrerequisiteError',
+			exitCode: EXIT_PREREQUISITE
+		});
+	});
+
+	it('throws PrerequisiteError when --parallel > 1 is combined with --shard', async () => {
+		const repoRoot = createTempDir();
+		mkdirSync(join(repoRoot, 'apps/api'), { recursive: true });
+		mkdirSync(join(repoRoot, 'apps/web/src/lib/server/standard'), { recursive: true });
+		writeFileSync(join(repoRoot, 'apps/api/Cargo.toml'), '[package]\nname = "api"\n', 'utf8');
+
+		await expect(
+			runStandardE2e(parseStandardE2eArgs(['--no-db', '--parallel', '2', '--shard=1/2']), {
+				repoRoot
+			})
 		).rejects.toMatchObject({
 			name: 'PrerequisiteError',
 			exitCode: EXIT_PREREQUISITE

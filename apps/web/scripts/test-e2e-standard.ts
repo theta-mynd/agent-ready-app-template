@@ -14,11 +14,23 @@
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import {
+	closeSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync
+} from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Client } from 'pg';
 
 export const EXIT_OK = 0;
 export const EXIT_PREREQUISITE = 2;
@@ -42,12 +54,17 @@ SvelteKit BFF build, and Playwright) with automatic startup, secret synchronizat
 health checks, report verification, and cleanup.
 
 Options:
-  --no-build     Skip \`bun run --bun build\` in apps/web
-  --keep-db      Keep the PostgreSQL container running after exit if this script started it
-                 (an already-running PostgreSQL container is never stopped)
-  --no-db        Skip Docker Compose PostgreSQL start/stop (for CI or externally managed DB)
-  --no-migrate   Skip \`cargo build\` + \`--migrate-only\` (builds the API binary only if missing)
-  -h, --help     Show this help message and exit 0
+  --no-build       Skip \`bun run --bun build\` in apps/web
+  --keep-db        Keep the PostgreSQL container running after exit if this script started it
+                   (an already-running PostgreSQL container is never stopped; temporary
+                   per-group shard databases created by --parallel are always dropped)
+  --no-db          Skip Docker Compose PostgreSQL start/stop (for CI or externally managed DB)
+  --no-migrate     Skip \`cargo build\` + \`--migrate-only\` (builds the API binary only if missing)
+  --parallel <n>   Opt-in parallel run across <n> isolated groups (default: 1, serial).
+                   Each group uses Playwright --shard=<i>/<n>, its own PostgreSQL database,
+                   its own Rust API process/port, its own web server port, and its own
+                   outputDir/blob report, then merges and verifies test-reports/e2e.json.
+  -h, --help       Show this help message and exit 0
 
 Any other arguments (or everything after \`--\`) are forwarded to \`playwright test\`.
 
@@ -69,6 +86,7 @@ Exit codes:
 
 Examples:
   bun run test:e2e:standard
+  bun run test:e2e:standard -- --parallel 2
   bun run test:e2e:standard -- --no-build --keep-db
   bun run test:e2e:standard -- e2e/standard.spec.ts
   bun run test:e2e:standard -- --no-db --no-migrate --no-build
@@ -79,6 +97,7 @@ export interface StandardE2eCliOptions {
 	keepDb: boolean;
 	noDb: boolean;
 	noMigrate: boolean;
+	parallel: number;
 	help: boolean;
 	playwrightArgs: string[];
 }
@@ -114,6 +133,41 @@ export class PrerequisiteError extends Error {
 }
 
 /**
+ * Parses `--parallel <n>` as a positive safe integer (>= 1), throwing `PrerequisiteError` on
+ * invalid values.
+ */
+export function parseParallel(raw: string | undefined, source = '--parallel'): number {
+	const trimmed = raw?.trim();
+	if (!trimmed) {
+		throw new PrerequisiteError(`${source} requires a positive integer (>= 1).`);
+	}
+	if (!/^\d+$/.test(trimmed)) {
+		throw new PrerequisiteError(
+			`${source} must be a positive integer (>= 1), got ${JSON.stringify(trimmed)}.`
+		);
+	}
+	const value = Number(trimmed);
+	if (!Number.isSafeInteger(value) || value < 1) {
+		throw new PrerequisiteError(
+			`${source} must be a positive integer (>= 1), got ${JSON.stringify(trimmed)}.`
+		);
+	}
+	return value;
+}
+
+/**
+ * Returns true when Playwright arguments already include `--shard` / `--shard=...`.
+ */
+export function hasPlaywrightShardArg(args: readonly string[]): boolean {
+	for (const arg of args) {
+		if (arg === '--shard' || arg.startsWith('--shard=')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Parses CLI arguments for `test-e2e-standard.ts`.
  * Unknown flags/positional args and everything after `--` are forwarded to Playwright.
  */
@@ -123,6 +177,7 @@ export function parseStandardE2eArgs(argv: readonly string[]): StandardE2eCliOpt
 		keepDb: false,
 		noDb: false,
 		noMigrate: false,
+		parallel: 1,
 		help: false,
 		playwrightArgs: []
 	};
@@ -143,6 +198,15 @@ export function parseStandardE2eArgs(argv: readonly string[]): StandardE2eCliOpt
 			options.noDb = true;
 		} else if (arg === '--no-migrate') {
 			options.noMigrate = true;
+		} else if (arg === '--parallel') {
+			const next = argv[i + 1];
+			if (!next || next === '--' || next.startsWith('-')) {
+				throw new PrerequisiteError('--parallel requires a positive integer (>= 1).');
+			}
+			options.parallel = parseParallel(next, '--parallel');
+			i += 1;
+		} else if (arg.startsWith('--parallel=')) {
+			options.parallel = parseParallel(arg.slice('--parallel='.length), '--parallel');
 		} else {
 			options.playwrightArgs.push(arg);
 		}
@@ -313,18 +377,291 @@ export function buildApiEnv(
  */
 export function buildPlaywrightEnv(
 	baseEnv: Record<string, string | undefined>,
-	config: StandardE2eConfig
+	config: StandardE2eConfig,
+	options: { outputDir?: string; blobReportDir?: string } = {}
 ): Record<string, string> {
 	const out = toStringEnv(baseEnv);
 	delete out.PORT;
 	delete out.E2E_MOCK_SCREENS;
+	delete out.E2E_OUTPUT_DIR;
+	delete out.E2E_BLOB_REPORT_DIR;
 	out.ARCHITECTURE_VARIANT = 'standard';
 	out.AUTH_DATABASE_URL = config.authDatabaseUrl;
 	out.API_BASE_URL = config.apiBaseUrl;
 	out.INTERNAL_API_JWT_SECRET = config.internalApiJwtSecret;
 	out.STANDARD_E2E_REQUIRED = 'true';
 	out.E2E_PORT = String(config.e2ePort);
+	if (options.outputDir) {
+		out.E2E_OUTPUT_DIR = options.outputDir;
+	}
+	if (options.blobReportDir) {
+		out.E2E_BLOB_REPORT_DIR = options.blobReportDir;
+	}
 	return out;
+}
+
+const PG_IDENTIFIER_RE = /^[a-z_][a-z0-9_]*$/i;
+const PG_MAX_IDENTIFIER_LENGTH = 63;
+
+function assertPgIdentifier(value: string, label: string): string {
+	if (!PG_IDENTIFIER_RE.test(value) || value.length > PG_MAX_IDENTIFIER_LENGTH) {
+		throw new PrerequisiteError(
+			`Invalid PostgreSQL identifier for ${label}: ${JSON.stringify(value)}.`
+		);
+	}
+	return value;
+}
+
+function quotePgIdentifier(value: string, label: string): string {
+	return `"${assertPgIdentifier(value, label)}"`;
+}
+
+/**
+ * Replaces the database name in a PostgreSQL connection URL while preserving credentials, host,
+ * port, and query parameters.
+ */
+export function withDatabaseName(databaseUrl: string, dbName: string): string {
+	const parsed = new URL(databaseUrl);
+	parsed.pathname = `/${encodeURIComponent(dbName)}`;
+	return parsed.toString();
+}
+
+/**
+ * Reads the database name from a PostgreSQL connection URL (defaults to `app` if empty).
+ */
+export function parseDatabaseName(databaseUrl: string): string {
+	const parsed = new URL(databaseUrl);
+	const raw = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+	return raw || 'app';
+}
+
+/**
+ * Reads the role/username from a PostgreSQL connection URL (defaults to `fallback` if empty).
+ */
+export function parseDatabaseRole(databaseUrl: string, fallback: string): string {
+	const parsed = new URL(databaseUrl);
+	const raw = decodeURIComponent(parsed.username);
+	return raw || fallback;
+}
+
+/**
+ * Builds a deterministic, collision-resistant PostgreSQL shard database name guaranteed to fit
+ * within PostgreSQL's 63-byte identifier limit.
+ */
+export function makeShardDatabaseName(
+	baseDbName: string,
+	runToken: string,
+	shardIndex: number
+): string {
+	if (!Number.isSafeInteger(shardIndex) || shardIndex < 1) {
+		throw new PrerequisiteError(`Shard index must be >= 1, got ${shardIndex}.`);
+	}
+	const sanitizedBase =
+		baseDbName
+			.toLowerCase()
+			.replace(/[^a-z0-9_]+/g, '_')
+			.replace(/^_+|_+$/g, '') || 'app';
+	const safeBase = /^[a-z_]/.test(sanitizedBase) ? sanitizedBase : `db_${sanitizedBase}`;
+	const sanitizedToken = runToken.toLowerCase().replace(/[^a-z0-9_]+/g, '');
+	if (!sanitizedToken) {
+		throw new PrerequisiteError(`Shard run token must contain alphanumeric characters.`);
+	}
+	const suffix = `_e2e_${sanitizedToken}_${shardIndex}`;
+	const maxBaseLen = PG_MAX_IDENTIFIER_LENGTH - suffix.length;
+	if (maxBaseLen < 1) {
+		throw new PrerequisiteError(
+			`Shard database suffix "${suffix}" exceeds PostgreSQL's ${PG_MAX_IDENTIFIER_LENGTH}-character identifier limit.`
+		);
+	}
+	return `${safeBase.slice(0, maxBaseLen)}${suffix}`;
+}
+
+/**
+ * Emits the schema-isolation, least-privilege grants, default privileges, and per-database
+ * `search_path` statements matching `docker/postgres/initdb.d/01-init.sql` for an isolated shard
+ * database. Assumes `migratorRole`, `authRole`, and `appRole` already exist in the cluster.
+ */
+export function buildShardDatabaseInitStatements(params: {
+	dbName: string;
+	migratorRole: string;
+	authRole: string;
+	appRole: string;
+}): string[] {
+	const db = quotePgIdentifier(params.dbName, 'database name');
+	const migrator = quotePgIdentifier(params.migratorRole, 'migrator role');
+	const auth = quotePgIdentifier(params.authRole, 'auth role');
+	const app = quotePgIdentifier(params.appRole, 'app role');
+	return [
+		'REVOKE CREATE ON SCHEMA public FROM PUBLIC',
+		`CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION ${migrator}`,
+		`CREATE SCHEMA IF NOT EXISTS app AUTHORIZATION ${migrator}`,
+		'REVOKE ALL ON SCHEMA auth FROM PUBLIC',
+		'REVOKE ALL ON SCHEMA app FROM PUBLIC',
+		`GRANT CONNECT ON DATABASE ${db} TO ${auth}, ${app}`,
+		`ALTER ROLE ${auth} IN DATABASE ${db} SET search_path = auth`,
+		`ALTER ROLE ${app} IN DATABASE ${db} SET search_path = app`,
+		`GRANT USAGE, CREATE ON SCHEMA auth TO ${auth}`,
+		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA auth TO ${auth}`,
+		`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA auth TO ${auth}`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE ${migrator} IN SCHEMA auth GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${auth}`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE ${migrator} IN SCHEMA auth GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ${auth}`,
+		`GRANT USAGE ON SCHEMA app TO ${app}`,
+		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO ${app}`,
+		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA app TO ${app}`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE ${migrator} IN SCHEMA app GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${app}`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE ${migrator} IN SCHEMA app GRANT USAGE, SELECT ON SEQUENCES TO ${app}`
+	];
+}
+
+async function provisionShardDatabase(params: {
+	migratorDatabaseUrl: string;
+	dbName: string;
+	migratorRole: string;
+	authRole: string;
+	appRole: string;
+	onCreated: () => void;
+}): Promise<void> {
+	const dbIdent = quotePgIdentifier(params.dbName, 'shard database name');
+	const migratorIdent = quotePgIdentifier(params.migratorRole, 'migrator role');
+	const adminClient = new Client({ connectionString: params.migratorDatabaseUrl });
+	await adminClient.connect();
+	try {
+		await adminClient.query(`CREATE DATABASE ${dbIdent} OWNER ${migratorIdent}`);
+		params.onCreated();
+	} finally {
+		await adminClient.end().catch(() => {});
+	}
+
+	const shardClient = new Client({
+		connectionString: withDatabaseName(params.migratorDatabaseUrl, params.dbName)
+	});
+	await shardClient.connect();
+	try {
+		for (const statement of buildShardDatabaseInitStatements({
+			dbName: params.dbName,
+			migratorRole: params.migratorRole,
+			authRole: params.authRole,
+			appRole: params.appRole
+		})) {
+			await shardClient.query(statement);
+		}
+	} finally {
+		await shardClient.end().catch(() => {});
+	}
+}
+
+async function dropShardDatabases(
+	migratorDatabaseUrl: string,
+	dbNames: readonly string[]
+): Promise<void> {
+	if (dbNames.length === 0) return;
+	const adminClient = new Client({ connectionString: migratorDatabaseUrl });
+	try {
+		await adminClient.connect();
+		for (const dbName of dbNames) {
+			try {
+				const dbIdent = quotePgIdentifier(dbName, 'shard database name');
+				await adminClient.query(`DROP DATABASE IF EXISTS ${dbIdent} WITH (FORCE)`);
+			} catch (error) {
+				console.error(
+					`[test:e2e:standard] Warning: failed to drop temporary shard database ${dbName}: ${
+						error instanceof Error ? error.message : String(error)
+					}`
+				);
+			}
+		}
+	} catch (error) {
+		console.error(
+			`[test:e2e:standard] Warning: failed to connect to PostgreSQL to drop temporary shard databases: ${
+				error instanceof Error ? error.message : String(error)
+			}`
+		);
+	} finally {
+		await adminClient.end().catch(() => {});
+	}
+}
+
+/**
+ * Allocates `count` distinct free API ports and `count` distinct free E2E web server ports,
+ * avoiding any `reservedPorts` (such as `postgresPort`). Checks `baseApiPort` and `baseE2ePort`
+ * first so occupied default/override ports still fail fast with exit code 2.
+ */
+export async function allocateParallelPorts(options: {
+	count: number;
+	baseApiPort: number;
+	baseE2ePort: number;
+	reservedPorts?: Iterable<number>;
+	checkPort?: (port: number, opts?: { checkIpv6Loopback?: boolean }) => Promise<boolean>;
+}): Promise<{ apiPorts: number[]; e2ePorts: number[] }> {
+	const checkPort = options.checkPort ?? isPortAvailable;
+	const used = new Set<number>(options.reservedPorts ?? []);
+
+	if (options.baseApiPort === options.baseE2ePort) {
+		throw new PrerequisiteError(
+			`Rust API port (${options.baseApiPort}) and Playwright E2E port (${options.baseE2ePort}) must differ.`
+		);
+	}
+	if (!(await checkPort(options.baseApiPort))) {
+		throw new PrerequisiteError(
+			`Port ${options.baseApiPort} is already in use (needed for the Rust API (127.0.0.1)). ` +
+				`Stop the process listening on port ${options.baseApiPort} or override it with API_PORT=<port> (or PORT=<port>).`
+		);
+	}
+	if (!(await checkPort(options.baseE2ePort, { checkIpv6Loopback: true }))) {
+		throw new PrerequisiteError(
+			`Port ${options.baseE2ePort} is already in use (needed for the Playwright web server (localhost)). ` +
+				`Stop the process listening on port ${options.baseE2ePort} or override it with E2E_PORT=<port>.`
+		);
+	}
+
+	const apiPorts: number[] = [options.baseApiPort];
+	const e2ePorts: number[] = [options.baseE2ePort];
+	used.add(options.baseApiPort);
+	used.add(options.baseE2ePort);
+
+	const allocateExtra = async (
+		target: number[],
+		startAfter: number,
+		label: string,
+		checkOpts?: { checkIpv6Loopback?: boolean }
+	) => {
+		let candidate = startAfter + 1;
+		while (target.length < options.count) {
+			if (candidate > 65535) {
+				throw new PrerequisiteError(
+					`Could not allocate ${options.count} free TCP ports for ${label} starting at ${startAfter}.`
+				);
+			}
+			if (!used.has(candidate) && (await checkPort(candidate, checkOpts))) {
+				used.add(candidate);
+				target.push(candidate);
+			}
+			candidate += 1;
+		}
+	};
+
+	await allocateExtra(apiPorts, options.baseApiPort, 'the Rust API (127.0.0.1)');
+	await allocateExtra(e2ePorts, options.baseE2ePort, 'the Playwright web server (localhost)', {
+		checkIpv6Loopback: true
+	});
+
+	return { apiPorts, e2ePorts };
+}
+
+function resolvePlaywrightCommand(webDir: string): string[] {
+	const localCli = join(webDir, 'node_modules/@playwright/test/cli.js');
+	if (process.platform === 'win32' && existsSync(localCli)) {
+		return [process.execPath, localCli];
+	}
+	const localBin = join(
+		webDir,
+		'node_modules/.bin',
+		process.platform === 'win32' ? 'playwright.cmd' : 'playwright'
+	);
+	if (existsSync(localBin)) {
+		return [localBin];
+	}
+	return ['bunx', 'playwright'];
 }
 
 /**
@@ -464,16 +801,19 @@ interface PlaywrightJsonResult {
 }
 
 interface PlaywrightJsonTest {
+	projectName?: string;
 	status?: string;
 	results?: PlaywrightJsonResult[];
 }
 
 interface PlaywrightJsonSpec {
+	title?: string;
 	file?: string;
 	tests?: PlaywrightJsonTest[];
 }
 
 interface PlaywrightJsonSuite {
+	title?: string;
 	file?: string;
 	suites?: PlaywrightJsonSuite[];
 	specs?: PlaywrightJsonSpec[];
@@ -481,6 +821,180 @@ interface PlaywrightJsonSuite {
 
 interface PlaywrightJsonReport {
 	suites?: PlaywrightJsonSuite[];
+	errors?: Array<{ message?: string }>;
+}
+
+export interface PlaywrightTestInventory {
+	testCounts: Map<string, number>;
+	specFiles: Set<string>;
+	total: number;
+	unexecuted: string[];
+}
+
+export type VerifyParallelMergedReportResult =
+	| { ok: true; total: number }
+	| {
+			ok: false;
+			reason: string;
+			missing?: string[];
+			duplicates?: string[];
+			unexpected?: string[];
+			unexecuted?: string[];
+	  };
+
+function normalizeSpecFilePath(file: string | undefined): string {
+	return (file ?? '').replace(/\\/g, '/');
+}
+
+/**
+ * Extracts a canonical test inventory from a Playwright JSON report (compatible with both
+ * `playwright test --list --reporter=json` and merged `test-reports/e2e.json`).
+ */
+export function extractPlaywrightTestInventory(report: unknown): PlaywrightTestInventory {
+	const testCounts = new Map<string, number>();
+	const specFiles = new Set<string>();
+	const unexecuted: string[] = [];
+	let total = 0;
+
+	if (!report || typeof report !== 'object') {
+		return { testCounts, specFiles, total, unexecuted };
+	}
+
+	const walkSuites = (
+		suites: PlaywrightJsonSuite[] | undefined,
+		inheritedFile: string,
+		titlePath: string[]
+	) => {
+		if (!Array.isArray(suites)) return;
+		for (const suite of suites) {
+			const suiteFile = normalizeSpecFilePath(suite.file) || inheritedFile;
+			const rawTitle = suite.title ?? '';
+			const normalizedTitle = normalizeSpecFilePath(rawTitle);
+			const nextTitlePath =
+				rawTitle && rawTitle !== suite.file && normalizedTitle !== suiteFile
+					? [...titlePath, rawTitle]
+					: titlePath;
+
+			if (Array.isArray(suite.specs)) {
+				for (const spec of suite.specs) {
+					const specFile = normalizeSpecFilePath(spec.file) || suiteFile;
+					if (specFile) {
+						specFiles.add(specFile);
+					}
+					const specTitle = spec.title ?? '';
+					const tests = Array.isArray(spec.tests) ? spec.tests : [];
+					for (const testEntry of tests) {
+						const projectName = testEntry.projectName ?? '';
+						const key = JSON.stringify([specFile, projectName, ...nextTitlePath, specTitle]);
+						total += 1;
+						testCounts.set(key, (testCounts.get(key) ?? 0) + 1);
+						const results = Array.isArray(testEntry.results) ? testEntry.results : [];
+						if (results.length === 0) {
+							unexecuted.push(key);
+						}
+					}
+				}
+			}
+
+			walkSuites(suite.suites, suiteFile, nextTitlePath);
+		}
+	};
+
+	walkSuites((report as PlaywrightJsonReport).suites, '', []);
+	return { testCounts, specFiles, total, unexecuted };
+}
+
+function formatKeySample(keys: readonly string[], limit = 5): string {
+	const sample = keys.slice(0, limit).join(', ');
+	return keys.length > limit ? `${sample} (+${keys.length - limit} more)` : sample;
+}
+
+/**
+ * Compares a merged Playwright JSON report against the expected `playwright test --list`
+ * inventory to guarantee every expected test ran exactly once (no drops, duplicates, unexpected
+ * entries, or unexecuted entries).
+ */
+export function verifyParallelMergedReport(options: {
+	expectedReport: unknown;
+	mergedReportPath: string;
+}): VerifyParallelMergedReportResult {
+	const { expectedReport, mergedReportPath } = options;
+	if (!existsSync(mergedReportPath)) {
+		return {
+			ok: false,
+			reason: `Merged Playwright JSON report was not written at ${mergedReportPath}.`
+		};
+	}
+	let parsedActual: unknown;
+	try {
+		parsedActual = JSON.parse(readFileSync(mergedReportPath, 'utf8'));
+	} catch (error) {
+		return {
+			ok: false,
+			reason:
+				`Failed to parse merged Playwright JSON report at ${mergedReportPath}: ` +
+				(error instanceof Error ? error.message : String(error))
+		};
+	}
+
+	const expected = extractPlaywrightTestInventory(expectedReport);
+	if (expected.total === 0) {
+		return {
+			ok: false,
+			reason: 'Expected Playwright test inventory is empty; cannot verify merged report.'
+		};
+	}
+	const actual = extractPlaywrightTestInventory(parsedActual);
+	const missing: string[] = [];
+	const duplicates: string[] = [];
+	const unexpected: string[] = [];
+
+	for (const [key, expectedCount] of expected.testCounts.entries()) {
+		const actualCount = actual.testCounts.get(key) ?? 0;
+		if (actualCount < expectedCount) {
+			missing.push(key);
+		} else if (actualCount > expectedCount) {
+			duplicates.push(key);
+		}
+	}
+	for (const key of actual.testCounts.keys()) {
+		if (!expected.testCounts.has(key)) {
+			unexpected.push(key);
+		}
+	}
+
+	if (
+		missing.length > 0 ||
+		duplicates.length > 0 ||
+		unexpected.length > 0 ||
+		actual.unexecuted.length > 0
+	) {
+		const problems: string[] = [];
+		if (missing.length > 0) {
+			problems.push(`missing ${missing.length} test(s): ${formatKeySample(missing)}`);
+		}
+		if (duplicates.length > 0) {
+			problems.push(`duplicate ${duplicates.length} test(s): ${formatKeySample(duplicates)}`);
+		}
+		if (unexpected.length > 0) {
+			problems.push(`unexpected ${unexpected.length} test(s): ${formatKeySample(unexpected)}`);
+		}
+		if (actual.unexecuted.length > 0) {
+			problems.push(
+				`unexecuted ${actual.unexecuted.length} test(s): ${formatKeySample(actual.unexecuted)}`
+			);
+		}
+		return {
+			ok: false,
+			reason: `Parallel report verification failed (${problems.join('; ')}).`,
+			missing,
+			duplicates,
+			unexpected,
+			unexecuted: actual.unexecuted
+		};
+	}
+
+	return { ok: true, total: actual.total };
 }
 
 function isStandardSpecFile(file: string | undefined): boolean {
@@ -697,19 +1211,20 @@ async function stopChildProcess(child: ChildProcess, timeoutMs: number): Promise
 	});
 }
 
-function dumpApiLogFile(logPath: string): void {
+function dumpApiLogFile(logPath: string, label?: string): void {
 	if (!existsSync(logPath)) return;
 	const content = readFileSync(logPath, 'utf8').trim();
 	if (!content) return;
+	const title = label ? `Rust API logs (${label})` : 'Rust API logs';
 	const inGithubActions = process.env.GITHUB_ACTIONS === 'true';
 	if (inGithubActions) {
-		console.error('::group::Rust API logs');
+		console.error(`::group::${title}`);
 		console.error(content);
 		console.error('::endgroup::');
 	} else {
-		console.error('\n--- Rust API logs ---');
+		console.error(`\n--- ${title} ---`);
 		console.error(content);
-		console.error('--- End Rust API logs ---\n');
+		console.error(`--- End ${title} ---\n`);
 	}
 }
 
@@ -732,6 +1247,11 @@ export async function runStandardE2e(
 	// 1. Prerequisites & configuration
 	assertStandardScaffoldExists(repoRoot);
 	const config = resolveStandardE2eConfig({ repoRoot, env: baseEnv });
+	if (options.parallel > 1 && hasPlaywrightShardArg(options.playwrightArgs)) {
+		throw new PrerequisiteError(
+			'--parallel manages Playwright --shard automatically; remove --shard from the forwarded Playwright arguments.'
+		);
+	}
 
 	if (!options.noDb) {
 		checkCommandAvailable(
@@ -751,29 +1271,35 @@ export async function runStandardE2e(
 		(detail) => `Failed to invoke \`cargo --version\`.${detail ? `\n${detail}` : ''}`
 	);
 
-	await assertPortAvailable(
-		config.apiPort,
-		'the Rust API (127.0.0.1)',
-		'API_PORT=<port> (or PORT=<port>)'
-	);
-	await assertPortAvailable(
-		config.e2ePort,
-		'the Playwright web server (localhost)',
-		'E2E_PORT=<port>',
-		{
-			checkIpv6Loopback: true
-		}
-	);
+	if (options.parallel === 1) {
+		await assertPortAvailable(
+			config.apiPort,
+			'the Rust API (127.0.0.1)',
+			'API_PORT=<port> (or PORT=<port>)'
+		);
+		await assertPortAvailable(
+			config.e2ePort,
+			'the Playwright web server (localhost)',
+			'E2E_PORT=<port>',
+			{
+				checkIpv6Loopback: true
+			}
+		);
+	}
 
 	const composeBaseArgs = resolveComposeBaseArgs(repoRoot);
 	const composeEnv = toStringEnv({
 		...baseEnv,
 		POSTGRES_PORT: String(config.postgresPort)
 	});
+	const playwrightCmd = resolvePlaywrightCommand(webDir);
 
 	let activeForegroundChild: ChildProcess | null = null;
-	let apiProc: ChildProcess | null = null;
-	let apiLogPath: string | null = null;
+	const activePlaywrightProcs = new Set<ChildProcess>();
+	const apiProcs: ChildProcess[] = [];
+	const apiLogEntries: Array<{ label?: string; path: string }> = [];
+	const createdShardDbs: string[] = [];
+	let parallelTmpDir: string | null = null;
 	let startedDb = false;
 	let receivedSignal: NodeJS.Signals | null = null;
 	let runFailed = false;
@@ -801,6 +1327,83 @@ export async function runStandardE2e(
 			});
 		});
 
+	const runCaptured = (
+		cmd: string[],
+		cwd: string,
+		env: Record<string, string>
+	): Promise<{
+		code: number | null;
+		signal: NodeJS.Signals | null;
+		stdout: string;
+		stderr: string;
+	}> =>
+		new Promise((resolvePromise, rejectPromise) => {
+			const stdoutChunks: Buffer[] = [];
+			const stderrChunks: Buffer[] = [];
+			const child = spawn(cmd[0], cmd.slice(1), {
+				cwd,
+				env,
+				stdio: ['ignore', 'pipe', 'pipe']
+			});
+			activeForegroundChild = child;
+			child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+			child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+			child.once('error', (error) => {
+				if (activeForegroundChild === child) activeForegroundChild = null;
+				rejectPromise(error);
+			});
+			child.once('exit', (code, signal) => {
+				if (activeForegroundChild === child) activeForegroundChild = null;
+				resolvePromise({
+					code,
+					signal,
+					stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+					stderr: Buffer.concat(stderrChunks).toString('utf8')
+				});
+			});
+		});
+
+	const startApiProcess = async (
+		apiBinPath: string,
+		shardConfig: StandardE2eConfig,
+		logPath: string,
+		label?: string
+	): Promise<ChildProcess> => {
+		const logFd = openSync(logPath, 'w');
+		let apiExitStatus: string | null = null;
+		let proc: ChildProcess;
+		console.log(
+			`[test:e2e:standard] Starting Rust API${label ? ` (${label})` : ''} on ${shardConfig.apiBaseUrl}...`
+		);
+		try {
+			proc = spawn(apiBinPath, [], {
+				cwd: apiDir,
+				env: buildApiEnv(baseEnv, shardConfig),
+				stdio: ['ignore', logFd, logFd]
+			});
+		} finally {
+			closeSync(logFd);
+		}
+		apiProcs.push(proc);
+		apiLogEntries.push({ label, path: logPath });
+		proc.once('error', (error) => {
+			apiExitStatus = `spawn error: ${error.message}`;
+		});
+		proc.once('exit', (code, signal) => {
+			apiExitStatus = signal ? `signal ${signal}` : `code ${code}`;
+		});
+
+		await waitForApiHealth({
+			url: `${shardConfig.apiBaseUrl}/healthz`,
+			getExitStatus: () => apiExitStatus,
+			isAborted: () => receivedSignal !== null
+		});
+		console.log(
+			`[test:e2e:standard] Rust API${label ? ` (${label})` : ''} healthy at ${shardConfig.apiBaseUrl}/healthz.`
+		);
+		return proc;
+	};
+
 	const onSignal = (signal: NodeJS.Signals) => {
 		if (receivedSignal) return;
 		receivedSignal = signal;
@@ -811,6 +1414,15 @@ export async function runStandardE2e(
 				activeForegroundChild.kill(signal);
 			} catch {
 				// Already exited
+			}
+		}
+		for (const child of activePlaywrightProcs) {
+			if (child.exitCode === null) {
+				try {
+					child.kill(signal);
+				} catch {
+					// Already exited
+				}
 			}
 		}
 	};
@@ -827,16 +1439,31 @@ export async function runStandardE2e(
 		if (activeForegroundChild && activeForegroundChild.exitCode === null) {
 			await stopChildProcess(activeForegroundChild, 2_000);
 		}
-		if (apiProc) {
-			await stopChildProcess(apiProc, API_SHUTDOWN_TIMEOUT_MS);
-			apiProc = null;
+		await Promise.all([...activePlaywrightProcs].map((child) => stopChildProcess(child, 2_000)));
+		activePlaywrightProcs.clear();
+		await Promise.all(apiProcs.map((proc) => stopChildProcess(proc, API_SHUTDOWN_TIMEOUT_MS)));
+		apiProcs.length = 0;
+
+		if (runFailed) {
+			for (const entry of apiLogEntries) {
+				dumpApiLogFile(entry.path, entry.label);
+			}
 		}
-		if (runFailed && apiLogPath) {
-			dumpApiLogFile(apiLogPath);
+		for (const entry of apiLogEntries) {
+			rmSync(entry.path, { force: true });
 		}
-		if (apiLogPath) {
-			rmSync(apiLogPath, { force: true });
-			apiLogPath = null;
+		apiLogEntries.length = 0;
+
+		if (createdShardDbs.length > 0) {
+			console.log(
+				`[test:e2e:standard] Dropping ${createdShardDbs.length} temporary shard database(s)...`
+			);
+			await dropShardDatabases(config.migratorDatabaseUrl, createdShardDbs);
+			createdShardDbs.length = 0;
+		}
+		if (parallelTmpDir) {
+			rmSync(parallelTmpDir, { recursive: true, force: true });
+			parallelTmpDir = null;
 		}
 		if (startedDb && !options.keepDb) {
 			console.log('[test:e2e:standard] Stopping PostgreSQL container...');
@@ -846,6 +1473,72 @@ export async function runStandardE2e(
 				stdio: 'inherit'
 			});
 		}
+	};
+
+	const runSerialExecution = async (apiBinPath: string): Promise<number> => {
+		await assertPortAvailable(
+			config.apiPort,
+			'the Rust API (127.0.0.1)',
+			'API_PORT=<port> (or PORT=<port>)'
+		);
+		await assertPortAvailable(
+			config.e2ePort,
+			'the Playwright web server (localhost)',
+			'E2E_PORT=<port>',
+			{
+				checkIpv6Loopback: true
+			}
+		);
+
+		if (!options.noMigrate) {
+			console.log('[test:e2e:standard] Running Rust API database migrations (`--migrate-only`)...');
+			const migrateEnv = toStringEnv({
+				...baseEnv,
+				DATABASE_URL: config.migratorDatabaseUrl
+			});
+			const migrateRes = await runStep([apiBinPath, '--migrate-only'], apiDir, migrateEnv);
+			if (migrateRes.code !== 0) {
+				runFailed = true;
+				throw new Error(
+					`Rust API migrations failed (exit ${migrateRes.code ?? migrateRes.signal}).`
+				);
+			}
+		}
+
+		const apiLogPath = join(tmpdir(), `standard-e2e-api-${process.pid}-${Date.now()}.log`);
+		await startApiProcess(apiBinPath, config, apiLogPath);
+
+		// Delete stale E2E JSON report before running Playwright
+		rmSync(e2eReportPath, { force: true });
+
+		console.log(
+			`[test:e2e:standard] Running Playwright E2E suite (web http://localhost:${config.e2ePort}, api ${config.apiBaseUrl})...`
+		);
+		const pwRes = await runStep(
+			[...playwrightCmd, 'test', ...options.playwrightArgs],
+			webDir,
+			buildPlaywrightEnv(baseEnv, config)
+		);
+
+		if (receivedSignal) {
+			runFailed = true;
+			return receivedSignal === 'SIGINT' ? 130 : 143;
+		}
+		if (pwRes.code !== 0) {
+			runFailed = true;
+			return pwRes.code ?? 1;
+		}
+
+		const verification = verifyStandardSuiteReport(e2eReportPath);
+		if (!verification.ok) {
+			runFailed = true;
+			console.error(`[test:e2e:standard] Error: ${verification.reason}`);
+			return EXIT_STANDARD_SUITE_NOT_RUN;
+		}
+		console.log(
+			`[test:e2e:standard] Verified e2e/standard.spec.ts executed ${verification.counts.executed} test(s).`
+		);
+		return EXIT_OK;
 	};
 
 	try {
@@ -914,7 +1607,7 @@ export async function runStandardE2e(
 		}
 		const apiBinPath = parseCargoBinaryPath(metadataResult.stdout, join(apiDir, 'target'));
 
-		// 4. Build Rust API and apply SQL migrations
+		// 4. Build Rust API once
 		const shouldBuildApi = !options.noMigrate || !existsSync(apiBinPath);
 		if (shouldBuildApi) {
 			console.log('[test:e2e:standard] Building Rust API (`cargo build`)...');
@@ -929,50 +1622,7 @@ export async function runStandardE2e(
 			throw new Error(`Expected Rust API binary was not found at ${apiBinPath}.`);
 		}
 
-		if (!options.noMigrate) {
-			console.log('[test:e2e:standard] Running Rust API database migrations (`--migrate-only`)...');
-			const migrateEnv = toStringEnv({
-				...baseEnv,
-				DATABASE_URL: config.migratorDatabaseUrl
-			});
-			const migrateRes = await runStep([apiBinPath, '--migrate-only'], apiDir, migrateEnv);
-			if (migrateRes.code !== 0) {
-				runFailed = true;
-				throw new Error(
-					`Rust API migrations failed (exit ${migrateRes.code ?? migrateRes.signal}).`
-				);
-			}
-		}
-
-		// 5. Start the Rust API binary and wait for /healthz
-		apiLogPath = join(tmpdir(), `standard-e2e-api-${process.pid}-${Date.now()}.log`);
-		const logFd = openSync(apiLogPath, 'w');
-		let apiExitStatus: string | null = null;
-		console.log(`[test:e2e:standard] Starting Rust API on ${config.apiBaseUrl}...`);
-		try {
-			apiProc = spawn(apiBinPath, [], {
-				cwd: apiDir,
-				env: buildApiEnv(baseEnv, config),
-				stdio: ['ignore', logFd, logFd]
-			});
-		} finally {
-			closeSync(logFd);
-		}
-		apiProc.once('error', (error) => {
-			apiExitStatus = `spawn error: ${error.message}`;
-		});
-		apiProc.once('exit', (code, signal) => {
-			apiExitStatus = signal ? `signal ${signal}` : `code ${code}`;
-		});
-
-		await waitForApiHealth({
-			url: `${config.apiBaseUrl}/healthz`,
-			getExitStatus: () => apiExitStatus,
-			isAborted: () => receivedSignal !== null
-		});
-		console.log(`[test:e2e:standard] Rust API healthy at ${config.apiBaseUrl}/healthz.`);
-
-		// 6. Build the SvelteKit web app unless --no-build
+		// 5. Build the SvelteKit web app once unless --no-build
 		if (!options.noBuild) {
 			console.log('[test:e2e:standard] Building web app (`bun run --bun build`)...');
 			const buildWebRes = await runStep(
@@ -986,29 +1636,293 @@ export async function runStandardE2e(
 			}
 		}
 
-		// 7. Delete stale E2E JSON report before running Playwright
-		rmSync(e2eReportPath, { force: true });
+		if (options.parallel === 1) {
+			return await runSerialExecution(apiBinPath);
+		}
 
-		// 8. Run Playwright against the Standard stack
-		console.log(
-			`[test:e2e:standard] Running Playwright E2E suite (web http://localhost:${config.e2ePort}, api ${config.apiBaseUrl})...`
-		);
-		const pwRes = await runStep(
-			['bunx', 'playwright', 'test', ...options.playwrightArgs],
+		// 6. Parallel mode: discover expected test inventory via `playwright test --list --reporter=json`
+		console.log('[test:e2e:standard] Listing Playwright tests for parallel verification...');
+		const listRes = await runCaptured(
+			[...playwrightCmd, 'test', '--list', '--reporter=json', ...options.playwrightArgs],
 			webDir,
 			buildPlaywrightEnv(baseEnv, config)
 		);
-
 		if (receivedSignal) {
 			runFailed = true;
 			return receivedSignal === 'SIGINT' ? 130 : 143;
 		}
-		if (pwRes.code !== 0) {
+		if (listRes.code !== 0) {
 			runFailed = true;
-			return pwRes.code ?? 1;
+			rmSync(e2eReportPath, { force: true });
+			if (listRes.stderr.trim()) {
+				console.error(listRes.stderr.trim());
+			}
+			throw new Error(
+				`Playwright --list failed (exit ${listRes.code ?? listRes.signal}); cannot plan parallel shards.`
+			);
+		}
+		let expectedReport: PlaywrightJsonReport;
+		try {
+			expectedReport = JSON.parse(listRes.stdout) as PlaywrightJsonReport;
+		} catch (error) {
+			runFailed = true;
+			rmSync(e2eReportPath, { force: true });
+			throw new Error(
+				`Failed to parse Playwright --list JSON output: ${
+					error instanceof Error ? error.message : String(error)
+				}`
+			);
+		}
+		if (Array.isArray(expectedReport.errors) && expectedReport.errors.length > 0) {
+			runFailed = true;
+			rmSync(e2eReportPath, { force: true });
+			throw new Error(
+				`Playwright --list reported error(s): ${expectedReport.errors
+					.map((entry) => entry.message ?? 'unknown error')
+					.join('; ')}`
+			);
+		}
+		const expectedInventory = extractPlaywrightTestInventory(expectedReport);
+		if (expectedInventory.total === 0 || expectedInventory.specFiles.size === 0) {
+			runFailed = true;
+			rmSync(e2eReportPath, { force: true });
+			throw new Error('Playwright --list found 0 tests; check any forwarded filter arguments.');
 		}
 
-		// 9. Verify e2e/standard.spec.ts actually executed at least one test
+		const effectiveParallel = Math.min(options.parallel, expectedInventory.specFiles.size);
+		if (effectiveParallel < options.parallel) {
+			console.log(
+				`[test:e2e:standard] Capping parallel groups from ${options.parallel} to ${effectiveParallel} (${expectedInventory.specFiles.size} matching spec file(s)).`
+			);
+		}
+		if (effectiveParallel <= 1) {
+			console.log(
+				'[test:e2e:standard] Only 1 spec file matched; running serially in a single group.'
+			);
+			return await runSerialExecution(apiBinPath);
+		}
+
+		// 7. Allocate distinct ports & temporary workspace for every shard
+		const { apiPorts, e2ePorts } = await allocateParallelPorts({
+			count: effectiveParallel,
+			baseApiPort: config.apiPort,
+			baseE2ePort: config.e2ePort,
+			reservedPorts: [config.postgresPort]
+		});
+
+		parallelTmpDir = mkdtempSync(join(tmpdir(), 'standard-e2e-parallel-'));
+		const blobsRoot = join(parallelTmpDir, 'blobs');
+		const mergedBlobDir = join(blobsRoot, 'merged');
+		const resultsRoot = join(parallelTmpDir, 'results');
+		const logsRoot = join(parallelTmpDir, 'logs');
+		mkdirSync(mergedBlobDir, { recursive: true });
+		mkdirSync(resultsRoot, { recursive: true });
+		mkdirSync(logsRoot, { recursive: true });
+
+		const baseDbName = parseDatabaseName(config.migratorDatabaseUrl);
+		const migratorRole = parseDatabaseRole(config.migratorDatabaseUrl, 'migrator');
+		const authRole = parseDatabaseRole(config.authDatabaseUrl, 'auth_user');
+		const appRole = parseDatabaseRole(config.appDatabaseUrl, 'app_user');
+		const runToken = `${process.pid}_${Date.now().toString(36)}`;
+
+		interface ShardPlan {
+			index: number;
+			label: string;
+			dbName: string;
+			config: StandardE2eConfig;
+			outputDir: string;
+			blobDir: string;
+			logPath: string;
+		}
+
+		const shards: ShardPlan[] = [];
+		for (let i = 1; i <= effectiveParallel; i += 1) {
+			const dbName = makeShardDatabaseName(baseDbName, runToken, i);
+			const outputDir = join(resultsRoot, `shard-${i}`);
+			const blobDir = join(blobsRoot, `shard-${i}`);
+			mkdirSync(outputDir, { recursive: true });
+			mkdirSync(blobDir, { recursive: true });
+			shards.push({
+				index: i,
+				label: `shard ${i}/${effectiveParallel}`,
+				dbName,
+				config: {
+					...config,
+					apiPort: apiPorts[i - 1],
+					e2ePort: e2ePorts[i - 1],
+					apiBaseUrl: `http://127.0.0.1:${apiPorts[i - 1]}`,
+					authDatabaseUrl: withDatabaseName(config.authDatabaseUrl, dbName),
+					migratorDatabaseUrl: withDatabaseName(config.migratorDatabaseUrl, dbName),
+					appDatabaseUrl: withDatabaseName(config.appDatabaseUrl, dbName)
+				},
+				outputDir,
+				blobDir,
+				logPath: join(logsRoot, `api-shard-${i}.log`)
+			});
+		}
+
+		// 8. Provision and migrate isolated databases for every shard
+		console.log(
+			`[test:e2e:standard] Provisioning ${effectiveParallel} isolated PostgreSQL shard database(s)...`
+		);
+		for (const shard of shards) {
+			await provisionShardDatabase({
+				migratorDatabaseUrl: config.migratorDatabaseUrl,
+				dbName: shard.dbName,
+				migratorRole,
+				authRole,
+				appRole,
+				onCreated: () => {
+					createdShardDbs.push(shard.dbName);
+				}
+			});
+		}
+
+		console.log(
+			`[test:e2e:standard] Running Rust API migrations on ${effectiveParallel} shard database(s)...`
+		);
+		const migrateResults = await Promise.all(
+			shards.map((shard) =>
+				runCaptured([apiBinPath, '--migrate-only'], apiDir, {
+					...toStringEnv(baseEnv),
+					DATABASE_URL: shard.config.migratorDatabaseUrl
+				})
+			)
+		);
+		const failedMigrationIdx = migrateResults.findIndex((res) => res.code !== 0);
+		if (failedMigrationIdx >= 0) {
+			runFailed = true;
+			const failedRes = migrateResults[failedMigrationIdx];
+			if (failedRes.stderr.trim()) console.error(failedRes.stderr.trim());
+			throw new Error(
+				`Rust API migrations failed for ${shards[failedMigrationIdx].label} (exit ${
+					failedRes.code ?? failedRes.signal
+				}).`
+			);
+		}
+
+		// 9. Start isolated Rust API processes and wait for /healthz on all shards
+		await Promise.all(
+			shards.map((shard) => startApiProcess(apiBinPath, shard.config, shard.logPath, shard.label))
+		);
+
+		// 10. Delete stale E2E JSON report before running parallel shards
+		rmSync(e2eReportPath, { force: true });
+
+		console.log(
+			`[test:e2e:standard] Running ${effectiveParallel} parallel Playwright shard(s) for ${expectedInventory.total} test(s)...`
+		);
+		const shardResults = await Promise.all(
+			shards.map(
+				(shard) =>
+					new Promise<{
+						shard: ShardPlan;
+						code: number | null;
+						signal: NodeJS.Signals | null;
+					}>((resolvePromise, rejectPromise) => {
+						const child = spawn(
+							playwrightCmd[0],
+							[
+								...playwrightCmd.slice(1),
+								'test',
+								`--shard=${shard.index}/${effectiveParallel}`,
+								...options.playwrightArgs
+							],
+							{
+								cwd: webDir,
+								env: buildPlaywrightEnv(baseEnv, shard.config, {
+									outputDir: shard.outputDir,
+									blobReportDir: shard.blobDir
+								}),
+								stdio: 'inherit'
+							}
+						);
+						activePlaywrightProcs.add(child);
+						child.once('error', (error) => {
+							activePlaywrightProcs.delete(child);
+							rejectPromise(error);
+						});
+						child.once('exit', (code, signal) => {
+							activePlaywrightProcs.delete(child);
+							resolvePromise({ shard, code, signal });
+						});
+					})
+			)
+		);
+
+		if (receivedSignal) {
+			runFailed = true;
+			rmSync(e2eReportPath, { force: true });
+			return receivedSignal === 'SIGINT' ? 130 : 143;
+		}
+
+		// 11. Ensure every shard produced a blob report and none crashed via signal
+		for (const res of shardResults) {
+			if (res.signal) {
+				runFailed = true;
+				rmSync(e2eReportPath, { force: true });
+				console.error(
+					`[test:e2e:standard] Error: ${res.shard.label} terminated by signal ${res.signal}.`
+				);
+				return 1;
+			}
+			const blobFiles = readdirSync(res.shard.blobDir).filter((file) => file.endsWith('.zip'));
+			if (blobFiles.length === 0) {
+				runFailed = true;
+				rmSync(e2eReportPath, { force: true });
+				console.error(
+					`[test:e2e:standard] Error: ${res.shard.label} did not produce a blob report (exit ${res.code}).`
+				);
+				return res.code && res.code !== 0 ? res.code : 1;
+			}
+			for (const file of blobFiles) {
+				copyFileSync(
+					join(res.shard.blobDir, file),
+					join(mergedBlobDir, `shard-${res.shard.index}-${file}`)
+				);
+			}
+		}
+
+		// 12. Merge blob reports into test-reports/e2e.json without invoking playwright.config.ts webServer
+		console.log('[test:e2e:standard] Merging Playwright blob reports...');
+		const mergeEnv = buildPlaywrightEnv(baseEnv, config);
+		mergeEnv.PLAYWRIGHT_JSON_OUTPUT_NAME = e2eReportPath;
+		const mergeReporter = mergeEnv.CI ? 'github,list,json' : 'list,json';
+		const mergeRes = await runStep(
+			[...playwrightCmd, 'merge-reports', `--reporter=${mergeReporter}`, mergedBlobDir],
+			webDir,
+			mergeEnv
+		);
+		if (mergeRes.code !== 0) {
+			runFailed = true;
+			rmSync(e2eReportPath, { force: true });
+			throw new Error(
+				`playwright merge-reports failed (exit ${mergeRes.code ?? mergeRes.signal}).`
+			);
+		}
+
+		// 13. Verify no test was dropped, duplicated, unexpected, or unexecuted
+		const parallelVerification = verifyParallelMergedReport({
+			expectedReport,
+			mergedReportPath: e2eReportPath
+		});
+		if (!parallelVerification.ok) {
+			runFailed = true;
+			rmSync(e2eReportPath, { force: true });
+			console.error(`[test:e2e:standard] Error: ${parallelVerification.reason}`);
+			return 1;
+		}
+
+		const failedShard = shardResults.find((res) => res.code !== 0);
+		if (failedShard) {
+			runFailed = true;
+			console.error(
+				`[test:e2e:standard] One or more parallel shards failed (first: ${failedShard.shard.label}, exit ${failedShard.code}).`
+			);
+			return failedShard.code ?? 1;
+		}
+
+		// 14. Verify e2e/standard.spec.ts actually executed at least one test
 		const verification = verifyStandardSuiteReport(e2eReportPath);
 		if (!verification.ok) {
 			runFailed = true;
@@ -1016,12 +1930,13 @@ export async function runStandardE2e(
 			return EXIT_STANDARD_SUITE_NOT_RUN;
 		}
 		console.log(
-			`[test:e2e:standard] Verified e2e/standard.spec.ts executed ${verification.counts.executed} test(s).`
+			`[test:e2e:standard] Verified all ${parallelVerification.total} test(s) across ${effectiveParallel} parallel group(s); e2e/standard.spec.ts executed ${verification.counts.executed} test(s).`
 		);
 		return EXIT_OK;
 	} catch (error) {
 		runFailed = true;
 		if (receivedSignal) {
+			rmSync(e2eReportPath, { force: true });
 			return receivedSignal === 'SIGINT' ? 130 : 143;
 		}
 		throw error;
