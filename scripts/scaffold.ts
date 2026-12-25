@@ -34,11 +34,13 @@ import {
 } from './upstream-feedback.ts';
 
 export type ScaffoldTarget = 'web' | 'native' | 'both' | 'desktop-local';
+export type ScaffoldPlatforms = 'all' | 'desktop' | 'mobile';
 
 export interface ScaffoldOptions {
 	target: ScaffoldTarget;
 	variant?: ArchitectureVariant;
 	cloud?: CloudProvider;
+	platforms?: ScaffoldPlatforms;
 	name?: string;
 	keepApi?: boolean;
 	withCi: boolean;
@@ -56,6 +58,7 @@ export interface ParsedScaffoldArgs {
 	target?: string;
 	variant?: string;
 	cloud?: string;
+	platforms?: string;
 	name?: string;
 	dir?: string;
 	keepApi: boolean;
@@ -109,6 +112,7 @@ export const DESKTOP_LOCAL_CLAUDE_SKILLS_DIR = 'apps/desktop-local/.claude/skill
 const SYMLINK_FALLBACK_ERROR_CODES = new Set(['EPERM', 'EACCES', 'ENOTSUP', 'EINVAL', 'ENOSYS']);
 
 const VALID_TARGETS: readonly ScaffoldTarget[] = ['web', 'native', 'both', 'desktop-local'];
+const VALID_PLATFORMS: readonly ScaffoldPlatforms[] = ['all', 'desktop', 'mobile'];
 
 const EXCLUDED_SEGMENTS = new Set([
 	'.git',
@@ -143,6 +147,7 @@ Options:
   --target <web|native|both|desktop-local>   Components to scaffold (prompted interactively if omitted)
   --variant <light|standard>                 Web architecture variant (required for web/both; disallowed for desktop-local)
   --cloud <gcp|aws|azure>                    Target cloud provider (default: gcp; disallowed for desktop-local)
+  --platforms <all|desktop|mobile>           Native shell platforms for native/both (default: all)
   --name <slug>                              Optional app slug (3-18 lowercase alphanumeric/hyphen chars, e.g. my-app)
   --dir <path>                               Destination directory (default: current working directory)
   --keep-api                                 With --variant=light, keep apps/api/ and proto/ (disallowed for desktop-local)
@@ -160,6 +165,7 @@ Examples:
   bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --cloud=aws --name=my-app --with-ci --yes
   bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --cloud=azure --name=my-app --with-ci --yes
   bunx github:theta-mynd/agent-ready-app-template --target=native --name=my-app --yes
+  bunx github:theta-mynd/agent-ready-app-template --target=native --platforms=desktop --name=my-app --with-ci --yes
   bunx github:theta-mynd/agent-ready-app-template --target=both --variant=standard --cloud=azure --name=my-saas --with-ci --yes
 `;
 
@@ -203,6 +209,10 @@ export function parseScaffoldArgs(argv: string[]): ParsedScaffoldArgs {
 			parsed.cloud = arg.slice('--cloud='.length);
 		} else if (arg === '--cloud') {
 			parsed.cloud = argv[++i];
+		} else if (arg.startsWith('--platforms=')) {
+			parsed.platforms = arg.slice('--platforms='.length);
+		} else if (arg === '--platforms') {
+			parsed.platforms = argv[++i];
 		} else if (arg.startsWith('--name=')) {
 			parsed.name = arg.slice('--name='.length);
 		} else if (arg === '--name') {
@@ -229,16 +239,35 @@ export function validateTarget(target: string | undefined): ScaffoldTarget {
 	);
 }
 
+export function validatePlatforms(platforms: string | undefined): ScaffoldPlatforms {
+	const normalized = (platforms ?? 'all').trim().toLowerCase();
+	if ((VALID_PLATFORMS as readonly string[]).includes(normalized)) {
+		return normalized as ScaffoldPlatforms;
+	}
+	throw new Error(
+		`Invalid --platforms "${platforms}". Expected "all", "desktop", or "mobile".`
+	);
+}
+
 export function assertValidScaffoldFlagCombination(
 	target: ScaffoldTarget,
-	flags: { cloud?: string; variant?: string; keepApi?: boolean }
+	flags: { cloud?: string; variant?: string; platforms?: string; keepApi?: boolean }
 ): void {
+	if (target === 'web') {
+		if (flags.platforms !== undefined) {
+			throw new Error(
+				'--platforms can only be used with --target=native or --target=both.'
+			);
+		}
+		return;
+	}
 	if (target !== 'desktop-local') {
 		return;
 	}
 	const invalid: string[] = [];
 	if (flags.cloud !== undefined) invalid.push('--cloud');
 	if (flags.variant !== undefined) invalid.push('--variant');
+	if (flags.platforms !== undefined) invalid.push('--platforms');
 	if (flags.keepApi) invalid.push('--keep-api');
 	if (invalid.length > 0) {
 		throw new Error(
@@ -416,7 +445,13 @@ function getSelectedOutputEntries(options: ScaffoldOptions): string[] {
 			entries.add('.github/workflows/desktop-local-ci.yml');
 		}
 		if (options.target === 'native' || options.target === 'both') {
-			entries.add('.github/workflows/native-desktop-ci.yml');
+			const platforms = validatePlatforms(options.platforms);
+			if (platforms !== 'mobile') {
+				entries.add('.github/workflows/native-desktop-ci.yml');
+			}
+			if (platforms !== 'desktop') {
+				entries.add('.github/workflows/native-mobile-ci.yml');
+			}
 		}
 		if (options.target === 'web' || options.target === 'both') {
 			entries.add('.github/workflows/web-app-ci.yml');
@@ -982,6 +1017,7 @@ function createPreparedStagingTree(options: ScaffoldOptions): PreparedStagingTre
 				target: 'cloud',
 				variant: options.variant ?? 'light',
 				cloud: options.cloud ?? 'gcp',
+				native: options.target === 'web' ? 'none' : validatePlatforms(options.platforms),
 				name: options.name,
 				keepApi: options.variant === 'light' ? Boolean(options.keepApi) : false,
 				dryRun: false,
@@ -1363,8 +1399,12 @@ export function runScaffold(options: ScaffoldOptions): ScaffoldResult {
 	assertValidScaffoldFlagCombination(options.target, {
 		cloud: options.cloud,
 		variant: options.variant,
+		platforms: options.platforms,
 		keepApi: options.keepApi
 	});
+	if (options.platforms !== undefined) {
+		validatePlatforms(options.platforms);
+	}
 	assertSafeDestination(options.templateRoot, options.destDir);
 	const { stagingDir, warnings } = createPreparedStagingTree(options);
 
@@ -1389,6 +1429,7 @@ async function promptMissingScaffoldOptions(
 	let targetStr = parsed.target;
 	let variantStr = parsed.variant;
 	let cloudStr = parsed.cloud;
+	let platformsStr = parsed.platforms;
 	let nameStr = parsed.name;
 	let keepApi = parsed.keepApi;
 	let withCi = parsed.withCi;
@@ -1399,6 +1440,7 @@ async function promptMissingScaffoldOptions(
 		assertValidScaffoldFlagCombination(validatedTarget, {
 			cloud: cloudStr,
 			variant: variantStr,
+			platforms: platformsStr,
 			keepApi
 		});
 	}
@@ -1453,6 +1495,7 @@ async function promptMissingScaffoldOptions(
 			assertValidScaffoldFlagCombination(validatedTarget, {
 				cloud: cloudStr,
 				variant: variantStr,
+				platforms: platformsStr,
 				keepApi
 			});
 
@@ -1503,6 +1546,25 @@ async function promptMissingScaffoldOptions(
 				variantStr = varAns === '1' ? 'light' : varAns === '2' ? 'standard' : varAns;
 			}
 
+			if ((validatedTarget === 'native' || validatedTarget === 'both') && !platformsStr) {
+				console.log('\n  1) all     - Desktop + Mobile (Android & iOS)');
+				console.log('  2) desktop - Desktop only (prune gen/android, gen/apple, native-mobile-ci.yml)');
+				console.log('  3) mobile  - Mobile only (prune native-desktop-ci.yml)\n');
+				const platAns = (
+					await rl.question('Choose native platforms [all/desktop/mobile] (default: all): ')
+				)
+					.trim()
+					.toLowerCase();
+				platformsStr =
+					platAns === '' || platAns === '1'
+						? 'all'
+						: platAns === '2'
+							? 'desktop'
+							: platAns === '3'
+								? 'mobile'
+								: platAns;
+			}
+
 			if (!nameStr) {
 				const nameAns = (
 					await rl.question(
@@ -1547,6 +1609,7 @@ async function promptMissingScaffoldOptions(
 	assertValidScaffoldFlagCombination(target, {
 		cloud: cloudStr,
 		variant: variantStr,
+		platforms: platformsStr,
 		keepApi
 	});
 	const name = nameStr ? validateAppName(nameStr) : undefined;
@@ -1569,11 +1632,14 @@ async function promptMissingScaffoldOptions(
 	const variant: ArchitectureVariant =
 		target === 'native' ? 'light' : validateVariant(variantStr);
 	const cloud = validateCloud(cloudStr);
+	const platforms =
+		target === 'web' ? undefined : validatePlatforms(platformsStr);
 
 	return {
 		target,
 		variant,
 		cloud,
+		platforms,
 		name,
 		keepApi: target !== 'native' && variant === 'light' ? keepApi : false,
 		withCi,
@@ -1650,6 +1716,10 @@ async function main(): Promise<void> {
 				: `, variant="${options.variant}"`;
 		const cloudLabel =
 			options.target === 'desktop-local' ? '' : `, cloud="${options.cloud ?? 'gcp'}"`;
+		const platformsLabel =
+			options.target === 'native' || options.target === 'both'
+				? `, platforms="${options.platforms ?? 'all'}"`
+				: '';
 		const nameLabel = options.name ? `, name="${options.name}"` : '';
 		const flags = [
 			options.keepApi ? '--keep-api' : '',
@@ -1662,7 +1732,7 @@ async function main(): Promise<void> {
 			.join(' ');
 
 		console.log(
-			`\nScaffold plan: target="${options.target}"${variantLabel}${cloudLabel}${nameLabel}${flags ? ` ${flags}` : ''}`
+			`\nScaffold plan: target="${options.target}"${variantLabel}${cloudLabel}${platformsLabel}${nameLabel}${flags ? ` ${flags}` : ''}`
 		);
 		console.log(`Destination: ${options.destDir}\n`);
 

@@ -552,8 +552,41 @@ mod tests {
         );
 
         let android_dir = manifest_dir.join("gen").join("android").join("app");
+        if !android_dir.exists() {
+            // Desktop-only pruned repositories (`--platforms=desktop` / `--native=desktop`).
+            return;
+        }
+        let identifier = config["identifier"]
+            .as_str()
+            .expect("tauri.conf.json must define a string identifier");
+        let expected_android_id = identifier.replace('-', "_");
         let gradle = std::fs::read_to_string(android_dir.join("build.gradle.kts"))
             .expect("gen/android/app/build.gradle.kts should be readable");
+        assert!(
+            gradle.contains(&format!(r#"namespace = "{expected_android_id}""#)),
+            "build.gradle.kts namespace must match identifier {expected_android_id}"
+        );
+        assert!(
+            gradle.contains(&format!(r#"applicationId = "{expected_android_id}""#)),
+            "build.gradle.kts applicationId must match identifier {expected_android_id}"
+        );
+        let main_activity_path = expected_android_id
+            .split('.')
+            .fold(
+                android_dir.join("src").join("main").join("java"),
+                |p, seg| p.join(seg),
+            )
+            .join("MainActivity.kt");
+        let main_activity = std::fs::read_to_string(&main_activity_path).unwrap_or_else(|err| {
+            panic!(
+                "expected MainActivity.kt at {}: {err}",
+                main_activity_path.display()
+            )
+        });
+        assert!(
+            main_activity.starts_with(&format!("package {expected_android_id}")),
+            "MainActivity.kt must declare package {expected_android_id}"
+        );
         assert!(
             gradle.contains("minSdk = 34"),
             "build.gradle.kts must match minSdkVersion = 34"
@@ -630,9 +663,25 @@ mod tests {
         );
 
         let apple_dir = manifest_dir.join("gen").join("apple");
+        if !apple_dir.exists() {
+            // Desktop-only pruned repositories (`--platforms=desktop` / `--native=desktop`).
+            return;
+        }
+        let pkg_name = env!("CARGO_PKG_NAME");
+        let identifier = config["identifier"]
+            .as_str()
+            .expect("tauri.conf.json must define a string identifier");
 
         let project_yml = std::fs::read_to_string(apple_dir.join("project.yml"))
             .expect("gen/apple/project.yml should be readable");
+        assert!(
+            project_yml.contains(&format!("name: {pkg_name}")),
+            "project.yml name must match Cargo package name {pkg_name}"
+        );
+        assert!(
+            project_yml.contains(&format!("PRODUCT_BUNDLE_IDENTIFIER: {identifier}")),
+            "project.yml PRODUCT_BUNDLE_IDENTIFIER must match identifier {identifier}"
+        );
         assert!(
             project_yml.contains("iOS: 26.0"),
             "project.yml must pin deploymentTarget.iOS to 26.0"
@@ -640,10 +689,14 @@ mod tests {
 
         let pbxproj = std::fs::read_to_string(
             apple_dir
-                .join("agent-ready-app-native.xcodeproj")
+                .join(format!("{pkg_name}.xcodeproj"))
                 .join("project.pbxproj"),
         )
         .expect("project.pbxproj should be readable");
+        assert!(
+            pbxproj.contains(&format!("PRODUCT_BUNDLE_IDENTIFIER = {identifier};")),
+            "project.pbxproj PRODUCT_BUNDLE_IDENTIFIER must match identifier {identifier}"
+        );
         let deployment_targets: Vec<&str> = pbxproj
             .lines()
             .map(str::trim)
@@ -663,13 +716,19 @@ mod tests {
         let podfile = std::fs::read_to_string(apple_dir.join("Podfile"))
             .expect("gen/apple/Podfile should be readable");
         assert!(
+            podfile.contains(&format!("target '{pkg_name}_iOS' do")),
+            "Podfile must declare target '{pkg_name}_iOS'"
+        );
+        assert!(
             podfile.contains("platform :ios, '26.0'"),
             "Podfile must pin platform :ios, '26.0'"
         );
 
-        let ios_dir = apple_dir.join("agent-ready-app-native_iOS");
-        let info_plist = std::fs::read_to_string(ios_dir.join("Info.plist"))
-            .expect("gen/apple/agent-ready-app-native_iOS/Info.plist should be readable");
+        let ios_dir = apple_dir.join(format!("{pkg_name}_iOS"));
+        let info_plist =
+            std::fs::read_to_string(ios_dir.join("Info.plist")).unwrap_or_else(|err| {
+                panic!("gen/apple/{pkg_name}_iOS/Info.plist should be readable: {err}")
+            });
         assert!(
             info_plist.contains("<key>CFBundleURLTypes</key>"),
             "Info.plist must declare CFBundleURLTypes for deep-link callbacks"
@@ -731,7 +790,7 @@ mod tests {
         );
 
         let entitlements =
-            std::fs::read_to_string(ios_dir.join("agent-ready-app-native_iOS.entitlements"))
+            std::fs::read_to_string(ios_dir.join(format!("{pkg_name}_iOS.entitlements")))
                 .expect("iOS entitlements file should be readable");
         assert!(
             !entitlements.contains("com.apple.developer.associated-domains"),
