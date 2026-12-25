@@ -64,6 +64,9 @@ Options:
                    Each group uses Playwright --shard=<i>/<n>, its own PostgreSQL database,
                    its own Rust API process/port, its own web server port, and its own
                    outputDir/blob report, then merges and verifies test-reports/e2e.json.
+                   The temporary databases are always migrated, also with --no-migrate.
+                   Cannot be combined with Playwright's --shard, --reporter, --output,
+                   or --last-failed.
   -h, --help       Show this help message and exit 0
 
 Any other arguments (or everything after \`--\`) are forwarded to \`playwright test\`.
@@ -156,15 +159,18 @@ export function parseParallel(raw: string | undefined, source = '--parallel'): n
 }
 
 /**
- * Returns true when Playwright arguments already include `--shard` / `--shard=...`.
+ * Playwright options the parallel runner sets itself for every group. A forwarded copy would override
+ * them (no blob report, one shared output directory) or select different tests than `--list` reported.
  */
-export function hasPlaywrightShardArg(args: readonly string[]): boolean {
-	for (const arg of args) {
-		if (arg === '--shard' || arg.startsWith('--shard=')) {
-			return true;
-		}
-	}
-	return false;
+const PARALLEL_RESERVED_PLAYWRIGHT_OPTIONS = ['--shard', '--reporter', '--output', '--last-failed'];
+
+/**
+ * Returns the forwarded Playwright options that cannot be combined with `--parallel`.
+ */
+export function findParallelConflictArgs(args: readonly string[]): string[] {
+	return PARALLEL_RESERVED_PLAYWRIGHT_OPTIONS.filter((option) =>
+		args.some((arg) => arg === option || arg.startsWith(`${option}=`))
+	);
 }
 
 /**
@@ -648,17 +654,17 @@ export async function allocateParallelPorts(options: {
 	return { apiPorts, e2ePorts };
 }
 
-function resolvePlaywrightCommand(webDir: string): string[] {
-	const localCli = join(webDir, 'node_modules/@playwright/test/cli.js');
-	if (process.platform === 'win32' && existsSync(localCli)) {
-		return [process.execPath, localCli];
-	}
-	const localBin = join(
-		webDir,
-		'node_modules/.bin',
-		process.platform === 'win32' ? 'playwright.cmd' : 'playwright'
-	);
-	if (existsSync(localBin)) {
+/**
+ * Uses the installed Playwright binary directly, so signals reach Playwright itself. Windows keeps
+ * `bunx`, which runs Playwright on Node.js; starting `cli.js` with this script's own executable would
+ * run it on Bun.
+ */
+export function resolvePlaywrightCommand(
+	webDir: string,
+	platform: NodeJS.Platform = process.platform
+): string[] {
+	const localBin = join(webDir, 'node_modules/.bin/playwright');
+	if (platform !== 'win32' && existsSync(localBin)) {
 		return [localBin];
 	}
 	return ['bunx', 'playwright'];
@@ -1178,7 +1184,11 @@ function checkCommandAvailable(
 	}
 }
 
-async function stopChildProcess(child: ChildProcess, timeoutMs: number): Promise<void> {
+async function stopChildProcess(
+	child: ChildProcess,
+	timeoutMs: number,
+	signal: NodeJS.Signals = 'SIGTERM'
+): Promise<void> {
 	if (child.exitCode !== null || child.signalCode !== null) {
 		return;
 	}
@@ -1193,7 +1203,7 @@ async function stopChildProcess(child: ChildProcess, timeoutMs: number): Promise
 		};
 		child.once('exit', done);
 		try {
-			child.kill('SIGTERM');
+			child.kill(signal);
 		} catch {
 			done();
 			return;
@@ -1247,9 +1257,11 @@ export async function runStandardE2e(
 	// 1. Prerequisites & configuration
 	assertStandardScaffoldExists(repoRoot);
 	const config = resolveStandardE2eConfig({ repoRoot, env: baseEnv });
-	if (options.parallel > 1 && hasPlaywrightShardArg(options.playwrightArgs)) {
+	const conflictArgs = options.parallel > 1 ? findParallelConflictArgs(options.playwrightArgs) : [];
+	if (conflictArgs.length > 0) {
 		throw new PrerequisiteError(
-			'--parallel manages Playwright --shard automatically; remove --shard from the forwarded Playwright arguments.'
+			`--parallel cannot be combined with ${conflictArgs.join(', ')}; ` +
+				'remove it from the forwarded Playwright arguments or run without --parallel.'
 		);
 	}
 
@@ -1271,21 +1283,19 @@ export async function runStandardE2e(
 		(detail) => `Failed to invoke \`cargo --version\`.${detail ? `\n${detail}` : ''}`
 	);
 
-	if (options.parallel === 1) {
-		await assertPortAvailable(
-			config.apiPort,
-			'the Rust API (127.0.0.1)',
-			'API_PORT=<port> (or PORT=<port>)'
-		);
-		await assertPortAvailable(
-			config.e2ePort,
-			'the Playwright web server (localhost)',
-			'E2E_PORT=<port>',
-			{
-				checkIpv6Loopback: true
-			}
-		);
-	}
+	await assertPortAvailable(
+		config.apiPort,
+		'the Rust API (127.0.0.1)',
+		'API_PORT=<port> (or PORT=<port>)'
+	);
+	await assertPortAvailable(
+		config.e2ePort,
+		'the Playwright web server (localhost)',
+		'E2E_PORT=<port>',
+		{
+			checkIpv6Loopback: true
+		}
+	);
 
 	const composeBaseArgs = resolveComposeBaseArgs(repoRoot);
 	const composeEnv = toStringEnv({
@@ -1295,6 +1305,7 @@ export async function runStandardE2e(
 	const playwrightCmd = resolvePlaywrightCommand(webDir);
 
 	let activeForegroundChild: ChildProcess | null = null;
+	// Playwright processes (serial run or shards), tracked apart from other steps for `onSignal`.
 	const activePlaywrightProcs = new Set<ChildProcess>();
 	const apiProcs: ChildProcess[] = [];
 	const apiLogEntries: Array<{ label?: string; path: string }> = [];
@@ -1352,7 +1363,8 @@ export async function runStandardE2e(
 				if (activeForegroundChild === child) activeForegroundChild = null;
 				rejectPromise(error);
 			});
-			child.once('exit', (code, signal) => {
+			// `close`, not `exit`: the pipes can still hold output when the process exits.
+			child.once('close', (code, signal) => {
 				if (activeForegroundChild === child) activeForegroundChild = null;
 				resolvePromise({
 					code,
@@ -1360,6 +1372,27 @@ export async function runStandardE2e(
 					stdout: Buffer.concat(stdoutChunks).toString('utf8'),
 					stderr: Buffer.concat(stderrChunks).toString('utf8')
 				});
+			});
+		});
+
+	const runPlaywright = (
+		args: string[],
+		env: Record<string, string>
+	): Promise<{ code: number | null; signal: NodeJS.Signals | null }> =>
+		new Promise((resolvePromise, rejectPromise) => {
+			const child = spawn(playwrightCmd[0], [...playwrightCmd.slice(1), ...args], {
+				cwd: webDir,
+				env,
+				stdio: 'inherit'
+			});
+			activePlaywrightProcs.add(child);
+			child.once('error', (error) => {
+				activePlaywrightProcs.delete(child);
+				rejectPromise(error);
+			});
+			child.once('exit', (code, signal) => {
+				activePlaywrightProcs.delete(child);
+				resolvePromise({ code, signal });
 			});
 		});
 
@@ -1416,10 +1449,12 @@ export async function runStandardE2e(
 				// Already exited
 			}
 		}
+		// Playwright stops the web server it started on SIGINT only; SIGTERM would leave `bun ./build`
+		// running on the E2E port.
 		for (const child of activePlaywrightProcs) {
 			if (child.exitCode === null) {
 				try {
-					child.kill(signal);
+					child.kill('SIGINT');
 				} catch {
 					// Already exited
 				}
@@ -1439,7 +1474,9 @@ export async function runStandardE2e(
 		if (activeForegroundChild && activeForegroundChild.exitCode === null) {
 			await stopChildProcess(activeForegroundChild, 2_000);
 		}
-		await Promise.all([...activePlaywrightProcs].map((child) => stopChildProcess(child, 2_000)));
+		await Promise.all(
+			[...activePlaywrightProcs].map((child) => stopChildProcess(child, 5_000, 'SIGINT'))
+		);
 		activePlaywrightProcs.clear();
 		await Promise.all(apiProcs.map((proc) => stopChildProcess(proc, API_SHUTDOWN_TIMEOUT_MS)));
 		apiProcs.length = 0;
@@ -1476,20 +1513,6 @@ export async function runStandardE2e(
 	};
 
 	const runSerialExecution = async (apiBinPath: string): Promise<number> => {
-		await assertPortAvailable(
-			config.apiPort,
-			'the Rust API (127.0.0.1)',
-			'API_PORT=<port> (or PORT=<port>)'
-		);
-		await assertPortAvailable(
-			config.e2ePort,
-			'the Playwright web server (localhost)',
-			'E2E_PORT=<port>',
-			{
-				checkIpv6Loopback: true
-			}
-		);
-
 		if (!options.noMigrate) {
 			console.log('[test:e2e:standard] Running Rust API database migrations (`--migrate-only`)...');
 			const migrateEnv = toStringEnv({
@@ -1514,9 +1537,8 @@ export async function runStandardE2e(
 		console.log(
 			`[test:e2e:standard] Running Playwright E2E suite (web http://localhost:${config.e2ePort}, api ${config.apiBaseUrl})...`
 		);
-		const pwRes = await runStep(
-			[...playwrightCmd, 'test', ...options.playwrightArgs],
-			webDir,
+		const pwRes = await runPlaywright(
+			['test', ...options.playwrightArgs],
 			buildPlaywrightEnv(baseEnv, config)
 		);
 
@@ -1640,52 +1662,44 @@ export async function runStandardE2e(
 			return await runSerialExecution(apiBinPath);
 		}
 
-		// 6. Parallel mode: discover expected test inventory via `playwright test --list --reporter=json`
+		// 6. Parallel mode: delete the stale E2E JSON report first, so no failure below can leave one that
+		// looks complete, then discover the expected tests via `playwright test --list --reporter=json`.
+		// The list goes to a file because spec and config modules may print to stdout while loading.
+		rmSync(e2eReportPath, { force: true });
+		parallelTmpDir = mkdtempSync(join(tmpdir(), 'standard-e2e-parallel-'));
+		const listReportPath = join(parallelTmpDir, 'list.json');
 		console.log('[test:e2e:standard] Listing Playwright tests for parallel verification...');
 		const listRes = await runCaptured(
 			[...playwrightCmd, 'test', '--list', '--reporter=json', ...options.playwrightArgs],
 			webDir,
-			buildPlaywrightEnv(baseEnv, config)
+			{ ...buildPlaywrightEnv(baseEnv, config), PLAYWRIGHT_JSON_OUTPUT_NAME: listReportPath }
 		);
 		if (receivedSignal) {
 			runFailed = true;
 			return receivedSignal === 'SIGINT' ? 130 : 143;
 		}
-		if (listRes.code !== 0) {
+		let expectedReport: PlaywrightJsonReport | undefined;
+		try {
+			expectedReport = JSON.parse(readFileSync(listReportPath, 'utf8')) as PlaywrightJsonReport;
+		} catch {
+			// Playwright failed before writing the list; its output is printed below.
+		}
+		const listErrors = (expectedReport?.errors ?? []).map(
+			(entry) => entry.message ?? 'unknown error'
+		);
+		if (listRes.code !== 0 || !expectedReport || listErrors.length > 0) {
 			runFailed = true;
-			rmSync(e2eReportPath, { force: true });
-			if (listRes.stderr.trim()) {
-				console.error(listRes.stderr.trim());
+			const details = listErrors.length > 0 ? listErrors : [listRes.stdout, listRes.stderr];
+			for (const detail of details) {
+				if (detail.trim()) console.error(detail.trim());
 			}
 			throw new Error(
 				`Playwright --list failed (exit ${listRes.code ?? listRes.signal}); cannot plan parallel shards.`
 			);
 		}
-		let expectedReport: PlaywrightJsonReport;
-		try {
-			expectedReport = JSON.parse(listRes.stdout) as PlaywrightJsonReport;
-		} catch (error) {
-			runFailed = true;
-			rmSync(e2eReportPath, { force: true });
-			throw new Error(
-				`Failed to parse Playwright --list JSON output: ${
-					error instanceof Error ? error.message : String(error)
-				}`
-			);
-		}
-		if (Array.isArray(expectedReport.errors) && expectedReport.errors.length > 0) {
-			runFailed = true;
-			rmSync(e2eReportPath, { force: true });
-			throw new Error(
-				`Playwright --list reported error(s): ${expectedReport.errors
-					.map((entry) => entry.message ?? 'unknown error')
-					.join('; ')}`
-			);
-		}
 		const expectedInventory = extractPlaywrightTestInventory(expectedReport);
 		if (expectedInventory.total === 0 || expectedInventory.specFiles.size === 0) {
 			runFailed = true;
-			rmSync(e2eReportPath, { force: true });
 			throw new Error('Playwright --list found 0 tests; check any forwarded filter arguments.');
 		}
 
@@ -1710,13 +1724,14 @@ export async function runStandardE2e(
 			reservedPorts: [config.postgresPort]
 		});
 
-		parallelTmpDir = mkdtempSync(join(tmpdir(), 'standard-e2e-parallel-'));
 		const blobsRoot = join(parallelTmpDir, 'blobs');
-		const mergedBlobDir = join(blobsRoot, 'merged');
-		const resultsRoot = join(parallelTmpDir, 'results');
 		const logsRoot = join(parallelTmpDir, 'logs');
+		// Traces and error contexts stay in the serial run's output directory after exit. Merging extracts
+		// attachments into `mergedBlobDir`, and the merged e2e.json refers to them by path.
+		const resultsRoot = join(webDir, '.svelte-kit/test-results');
+		const mergedBlobDir = join(resultsRoot, 'merged');
+		rmSync(resultsRoot, { recursive: true, force: true });
 		mkdirSync(mergedBlobDir, { recursive: true });
-		mkdirSync(resultsRoot, { recursive: true });
 		mkdirSync(logsRoot, { recursive: true });
 
 		const baseDbName = parseDatabaseName(config.migratorDatabaseUrl);
@@ -1793,7 +1808,10 @@ export async function runStandardE2e(
 		if (failedMigrationIdx >= 0) {
 			runFailed = true;
 			const failedRes = migrateResults[failedMigrationIdx];
-			if (failedRes.stderr.trim()) console.error(failedRes.stderr.trim());
+			// The API logs the reason to stdout; a panic goes to stderr.
+			for (const output of [failedRes.stdout, failedRes.stderr]) {
+				if (output.trim()) console.error(output.trim());
+			}
 			throw new Error(
 				`Rust API migrations failed for ${shards[failedMigrationIdx].label} (exit ${
 					failedRes.code ?? failedRes.signal
@@ -1806,48 +1824,21 @@ export async function runStandardE2e(
 			shards.map((shard) => startApiProcess(apiBinPath, shard.config, shard.logPath, shard.label))
 		);
 
-		// 10. Delete stale E2E JSON report before running parallel shards
-		rmSync(e2eReportPath, { force: true });
-
+		// 10. Run every shard in parallel
 		console.log(
 			`[test:e2e:standard] Running ${effectiveParallel} parallel Playwright shard(s) for ${expectedInventory.total} test(s)...`
 		);
 		const shardResults = await Promise.all(
-			shards.map(
-				(shard) =>
-					new Promise<{
-						shard: ShardPlan;
-						code: number | null;
-						signal: NodeJS.Signals | null;
-					}>((resolvePromise, rejectPromise) => {
-						const child = spawn(
-							playwrightCmd[0],
-							[
-								...playwrightCmd.slice(1),
-								'test',
-								`--shard=${shard.index}/${effectiveParallel}`,
-								...options.playwrightArgs
-							],
-							{
-								cwd: webDir,
-								env: buildPlaywrightEnv(baseEnv, shard.config, {
-									outputDir: shard.outputDir,
-									blobReportDir: shard.blobDir
-								}),
-								stdio: 'inherit'
-							}
-						);
-						activePlaywrightProcs.add(child);
-						child.once('error', (error) => {
-							activePlaywrightProcs.delete(child);
-							rejectPromise(error);
-						});
-						child.once('exit', (code, signal) => {
-							activePlaywrightProcs.delete(child);
-							resolvePromise({ shard, code, signal });
-						});
+			shards.map(async (shard) => ({
+				shard,
+				...(await runPlaywright(
+					['test', `--shard=${shard.index}/${effectiveParallel}`, ...options.playwrightArgs],
+					buildPlaywrightEnv(baseEnv, shard.config, {
+						outputDir: shard.outputDir,
+						blobReportDir: shard.blobDir
 					})
-			)
+				))
+			}))
 		);
 
 		if (receivedSignal) {
@@ -1893,7 +1884,10 @@ export async function runStandardE2e(
 			webDir,
 			mergeEnv
 		);
-		if (mergeRes.code !== 0) {
+		for (const file of readdirSync(mergedBlobDir)) {
+			if (file.endsWith('.zip')) rmSync(join(mergedBlobDir, file), { force: true });
+		}
+		if (mergeRes.code !== 0 || receivedSignal) {
 			runFailed = true;
 			rmSync(e2eReportPath, { force: true });
 			throw new Error(

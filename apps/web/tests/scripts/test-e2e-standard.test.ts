@@ -17,7 +17,7 @@ import {
 	EXIT_OK,
 	EXIT_PREREQUISITE,
 	extractPlaywrightTestInventory,
-	hasPlaywrightShardArg,
+	findParallelConflictArgs,
 	isPortAvailable,
 	makeShardDatabaseName,
 	PrerequisiteError,
@@ -29,6 +29,7 @@ import {
 	parseStandardE2eArgs,
 	readEnvFileValue,
 	resolveComposeBaseArgs,
+	resolvePlaywrightCommand,
 	resolveStandardE2eConfig,
 	runStandardE2e,
 	verifyParallelMergedReport,
@@ -111,10 +112,17 @@ describe('parseStandardE2eArgs', () => {
 		expect(parseParallel('2')).toBe(2);
 	});
 
-	it('detects user-supplied --shard arguments', () => {
-		expect(hasPlaywrightShardArg(['--shard=1/2'])).toBe(true);
-		expect(hasPlaywrightShardArg(['e2e/standard.spec.ts', '--shard', '2/3'])).toBe(true);
-		expect(hasPlaywrightShardArg(['e2e/standard.spec.ts', '--grep', 'shard'])).toBe(false);
+	it('detects forwarded Playwright options that --parallel sets itself', () => {
+		expect(findParallelConflictArgs(['--shard=1/2'])).toEqual(['--shard']);
+		expect(findParallelConflictArgs(['e2e/standard.spec.ts', '--shard', '2/3'])).toEqual([
+			'--shard'
+		]);
+		expect(findParallelConflictArgs(['--output=out', '--reporter', 'line'])).toEqual([
+			'--reporter',
+			'--output'
+		]);
+		expect(findParallelConflictArgs(['--last-failed'])).toEqual(['--last-failed']);
+		expect(findParallelConflictArgs(['e2e/standard.spec.ts', '--grep', 'shard'])).toEqual([]);
 	});
 
 	it('forwards unknown arguments and everything after `--` to Playwright', () => {
@@ -398,6 +406,18 @@ describe('parallel shard database helpers', () => {
 				appRole: 'app_user'
 			})
 		).toThrow(PrerequisiteError);
+	});
+});
+
+describe('resolvePlaywrightCommand', () => {
+	it('runs the installed binary, and keeps bunx on Windows or when it is missing', () => {
+		const webDir = createTempDir();
+		expect(resolvePlaywrightCommand(webDir, 'linux')).toEqual(['bunx', 'playwright']);
+		const localBin = join(webDir, 'node_modules/.bin/playwright');
+		mkdirSync(join(webDir, 'node_modules/.bin'), { recursive: true });
+		writeFileSync(localBin, '', 'utf8');
+		expect(resolvePlaywrightCommand(webDir, 'linux')).toEqual([localBin]);
+		expect(resolvePlaywrightCommand(webDir, 'win32')).toEqual(['bunx', 'playwright']);
 	});
 });
 
@@ -915,19 +935,21 @@ describe('runStandardE2e', () => {
 		});
 	});
 
-	it('throws PrerequisiteError when --parallel > 1 is combined with --shard', async () => {
-		const repoRoot = createTempDir();
-		mkdirSync(join(repoRoot, 'apps/api'), { recursive: true });
-		mkdirSync(join(repoRoot, 'apps/web/src/lib/server/standard'), { recursive: true });
-		writeFileSync(join(repoRoot, 'apps/api/Cargo.toml'), '[package]\nname = "api"\n', 'utf8');
+	it.each(['--shard=1/2', '--reporter=line', '--output=out', '--last-failed'])(
+		'throws PrerequisiteError when --parallel > 1 is combined with %s',
+		async (arg) => {
+			const repoRoot = createTempDir();
+			mkdirSync(join(repoRoot, 'apps/api'), { recursive: true });
+			mkdirSync(join(repoRoot, 'apps/web/src/lib/server/standard'), { recursive: true });
+			writeFileSync(join(repoRoot, 'apps/api/Cargo.toml'), '[package]\nname = "api"\n', 'utf8');
 
-		await expect(
-			runStandardE2e(parseStandardE2eArgs(['--no-db', '--parallel', '2', '--shard=1/2']), {
-				repoRoot
-			})
-		).rejects.toMatchObject({
-			name: 'PrerequisiteError',
-			exitCode: EXIT_PREREQUISITE
-		});
-	});
+			await expect(
+				runStandardE2e(parseStandardE2eArgs(['--no-db', '--parallel', '2', arg]), { repoRoot })
+			).rejects.toMatchObject({
+				name: 'PrerequisiteError',
+				exitCode: EXIT_PREREQUISITE,
+				message: expect.stringContaining('--parallel cannot be combined with')
+			});
+		}
+	);
 });
