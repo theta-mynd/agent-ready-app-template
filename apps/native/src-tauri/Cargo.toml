@@ -1,6 +1,6 @@
 [package]
 name = "agent-ready-app-native"
-version = "0.10.7"
+version = "0.11.0"
 description = "Tauri v2 native shell (desktop and mobile) for agent-ready-app"
 authors = ["theta-mynd"]
 edition = "2021"
