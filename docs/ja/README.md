@@ -4,7 +4,7 @@
 
 **AI コーディングエージェントがそのまま開発を始められる** Google Cloud / AWS / Microsoft Azure 対応 Web・デスクトップ & モバイルアプリテンプレートです（**Svelte 5 + SvelteKit 3 + Tauri v2** ベース、`apps/native/` でデスクトップ + Android/iOS 対応、スタンドアロン `apps/desktop-local/` 同梱、**Light** 月額 $10 未満 / **Standard** Rust Connect RPC + PostgreSQL 18 RLS の 2 構成に対応）。毎回のアーキテクチャ設計や試行錯誤によるトークン消費を抑え、ビジネスロジックとカスタマイズに集中できます。
 
-> **ステータス:** **GCP**（Light / Standard）・**AWS**（Light / Standard）・**Microsoft Azure**（Light: Container Apps Consumption + Cosmos DB Serverless + Entra ID、Standard: VNet 統合 Container Apps + 内部 Rust API + PostgreSQL 18 Flexible Server RLS）の全 6 クラウド構成、**統合ネイティブシェル**（`apps/native/`: Windows/macOS/Linux + Android API 34+ & iOS 26.0+）、および **ローカル完結デスクトップ**（`apps/desktop-local/`、クラウド非依存 Tauri v2 + SQLite）がアプリ・IaC・CI/CD・CLI（`--cloud=gcp|aws|azure`、`--platforms=all|desktop|mobile`、`--native=all|desktop|mobile|none`、`--target=desktop-local`）まで実装済み・検証済みです。既存リポジトリへの `bunx` 配置と新規リポジトリ向けの `bun run init` の両方に対応しています。変更履歴は [CHANGELOG.md](../../CHANGELOG.md) を参照してください。
+> **ステータス:** **GCP**（Light / Standard）・**AWS**（Light / Standard）・**Microsoft Azure**（Light: Container Apps Consumption + Cosmos DB Serverless + Entra ID、Standard: VNet 統合 Container Apps + 内部 Rust API + PostgreSQL 18 Flexible Server RLS）の全 6 クラウド構成、**統合ネイティブシェル**（`apps/native/`: Windows/macOS/Linux + Android API 34+ & iOS 26.0+）、および **ローカル完結デスクトップ**（`apps/desktop-local/`、クラウド非依存 Tauri v2 + SQLite）がアプリ・IaC・CI/CD・CLI（`--cloud=gcp|aws|azure`、`--platforms=all|desktop|mobile`、`--native=all|desktop|mobile|none`、`--target=desktop-local`）まで実装済み・検証済みです。ただし iOS ビルドの検証は現時点でローカルの Simulator のみです（CI ジョブはまだ成功していません。[#405](https://github.com/theta-mynd/agent-ready-app-template/issues/405) を参照）。既存リポジトリへの `bunx` 配置と新規リポジトリ向けの `bun run init` の両方に対応しています。変更履歴は [CHANGELOG.md](../../CHANGELOG.md) を参照してください。
 
 ---
 
@@ -74,10 +74,10 @@ bunx github:theta-mynd/agent-ready-app-template --target=web --variant=light --c
 # クラウド接続型 Tauri v2 ネイティブシェル（デスクトップ + Android/iOS）のみ配置
 bunx github:theta-mynd/agent-ready-app-template --target=native --name=my-app --yes
 
-# デスクトップ専用ネイティブシェルを配置（gen/android/, gen/apple/, native-mobile-ci.yml を剪定）
+# デスクトップ専用ネイティブシェルを配置（gen/android/, gen/apple/, native-mobile-ci.yml を除外）
 bunx github:theta-mynd/agent-ready-app-template --target=native --platforms=desktop --name=my-app --with-ci --yes
 
-# モバイル専用ネイティブシェルを配置（gen/android/, gen/apple/, native-mobile-ci.yml を残し native-desktop-ci.yml を剪定）
+# モバイル専用ネイティブシェルを配置（gen/android/, gen/apple/, native-mobile-ci.yml を残し native-desktop-ci.yml を除外）
 bunx github:theta-mynd/agent-ready-app-template --target=native --platforms=mobile --name=my-app --with-ci --yes
 
 # クラウド非依存のローカル完結 Tauri デスクトップアプリ（apps/desktop-local/ + SQLite。クラウド関連ファイルなし）を配置
@@ -89,7 +89,7 @@ bunx github:theta-mynd/agent-ready-app-template --target=both --variant=standard
 
 既存リポジトリ向けの主な挙動：
 - **`infra/` 直下へ必要構成のみ展開（`desktop-local` はクラウド関連ファイル 0 件）:** クラウドターゲットでは選択したクラウド・構成（例: `gcp/light`、`aws/standard`、`azure/light`）だけが `infra/` 直下に配置されます。`--target=desktop-local` は `apps/desktop-local/` のみを配置（`infra/`・ルート `compose.yaml`・`docker/`・`proto/` は生成せず、`--cloud` / `--variant` / `--keep-api` との併用は即時エラー）、`--name` から衝突しない `-local` 識別子を生成し、既存のクラウド構成リポジトリにも追加共存できます（`.github/dependabot.yml` も自動マージ）。
-- **プラットフォーム剪定（`--platforms`）:** `--target=native` または `--target=both` では `--platforms <all|desktop|mobile>`（既定: `all`）を指定できます。`desktop` は `gen/android/`・`gen/apple/`・`tauri.{android,ios}.conf.json`・`native-mobile-ci.yml` を除外し、`mobile` は `native-desktop-ci.yml` を除外します（mobile-only 時の CI 制約は [`apps/native/README.md`](../../apps/native/README.md) を参照）。`--target=web` / `--target=desktop-local` との併用はエラーになります。
+- **プラットフォームの選択（`--platforms`）:** `--target=native` または `--target=both` では `--platforms <all|desktop|mobile>`（既定: `all`）を指定できます。`desktop` は `gen/android/`・`gen/apple/`・`native-mobile-ci.yml` を除外し、`mobile` は `native-desktop-ci.yml` を除外します（mobile-only 時の CI 制約は [`apps/native/README.md`](../../apps/native/README.md) を参照）。`--target=web` / `--target=desktop-local` との併用はエラーになります。
 - **アプリごとの `.gitignore`:** `apps/web/`・`apps/api/`・`apps/native/`・`apps/desktop-local/`・`infra/` はそれぞれ専用の `.gitignore`（依存パッケージ・ビルド成果物・生成コード・`.env*`）を持つため、既存のルート `.gitignore` は変更されません。
 - **安全な衝突ハンドリング:** `compose.yaml` などの既存ファイルがある場合はデフォルトで上書きせずスキップし一覧表示します（上書きしたい場合のみ `--force` を指定）。
 - **上流フィードバック用スキルを必須配置:** `arat-feedback` Agent Skill（`.agents/skills/arat-feedback/SKILL.md`）を配置し、Claude Code 用に `.claude/skills/arat-feedback` からリンクします（web および `desktop-local` ターゲットでは、同梱の Svelte スキルへの `apps/<app>/.claude/skills/<name>` のリンクも作成。シンボリックリンクを作成できない環境ではディレクトリをコピー）。あわせて `AGENTS.md` にマネージドエリアを追記・更新します（既存の `AGENTS.md` 内容は保持）。テンプレート由来の不具合・表記ミス発見時に、ユーザー承認のもと機密除外して上流 Issue を報告できます。
