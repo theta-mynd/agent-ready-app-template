@@ -22,6 +22,7 @@ import {
 export type InitTarget = 'cloud' | 'desktop-local';
 export type ArchitectureVariant = 'light' | 'standard';
 export type CloudProvider = 'gcp' | 'aws' | 'azure';
+export type NativePlatforms = 'all' | 'desktop' | 'mobile' | 'none';
 
 export interface WebLockfileCommandResult {
 	exitCode: number | null;
@@ -48,6 +49,7 @@ export interface InitOptions {
 	target?: InitTarget;
 	variant?: ArchitectureVariant;
 	cloud?: CloudProvider;
+	native?: NativePlatforms;
 	name?: string;
 	keepApi?: boolean;
 	dryRun: boolean;
@@ -65,6 +67,7 @@ export interface ParsedCliArgs {
 	target?: string;
 	variant?: string;
 	cloud?: string;
+	native?: string;
 	name?: string;
 	keepApi: boolean;
 	dryRun: boolean;
@@ -83,6 +86,7 @@ export interface PlannedAction {
 const APP_NAME_PATTERN = /^[a-z][a-z0-9-]{2,17}$/;
 const SUPPORTED_TARGETS: readonly InitTarget[] = ['cloud', 'desktop-local'];
 const SUPPORTED_CLOUDS: readonly CloudProvider[] = ['gcp', 'aws', 'azure'];
+const SUPPORTED_NATIVE_PLATFORMS: readonly NativePlatforms[] = ['all', 'desktop', 'mobile', 'none'];
 
 const HELP_TEXT = `Usage: bun run init -- [options]
 
@@ -90,15 +94,16 @@ Initialize this repository from agent-ready-app-template into a focused Cloud (L
 or standalone Desktop Local project.
 
 Options:
-  --target <cloud|desktop-local>  Target application shape (default: cloud)
-  --variant <light|standard>      Target architecture variant for --target=cloud (prompted if omitted)
-  --cloud <gcp|aws|azure>         Target cloud provider for --target=cloud (default: gcp)
-  --name <slug>                   Optional app slug (3-18 lowercase alphanumeric/hyphen chars, e.g. my-app)
-  --keep-api                      With --variant=light, keep apps/api/ and proto/ as reference examples
-  --dry-run                       Preview planned file changes without modifying anything
-  -y, --yes                       Skip interactive confirmation prompt
-  --root <path>                   Override repository root directory (primarily for testing)
-  -h, --help                      Show this help message
+  --target <cloud|desktop-local>        Target application shape (default: cloud)
+  --variant <light|standard>            Target architecture variant for --target=cloud (prompted if omitted)
+  --cloud <gcp|aws|azure>               Target cloud provider for --target=cloud (default: gcp)
+  --native <all|desktop|mobile|none>    Native shell platforms for --target=cloud (default: all)
+  --name <slug>                         Optional app slug (3-18 lowercase alphanumeric/hyphen chars, e.g. my-app)
+  --keep-api                            With --variant=light, keep apps/api/ and proto/ as reference examples
+  --dry-run                             Preview planned file changes without modifying anything
+  -y, --yes                             Skip interactive confirmation prompt
+  --root <path>                         Override repository root directory (primarily for testing)
+  -h, --help                            Show this help message
 
 Examples:
   bun run init
@@ -106,7 +111,8 @@ Examples:
   bun run init -- --target=desktop-local --name=my-local-app --yes
   bun run init -- --variant=standard --cloud=gcp --name=my-saas-app --dry-run
   bun run init -- --variant=standard --cloud=gcp --name=my-saas-app --yes
-  bun run init -- --variant=light --cloud=gcp --name=my-lean-app --yes
+  bun run init -- --variant=light --cloud=gcp --native=desktop --name=my-lean-app --yes
+  bun run init -- --variant=light --cloud=gcp --native=none --name=my-web-app --yes
   bun run init -- --variant=light --cloud=aws --name=my-aws-app --yes
   bun run init -- --variant=standard --cloud=aws --name=my-aws-saas --yes
   bun run init -- --variant=light --cloud=azure --name=my-azure-app --yes
@@ -145,6 +151,10 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 			parsed.cloud = arg.slice('--cloud='.length);
 		} else if (arg === '--cloud') {
 			parsed.cloud = argv[++i];
+		} else if (arg.startsWith('--native=')) {
+			parsed.native = arg.slice('--native='.length);
+		} else if (arg === '--native') {
+			parsed.native = argv[++i];
 		} else if (arg.startsWith('--name=')) {
 			parsed.name = arg.slice('--name='.length);
 		} else if (arg === '--name') {
@@ -173,7 +183,7 @@ export function validateInitTarget(target: string | undefined): InitTarget {
 
 export function assertValidInitFlagCombination(
 	target: InitTarget,
-	flags: { cloud?: string; variant?: string; keepApi?: boolean }
+	flags: { cloud?: string; variant?: string; native?: string; keepApi?: boolean }
 ): void {
 	if (target !== 'desktop-local') {
 		return;
@@ -181,12 +191,23 @@ export function assertValidInitFlagCombination(
 	const invalid: string[] = [];
 	if (flags.cloud !== undefined) invalid.push('--cloud');
 	if (flags.variant !== undefined) invalid.push('--variant');
+	if (flags.native !== undefined) invalid.push('--native');
 	if (flags.keepApi) invalid.push('--keep-api');
 	if (invalid.length > 0) {
 		throw new Error(
-			`${invalid.join(', ')} cannot be combined with --target=desktop-local (standalone local desktop app has no cloud provider, architecture variant, or backend API).`
+			`${invalid.join(', ')} cannot be combined with --target=desktop-local (standalone local desktop app has no cloud provider, architecture variant, cloud-backed native shell, or backend API).`
 		);
 	}
+}
+
+export function validateNativePlatforms(native: string | undefined): NativePlatforms {
+	const normalized = (native ?? 'all').trim().toLowerCase();
+	if ((SUPPORTED_NATIVE_PLATFORMS as readonly string[]).includes(normalized)) {
+		return normalized as NativePlatforms;
+	}
+	throw new Error(
+		`Invalid --native "${native}". Expected "all", "desktop", "mobile", or "none".`
+	);
 }
 
 export function validateAppName(name: string): string {
@@ -2125,6 +2146,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 	assertValidInitFlagCombination(target, {
 		cloud: rawOptions.cloud,
 		variant: rawOptions.variant,
+		native: rawOptions.native,
 		keepApi: Boolean(rawOptions.keepApi)
 	});
 
@@ -2133,11 +2155,17 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 		return buildDesktopLocalInitPlan(root, rawOptions);
 	}
 
+	const native = validateNativePlatforms(rawOptions.native);
+	const includeNative = native !== 'none';
+	const includeNativeDesktop = native === 'all' || native === 'desktop';
+	const includeNativeMobile = native === 'all' || native === 'mobile';
+
 	const options = {
 		...rawOptions,
 		target,
 		variant: validateVariant(rawOptions.variant),
 		cloud: validateCloud(rawOptions.cloud),
+		native,
 		keepApi: Boolean(rawOptions.keepApi)
 	};
 	const actions: PlannedAction[] = [];
@@ -2158,6 +2186,13 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 		actions.push({ kind: 'write', path: relPath, detail, execute });
 	};
 
+	const relocatePath = (fromPath: string, toPath: string) => {
+		if (fromPath === toPath || !existsSync(fromPath)) return;
+		mkdirSync(dirname(toPath), { recursive: true });
+		cpSync(fromPath, toPath, { recursive: true, force: true });
+		rmSync(fromPath, { recursive: true, force: true });
+	};
+
 	const appPkgPath = join(root, 'apps/web/package.json');
 	const appLockPath = join(root, 'apps/web/bun.lock');
 	const backendPath = join(root, 'apps/web/src/lib/server/backend.ts');
@@ -2165,7 +2200,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 	const viteConfigPath = join(root, 'apps/web/vite.config.ts');
 	const envPath = join(root, 'apps/web/src/lib/server/env.ts');
 	const envExamplePath = join(root, 'apps/web/.env.example');
-	const hasNative = existsSync(join(root, 'apps/native'));
+	const hasNative = includeNative && existsSync(join(root, 'apps/native'));
 	const nativeScheme = options.name ? toScheme(options.name) : undefined;
 	const composePath = join(root, 'compose.yaml');
 	const tfValidatePath = join(root, '.github/workflows/terraform-validate.yml');
@@ -2925,6 +2960,44 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 		}
 	}
 
+	if (!includeNative) {
+		addDelete('apps/native', 'Remove cloud-backed Tauri native shell (--native=none)');
+		addDelete(
+			'.github/workflows/native-desktop-ci.yml',
+			'Remove Native Desktop CI workflow (--native=none)'
+		);
+		addDelete(
+			'.github/workflows/native-mobile-ci.yml',
+			'Remove Native Mobile CI workflow (--native=none)'
+		);
+	} else if (!includeNativeMobile) {
+		addDelete(
+			'apps/native/src-tauri/gen/android',
+			'Remove Android project (--native=desktop)'
+		);
+		addDelete(
+			'apps/native/src-tauri/gen/apple',
+			'Remove Apple/iOS project (--native=desktop)'
+		);
+		addDelete(
+			'apps/native/src-tauri/tauri.android.conf.json',
+			'Remove Android Tauri config override (--native=desktop)'
+		);
+		addDelete(
+			'apps/native/src-tauri/tauri.ios.conf.json',
+			'Remove iOS Tauri config override (--native=desktop)'
+		);
+		addDelete(
+			'.github/workflows/native-mobile-ci.yml',
+			'Remove Native Mobile CI workflow (--native=desktop)'
+		);
+	} else if (!includeNativeDesktop) {
+		addDelete(
+			'.github/workflows/native-desktop-ci.yml',
+			'Remove Native Desktop CI workflow (--native=mobile)'
+		);
+	}
+
 	addDelete('apps/desktop-local', 'Remove standalone local-only Tauri v2 desktop app');
 	addDelete(
 		'.github/workflows/desktop-local-ci.yml',
@@ -2953,14 +3026,16 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				if (infraEcosystem) {
 					entries.push(formatDependabotEntry(infraEcosystem, '/infra'));
 				}
-				entries.push(
-					formatDependabotEntry('bun', '/apps/web', SVELTE_DEPENDABOT_EXTRA_LINES),
-					formatDependabotEntry('bun', '/apps/native')
-				);
+				entries.push(formatDependabotEntry('bun', '/apps/web', SVELTE_DEPENDABOT_EXTRA_LINES));
+				if (hasNative) {
+					entries.push(formatDependabotEntry('bun', '/apps/native'));
+				}
 				if (keepApi) {
 					entries.push(formatDependabotEntry('cargo', '/apps/api'));
 				}
-				entries.push(formatDependabotEntry('cargo', '/apps/native/src-tauri'));
+				if (hasNative) {
+					entries.push(formatDependabotEntry('cargo', '/apps/native/src-tauri'));
+				}
 				if (existsSync(join(root, 'apps/web/Dockerfile'))) {
 					entries.push(formatDependabotEntry('docker', '/apps/web'));
 				}
@@ -3089,99 +3164,110 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			});
 		}
 
-		const nativePkgPath = join(root, 'apps/native/package.json');
-		if (existsSync(nativePkgPath)) {
-			addWrite('apps/native/package.json', `Set native package name to "${slug}-native"`, () => {
-				updateJsonFile(nativePkgPath, (pkg) => {
-					pkg.name = `${slug}-native`;
-				});
-			});
-		}
+		const nativePkgName = `${slug}-native`;
+		const nativeSnake = `${snake}_native`;
+		const bundleId = `com.example.${slug}`;
+		const androidPkg = `com.example.${snake}`;
 
-		const nativeLockPath = join(root, 'apps/native/bun.lock');
-		if (existsSync(nativeLockPath)) {
-			addWrite(
-				'apps/native/bun.lock',
-				`Sync native lockfile package name to "${slug}-native"`,
-				() => {
-					const src = readFileSync(nativeLockPath, 'utf8');
-					writeFileSync(
-						nativeLockPath,
-						src.replace('"name": "agent-ready-app-native"', `"name": "${slug}-native"`),
-						'utf8'
-					);
-				}
-			);
-		}
+		if (hasNative) {
+			const nativePkgPath = join(root, 'apps/native/package.json');
+			if (existsSync(nativePkgPath)) {
+				addWrite(
+					'apps/native/package.json',
+					`Set native package name to "${nativePkgName}"`,
+					() => {
+						updateJsonFile(nativePkgPath, (pkg) => {
+							pkg.name = nativePkgName;
+						});
+					}
+				);
+			}
 
-		const nativeCargoPath = join(root, 'apps/native/src-tauri/Cargo.toml');
-		if (existsSync(nativeCargoPath)) {
-			addWrite(
-				'apps/native/src-tauri/Cargo.toml',
-				`Update Tauri crate/lib names to "${slug}-native"`,
-				() => {
-					const src = readFileSync(nativeCargoPath, 'utf8');
-					const updated = src
-						.replace(/^name = "agent-ready-app-native"/m, `name = "${slug}-native"`)
-						.replace(/^name = "agent_ready_app_native_lib"/m, `name = "${snake}_native_lib"`)
-						.replace(
-							/^description = "Tauri v2 native shell \(desktop and mobile\) for agent-ready-app"/m,
-							`description = "Tauri v2 native shell (desktop and mobile) for ${slug}"`
+			const nativeLockPath = join(root, 'apps/native/bun.lock');
+			if (existsSync(nativeLockPath)) {
+				addWrite(
+					'apps/native/bun.lock',
+					`Sync native lockfile package name to "${nativePkgName}"`,
+					() => {
+						const src = readFileSync(nativeLockPath, 'utf8');
+						writeFileSync(
+							nativeLockPath,
+							src.replace('"name": "agent-ready-app-native"', `"name": "${nativePkgName}"`),
+							'utf8'
 						);
-					writeFileSync(nativeCargoPath, updated, 'utf8');
-				}
-			);
-		}
+					}
+				);
+			}
 
-		const nativeCargoLockPath = join(root, 'apps/native/src-tauri/Cargo.lock');
-		if (existsSync(nativeCargoLockPath)) {
-			addWrite(
-				'apps/native/src-tauri/Cargo.lock',
-				`Sync Tauri lockfile package name to "${slug}-native"`,
-				() => {
-					const src = readFileSync(nativeCargoLockPath, 'utf8');
-					writeFileSync(
-						nativeCargoLockPath,
-						src.replace(/^name = "agent-ready-app-native"/m, `name = "${slug}-native"`),
-						'utf8'
-					);
-				}
-			);
-		}
+			const nativeCargoPath = join(root, 'apps/native/src-tauri/Cargo.toml');
+			if (existsSync(nativeCargoPath)) {
+				addWrite(
+					'apps/native/src-tauri/Cargo.toml',
+					`Update Tauri crate/lib names to "${nativePkgName}"`,
+					() => {
+						const src = readFileSync(nativeCargoPath, 'utf8');
+						const updated = src
+							.replace(/^name = "agent-ready-app-native"/m, `name = "${nativePkgName}"`)
+							.replace(/^name = "agent_ready_app_native_lib"/m, `name = "${nativeSnake}_lib"`)
+							.replace(
+								/^description = "Tauri v2 native shell \(desktop and mobile\) for agent-ready-app"/m,
+								`description = "Tauri v2 native shell (desktop and mobile) for ${slug}"`
+							);
+						writeFileSync(nativeCargoPath, updated, 'utf8');
+					}
+				);
+			}
 
-		const nativeMainPath = join(root, 'apps/native/src-tauri/src/main.rs');
-		if (existsSync(nativeMainPath)) {
-			addWrite(
-				'apps/native/src-tauri/src/main.rs',
-				`Update Tauri entrypoint crate reference to "${snake}_native_lib"`,
-				() => {
-					const src = readFileSync(nativeMainPath, 'utf8');
-					writeFileSync(
-						nativeMainPath,
-						src.replaceAll('agent_ready_app_native_lib', `${snake}_native_lib`),
-						'utf8'
-					);
-				}
-			);
-		}
+			const nativeCargoLockPath = join(root, 'apps/native/src-tauri/Cargo.lock');
+			if (existsSync(nativeCargoLockPath)) {
+				addWrite(
+					'apps/native/src-tauri/Cargo.lock',
+					`Sync Tauri lockfile package name to "${nativePkgName}"`,
+					() => {
+						const src = readFileSync(nativeCargoLockPath, 'utf8');
+						writeFileSync(
+							nativeCargoLockPath,
+							src.replace(/^name = "agent-ready-app-native"/m, `name = "${nativePkgName}"`),
+							'utf8'
+						);
+					}
+				);
+			}
 
-		const nativeIdentityPath = join(root, 'apps/native/src-tauri/src/identity.rs');
-		if (existsSync(nativeIdentityPath)) {
-			addWrite(
-				'apps/native/src-tauri/src/identity.rs',
-				`Set DEEP_LINK_SCHEME to "${scheme}"`,
-				() => {
-					const src = readFileSync(nativeIdentityPath, 'utf8');
-					writeFileSync(
-						nativeIdentityPath,
-						src.replace(
-							/pub const DEEP_LINK_SCHEME: &str = "agentreadyapp";/,
-							`pub const DEEP_LINK_SCHEME: &str = "${scheme}";`
-						),
-						'utf8'
-					);
-				}
-			);
+			const nativeMainPath = join(root, 'apps/native/src-tauri/src/main.rs');
+			if (existsSync(nativeMainPath)) {
+				addWrite(
+					'apps/native/src-tauri/src/main.rs',
+					`Update Tauri entrypoint crate reference to "${nativeSnake}_lib"`,
+					() => {
+						const src = readFileSync(nativeMainPath, 'utf8');
+						writeFileSync(
+							nativeMainPath,
+							src.replaceAll('agent_ready_app_native_lib', `${nativeSnake}_lib`),
+							'utf8'
+						);
+					}
+				);
+			}
+
+			const nativeIdentityPath = join(root, 'apps/native/src-tauri/src/identity.rs');
+			if (existsSync(nativeIdentityPath)) {
+				addWrite(
+					'apps/native/src-tauri/src/identity.rs',
+					`Set DEEP_LINK_SCHEME to "${scheme}"`,
+					() => {
+						const src = readFileSync(nativeIdentityPath, 'utf8');
+						writeFileSync(
+							nativeIdentityPath,
+							src.replace(
+								/pub const DEEP_LINK_SCHEME: &str = "agentreadyapp";/,
+								`pub const DEEP_LINK_SCHEME: &str = "${scheme}";`
+							),
+							'utf8'
+						);
+					}
+				);
+			}
 		}
 
 		// The web server's development default must name the same scheme as the native shell, or the
@@ -3205,71 +3291,329 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			);
 		}
 
-		const tauriConfPath = join(root, 'apps/native/src-tauri/tauri.conf.json');
-		if (existsSync(tauriConfPath)) {
-			addWrite(
-				'apps/native/src-tauri/tauri.conf.json',
-				`Update Tauri productName ("${display}"), identifier, and deep-link scheme ("${scheme}")`,
-				() => {
-					updateJsonFile(tauriConfPath, (conf) => {
-						conf.productName = display;
-						conf.identifier = `com.example.${slug}`;
-						const plugins = conf.plugins as
-							| {
-									'deep-link'?: {
-										desktop?: { schemes?: string[] };
-										mobile?: { scheme?: string[] }[];
-									};
-							  }
-							| undefined;
-						const deepLink = plugins?.['deep-link'];
-						if (deepLink?.desktop) {
-							deepLink.desktop.schemes = [scheme];
-						}
-						for (const entry of deepLink?.mobile ?? []) {
-							if (entry.scheme?.includes('agentreadyapp')) {
-								entry.scheme = [scheme];
+		if (hasNative) {
+			const tauriConfPath = join(root, 'apps/native/src-tauri/tauri.conf.json');
+			if (existsSync(tauriConfPath)) {
+				addWrite(
+					'apps/native/src-tauri/tauri.conf.json',
+					`Update Tauri productName ("${display}"), identifier ("${bundleId}"), and deep-link scheme ("${scheme}")`,
+					() => {
+						updateJsonFile(tauriConfPath, (conf) => {
+							conf.productName = display;
+							conf.identifier = bundleId;
+							const plugins = conf.plugins as
+								| {
+										'deep-link'?: {
+											desktop?: { schemes?: string[] };
+											mobile?: { scheme?: string[] }[];
+										};
+								  }
+								| undefined;
+							const deepLink = plugins?.['deep-link'];
+							if (deepLink?.desktop) {
+								deepLink.desktop.schemes = [scheme];
 							}
-						}
+							for (const entry of deepLink?.mobile ?? []) {
+								if (entry.scheme?.includes('agentreadyapp')) {
+									entry.scheme = [scheme];
+								}
+							}
+						});
+					}
+				);
+			}
+		}
+
+		if (hasNative && includeNativeMobile) {
+			// Android project identifier, package, theme, display name, and deep-link scheme.
+			const androidRootRel = 'apps/native/src-tauri/gen/android';
+			const androidGradleRel = `${androidRootRel}/app/build.gradle.kts`;
+			const androidGradlePath = join(root, androidGradleRel);
+			if (existsSync(androidGradlePath)) {
+				addWrite(
+					androidGradleRel,
+					`Set Android namespace and applicationId to "${androidPkg}"`,
+					() => {
+						const src = readFileSync(androidGradlePath, 'utf8');
+						writeFileSync(
+							androidGradlePath,
+							src
+								.replaceAll(
+									'namespace = "com.example.agent_ready_app"',
+									`namespace = "${androidPkg}"`
+								)
+								.replaceAll(
+									'applicationId = "com.example.agent_ready_app"',
+									`applicationId = "${androidPkg}"`
+								),
+							'utf8'
+						);
+					}
+				);
+			}
+
+			// The deep-link plugin rewrites this intent filter from `tauri.conf.json` on every
+			// Android build, and the native unit tests compare the two, so rename both together.
+			const androidManifestRel = `${androidRootRel}/app/src/main/AndroidManifest.xml`;
+			const androidManifestPath = join(root, androidManifestRel);
+			if (existsSync(androidManifestPath)) {
+				addWrite(
+					androidManifestRel,
+					`Set Android theme ("Theme.${nativeSnake}") and deep-link scheme ("${scheme}")`,
+					() => {
+						const src = readFileSync(androidManifestPath, 'utf8');
+						writeFileSync(
+							androidManifestPath,
+							src
+								.replaceAll(
+									'android:theme="@style/Theme.agent_ready_app_native"',
+									`android:theme="@style/Theme.${nativeSnake}"`
+								)
+								.replaceAll('android:scheme="agentreadyapp"', `android:scheme="${scheme}"`),
+							'utf8'
+						);
+					}
+				);
+			}
+
+			const androidStringsRel = `${androidRootRel}/app/src/main/res/values/strings.xml`;
+			const androidStringsPath = join(root, androidStringsRel);
+			if (existsSync(androidStringsPath)) {
+				addWrite(androidStringsRel, `Set Android app name to "${display}"`, () => {
+					const src = readFileSync(androidStringsPath, 'utf8');
+					writeFileSync(
+						androidStringsPath,
+						src.replaceAll('"Agent Ready App"', `"${display}"`),
+						'utf8'
+					);
+				});
+			}
+
+			for (const themeRel of [
+				`${androidRootRel}/app/src/main/res/values/themes.xml`,
+				`${androidRootRel}/app/src/main/res/values-night/themes.xml`
+			]) {
+				const themePath = join(root, themeRel);
+				if (existsSync(themePath)) {
+					addWrite(themeRel, `Set Android theme name to "Theme.${nativeSnake}"`, () => {
+						const src = readFileSync(themePath, 'utf8');
+						writeFileSync(
+							themePath,
+							src.replaceAll('Theme.agent_ready_app_native', `Theme.${nativeSnake}`),
+							'utf8'
+						);
 					});
 				}
-			);
-		}
+			}
 
-		// The deep-link plugin rewrites this intent filter from `tauri.conf.json` on every Android
-		// build, and the native unit tests compare the two, so rename both together.
-		const androidManifestRel =
-			'apps/native/src-tauri/gen/android/app/src/main/AndroidManifest.xml';
-		const androidManifestPath = join(root, androidManifestRel);
-		if (existsSync(androidManifestPath)) {
-			addWrite(androidManifestRel, `Set Android deep-link scheme to "${scheme}"`, () => {
-				const src = readFileSync(androidManifestPath, 'utf8');
-				writeFileSync(
-					androidManifestPath,
-					src.replaceAll('android:scheme="agentreadyapp"', `android:scheme="${scheme}"`),
-					'utf8'
+			const androidMainActivityRel = `${androidRootRel}/app/src/main/java/com/example/agent_ready_app/MainActivity.kt`;
+			const androidMainActivityPath = join(root, androidMainActivityRel);
+			if (existsSync(androidMainActivityPath)) {
+				addWrite(
+					androidMainActivityRel,
+					`Set MainActivity package to "${androidPkg}"`,
+					() => {
+						const src = readFileSync(androidMainActivityPath, 'utf8');
+						writeFileSync(
+							androidMainActivityPath,
+							src.replaceAll('package com.example.agent_ready_app', `package ${androidPkg}`),
+							'utf8'
+						);
+					}
 				);
-			});
-		}
+			}
 
-		// The deep-link plugin rewrites CFBundleURLTypes in Info.plist from `tauri.conf.json` on
-		// every iOS build, and the native unit tests compare the two, so rename both together.
-		const iosInfoPlistRel = 'apps/native/src-tauri/gen/apple/agent-ready-app-native_iOS/Info.plist';
-		const iosInfoPlistPath = join(root, iosInfoPlistRel);
-		if (existsSync(iosInfoPlistPath)) {
-			addWrite(iosInfoPlistRel, `Set iOS deep-link scheme to "${scheme}"`, () => {
-				const src = readFileSync(iosInfoPlistPath, 'utf8');
-				writeFileSync(
-					iosInfoPlistPath,
-					src
-						.replaceAll('<string>agentreadyapp</string>', `<string>${scheme}</string>`)
-						.replaceAll(
-							'<string>$(PRODUCT_BUNDLE_IDENTIFIER).agentreadyapp</string>',
-							`<string>$(PRODUCT_BUNDLE_IDENTIFIER).${scheme}</string>`
-						),
-					'utf8'
+			if (snake !== 'agent_ready_app') {
+				const oldJavaDirRel = `${androidRootRel}/app/src/main/java/com/example/agent_ready_app`;
+				const newJavaDirRel = `${androidRootRel}/app/src/main/java/com/example/${snake}`;
+				if (existsSync(join(root, oldJavaDirRel))) {
+					addWrite(
+						newJavaDirRel,
+						`Relocate Android Kotlin sources from ${oldJavaDirRel}`,
+						() => relocatePath(join(root, oldJavaDirRel), join(root, newJavaDirRel))
+					);
+				}
+
+				const oldBuildSrcRel = `${androidRootRel}/buildSrc/src/main/java/com/example/agent_ready_app`;
+				const newBuildSrcRel = `${androidRootRel}/buildSrc/src/main/java/com/example/${snake}`;
+				if (existsSync(join(root, oldBuildSrcRel))) {
+					addWrite(
+						newBuildSrcRel,
+						`Relocate Android buildSrc sources from ${oldBuildSrcRel}`,
+						() => relocatePath(join(root, oldBuildSrcRel), join(root, newBuildSrcRel))
+					);
+				}
+			}
+
+			// Apple / iOS Xcode project, targets, schemes, bundle identifier, and deep-link scheme.
+			// Replace the package name once per file, without a separate `_iOS` pass: a slug that itself
+			// ends in "agent-ready-app" (e.g. `my-agent-ready-app`) would be matched and expanded twice.
+			const appleRootRel = 'apps/native/src-tauri/gen/apple';
+			const projectYmlRel = `${appleRootRel}/project.yml`;
+			const projectYmlPath = join(root, projectYmlRel);
+			if (existsSync(projectYmlPath)) {
+				addWrite(
+					projectYmlRel,
+					`Rename XcodeGen project/target to "${nativePkgName}" and bundle ID to "${bundleId}"`,
+					() => {
+						const src = readFileSync(projectYmlPath, 'utf8');
+						writeFileSync(
+							projectYmlPath,
+							src
+								.replaceAll('com.example.agent-ready-app', bundleId)
+								.replaceAll('agent-ready-app-native', nativePkgName)
+								.replaceAll('PRODUCT_NAME: Agent Ready App', `PRODUCT_NAME: ${display}`),
+							'utf8'
+						);
+					}
 				);
-			});
+			}
+
+			const podfileRel = `${appleRootRel}/Podfile`;
+			const podfilePath = join(root, podfileRel);
+			if (existsSync(podfilePath)) {
+				addWrite(podfileRel, `Rename CocoaPods targets to "${nativePkgName}_{iOS,macOS}"`, () => {
+					const src = readFileSync(podfilePath, 'utf8');
+					writeFileSync(
+						podfilePath,
+						src
+							.replaceAll('agent-ready-app-native_iOS', `${nativePkgName}_iOS`)
+							.replaceAll('agent-ready-app-native_macOS', `${nativePkgName}_macOS`),
+						'utf8'
+					);
+				});
+			}
+
+			if (nativePkgName !== 'agent-ready-app-native') {
+				const oldSourcesRel = `${appleRootRel}/Sources/agent-ready-app-native`;
+				const newSourcesRel = `${appleRootRel}/Sources/${nativePkgName}`;
+				if (existsSync(join(root, oldSourcesRel))) {
+					addWrite(
+						newSourcesRel,
+						`Relocate iOS Sources directory from ${oldSourcesRel}`,
+						() => relocatePath(join(root, oldSourcesRel), join(root, newSourcesRel))
+					);
+				}
+			}
+
+			// The deep-link plugin rewrites CFBundleURLTypes in Info.plist from `tauri.conf.json`
+			// on every iOS build, and the native unit tests compare the two, so rename both.
+			const iosDirOldRel = `${appleRootRel}/agent-ready-app-native_iOS`;
+			const iosInfoPlistRel = `${iosDirOldRel}/Info.plist`;
+			const iosInfoPlistPath = join(root, iosInfoPlistRel);
+			if (existsSync(iosInfoPlistPath)) {
+				addWrite(iosInfoPlistRel, `Set iOS deep-link scheme to "${scheme}"`, () => {
+					const src = readFileSync(iosInfoPlistPath, 'utf8');
+					writeFileSync(
+						iosInfoPlistPath,
+						src
+							.replaceAll('<string>agentreadyapp</string>', `<string>${scheme}</string>`)
+							.replaceAll(
+								'<string>$(PRODUCT_BUNDLE_IDENTIFIER).agentreadyapp</string>',
+								`<string>$(PRODUCT_BUNDLE_IDENTIFIER).${scheme}</string>`
+							),
+						'utf8'
+					);
+				});
+			}
+
+			if (nativePkgName !== 'agent-ready-app-native') {
+				const oldEntitlementsRel = `${iosDirOldRel}/agent-ready-app-native_iOS.entitlements`;
+				const newEntitlementsRel = `${iosDirOldRel}/${nativePkgName}_iOS.entitlements`;
+				if (existsSync(join(root, oldEntitlementsRel))) {
+					addWrite(
+						newEntitlementsRel,
+						`Rename iOS entitlements file to "${nativePkgName}_iOS.entitlements"`,
+						() => relocatePath(join(root, oldEntitlementsRel), join(root, newEntitlementsRel))
+					);
+				}
+
+				const iosDirNewRel = `${appleRootRel}/${nativePkgName}_iOS`;
+				if (existsSync(join(root, iosDirOldRel))) {
+					addWrite(iosDirNewRel, `Relocate iOS app directory from ${iosDirOldRel}`, () =>
+						relocatePath(join(root, iosDirOldRel), join(root, iosDirNewRel))
+					);
+				}
+			}
+
+			const xcodeprojOldRel = `${appleRootRel}/agent-ready-app-native.xcodeproj`;
+			const pbxprojRel = `${xcodeprojOldRel}/project.pbxproj`;
+			const pbxprojPath = join(root, pbxprojRel);
+			if (existsSync(pbxprojPath)) {
+				addWrite(
+					pbxprojRel,
+					`Rename Xcode project targets, bundle ID ("${bundleId}"), and PRODUCT_NAME ("${display}")`,
+					() => {
+						const src = readFileSync(pbxprojPath, 'utf8');
+						writeFileSync(
+							pbxprojPath,
+							src
+								.replaceAll('com.example.agent-ready-app', bundleId)
+								.replaceAll('agent-ready-app-native', nativePkgName)
+								.replaceAll('PRODUCT_NAME = "Agent Ready App";', `PRODUCT_NAME = "${display}";`),
+							'utf8'
+						);
+					}
+				);
+			}
+
+			const schemeOldRel = `${xcodeprojOldRel}/xcshareddata/xcschemes/agent-ready-app-native_iOS.xcscheme`;
+			const schemeOldPath = join(root, schemeOldRel);
+			if (existsSync(schemeOldPath)) {
+				addWrite(
+					schemeOldRel,
+					`Update Xcode scheme references to "${nativePkgName}_iOS"`,
+					() => {
+						const src = readFileSync(schemeOldPath, 'utf8');
+						writeFileSync(
+							schemeOldPath,
+							src
+								.replaceAll('agent-ready-app-native_iOS', `${nativePkgName}_iOS`)
+								.replaceAll('agent-ready-app-native.xcodeproj', `${nativePkgName}.xcodeproj`),
+							'utf8'
+						);
+					}
+				);
+			}
+
+			if (nativePkgName !== 'agent-ready-app-native') {
+				const schemeNewRel = `${xcodeprojOldRel}/xcshareddata/xcschemes/${nativePkgName}_iOS.xcscheme`;
+				if (existsSync(schemeOldPath)) {
+					addWrite(
+						schemeNewRel,
+						`Rename Xcode scheme to "${nativePkgName}_iOS.xcscheme"`,
+						() => relocatePath(join(root, schemeOldRel), join(root, schemeNewRel))
+					);
+				}
+
+				const xcodeprojNewRel = `${appleRootRel}/${nativePkgName}.xcodeproj`;
+				if (existsSync(join(root, xcodeprojOldRel))) {
+					addWrite(
+						xcodeprojNewRel,
+						`Relocate Xcode project from ${xcodeprojOldRel}`,
+						() => relocatePath(join(root, xcodeprojOldRel), join(root, xcodeprojNewRel))
+					);
+				}
+			}
+
+			const mobileCiRel = '.github/workflows/native-mobile-ci.yml';
+			const mobileCiPath = join(root, mobileCiRel);
+			if (existsSync(mobileCiPath)) {
+				addWrite(
+					mobileCiRel,
+					`Update iOS CI bundle check to "${display}.app" and scheme "${scheme}"`,
+					() => {
+						const src = readFileSync(mobileCiPath, 'utf8');
+						writeFileSync(
+							mobileCiPath,
+							src
+								.replaceAll('Agent Ready App.app', `${display}.app`)
+								.replaceAll('"agentreadyapp"', `"${scheme}"`),
+							'utf8'
+						);
+					}
+				);
+			}
 		}
 
 		// Infra files (operate on promoted infra/)
@@ -3475,6 +3819,7 @@ async function promptMissingOptions(
 	let targetStr = parsed.target;
 	let variantStr = parsed.variant;
 	let cloudStr = parsed.cloud;
+	let nativeStr = parsed.native;
 	let nameStr = parsed.name;
 	let keepApi = parsed.keepApi;
 
@@ -3483,6 +3828,7 @@ async function promptMissingOptions(
 		assertValidInitFlagCombination(validatedTarget, {
 			cloud: cloudStr,
 			variant: variantStr,
+			native: nativeStr,
 			keepApi
 		});
 		if (validatedTarget === 'desktop-local') {
@@ -3506,8 +3852,8 @@ async function promptMissingOptions(
 		try {
 			console.log('\nagent-ready-app-template initializer\n');
 
-			if (!targetStr && !cloudStr && !keepApi) {
-				console.log('  1) cloud         - Cloud Web + Desktop project (GCP / AWS / Azure)');
+			if (!targetStr && !cloudStr && !nativeStr && !keepApi) {
+				console.log('  1) cloud         - Cloud Web + Native (Desktop / Mobile) project (GCP / AWS / Azure)');
 				console.log(
 					'  2) desktop-local - Standalone local-only Tauri v2 desktop app (SQLite, no cloud)\n'
 				);
@@ -3528,6 +3874,7 @@ async function promptMissingOptions(
 			assertValidInitFlagCombination(chosenTarget, {
 				cloud: cloudStr,
 				variant: variantStr,
+				native: nativeStr,
 				keepApi
 			});
 
@@ -3600,6 +3947,28 @@ async function promptMissingOptions(
 				.toLowerCase();
 			variantStr = answer === '1' ? 'light' : answer === '2' ? 'standard' : answer;
 
+			if (!nativeStr) {
+				console.log('\n  1) all     - Desktop + Mobile (Android & iOS)');
+				console.log('  2) desktop - Desktop only (prune gen/android, gen/apple, native-mobile-ci.yml)');
+				console.log('  3) mobile  - Mobile only (prune native-desktop-ci.yml)');
+				console.log('  4) none    - Remove apps/native and native CI workflows\n');
+				const nativeAnswer = (
+					await rl.question('Choose native platforms [all/desktop/mobile/none] (default: all): ')
+				)
+					.trim()
+					.toLowerCase();
+				nativeStr =
+					nativeAnswer === '' || nativeAnswer === '1'
+						? 'all'
+						: nativeAnswer === '2'
+							? 'desktop'
+							: nativeAnswer === '3'
+								? 'mobile'
+								: nativeAnswer === '4'
+									? 'none'
+									: nativeAnswer;
+			}
+
 			if (!nameStr) {
 				const nameAnswer = (
 					await rl.question(
@@ -3625,15 +3994,22 @@ async function promptMissingOptions(
 	}
 
 	const target = validateInitTarget(targetStr);
-	assertValidInitFlagCombination(target, { cloud: cloudStr, variant: variantStr, keepApi });
+	assertValidInitFlagCombination(target, {
+		cloud: cloudStr,
+		variant: variantStr,
+		native: nativeStr,
+		keepApi
+	});
 	const variant = validateVariant(variantStr);
 	const cloud = validateCloud(cloudStr);
+	const native = validateNativePlatforms(nativeStr);
 	const name = nameStr ? validateAppName(nameStr) : undefined;
 
 	return {
 		target,
 		variant,
 		cloud,
+		native,
 		name,
 		keepApi: variant === 'light' ? keepApi : false,
 		dryRun: parsed.dryRun,
@@ -3660,7 +4036,7 @@ async function main(): Promise<void> {
 	const planSummary =
 		options.target === 'desktop-local'
 			? `target="desktop-local"${options.name ? `, name="${options.name}"` : ''}`
-			: `variant="${options.variant}", cloud="${options.cloud}"${options.name ? `, name="${options.name}"` : ''}${options.keepApi ? ' (--keep-api)' : ''}`;
+			: `variant="${options.variant}", cloud="${options.cloud}", native="${options.native ?? 'all'}"${options.name ? `, name="${options.name}"` : ''}${options.keepApi ? ' (--keep-api)' : ''}`;
 	console.log(`\nPlan for ${planSummary}${options.dryRun ? ' [DRY RUN]' : ''}:`);
 	console.log(`Target root: ${relative(process.cwd(), options.rootDir) || '.'}\n`);
 

@@ -29,6 +29,7 @@ interface ScaffoldCase {
 	target: ScaffoldOptions['target'];
 	variant?: ScaffoldOptions['variant'];
 	cloud?: ScaffoldOptions['cloud'];
+	platforms?: ScaffoldOptions['platforms'];
 }
 
 // Every target, and both web variants on every cloud.
@@ -40,7 +41,10 @@ const SCAFFOLD_CASES: readonly ScaffoldCase[] = [
 	{ label: 'web standard aws', target: 'web', variant: 'standard', cloud: 'aws' },
 	{ label: 'web standard azure', target: 'web', variant: 'standard', cloud: 'azure' },
 	{ label: 'native', target: 'native' },
+	{ label: 'native desktop', target: 'native', platforms: 'desktop' },
+	{ label: 'native mobile', target: 'native', platforms: 'mobile' },
 	{ label: 'both light gcp', target: 'both', variant: 'light', cloud: 'gcp' },
+	{ label: 'both light gcp desktop', target: 'both', variant: 'light', cloud: 'gcp', platforms: 'desktop' },
 	{ label: 'both standard azure', target: 'both', variant: 'standard', cloud: 'azure' },
 	{ label: 'desktop-local', target: 'desktop-local' }
 ];
@@ -203,6 +207,7 @@ describe('scripts/pack-scaffold-source slim Release archive', () => {
 				target: scaffoldCase.target,
 				variant: scaffoldCase.variant,
 				cloud: scaffoldCase.cloud,
+				platforms: scaffoldCase.platforms,
 				name: 'my-app',
 				keepApi: false,
 				withCi: true,

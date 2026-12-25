@@ -29,6 +29,7 @@ import {
 	planDesktopLocalClaudeSkillActions,
 	planWebClaudeSkillActions,
 	runScaffold,
+	validatePlatforms,
 	validateTarget
 } from './scaffold.ts';
 import {
@@ -163,8 +164,39 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			assertValidScaffoldFlagCombination('desktop-local', { keepApi: true })
 		).toThrow('--keep-api');
 		expect(() =>
+			assertValidScaffoldFlagCombination('desktop-local', { platforms: 'desktop' })
+		).toThrow('--platforms');
+		expect(() =>
+			assertValidScaffoldFlagCombination('web', { platforms: 'desktop' })
+		).toThrow('--platforms can only be used with --target=native or --target=both');
+		expect(() =>
+			assertValidScaffoldFlagCombination('native', { platforms: 'mobile' })
+		).not.toThrow();
+		expect(() =>
+			assertValidScaffoldFlagCombination('both', {
+				cloud: 'gcp',
+				variant: 'light',
+				platforms: 'desktop'
+			})
+		).not.toThrow();
+		expect(() =>
 			assertValidScaffoldFlagCombination('web', { cloud: 'gcp', variant: 'light', keepApi: true })
 		).not.toThrow();
+
+		expect(parseScaffoldArgs(['--target=native', '--platforms=desktop', '--yes'])).toMatchObject({
+			target: 'native',
+			platforms: 'desktop',
+			yes: true
+		});
+		expect(parseScaffoldArgs(['--target=both', '--platforms', 'mobile'])).toMatchObject({
+			target: 'both',
+			platforms: 'mobile'
+		});
+		expect(validatePlatforms(undefined)).toBe('all');
+		expect(validatePlatforms('ALL')).toBe('all');
+		expect(validatePlatforms('desktop')).toBe('desktop');
+		expect(validatePlatforms('Mobile')).toBe('mobile');
+		expect(() => validatePlatforms('ios')).toThrow('Invalid --platforms');
 	});
 
 	it('upserts managed AGENTS.md block idempotently without clobbering user content', () => {
@@ -775,6 +807,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, '.github/workflows/rust-api-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(destDir, '.github/workflows/native-mobile-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/terraform-validate.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/deploy-gcp-standard.yml'))).toBe(false);
 			expect(result.warnings).toEqual([]);
@@ -893,6 +926,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, '.github/workflows/rust-api-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/proto-stubs-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(destDir, '.github/workflows/native-mobile-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/aws-cdk-ci.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/terraform-validate.yml'))).toBe(false);
 			expect(result.warnings).toEqual([]);
@@ -968,7 +1002,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				['mydesk']
 			]);
 
-			// Every committed Android project file is placed, and nothing else from gen/android.
+			// Every committed Android project file is placed (with renamed package dirs), and nothing else.
 			const androidDir = 'apps/native/src-tauri/gen/android';
 			const tracked = Bun.spawnSync(['git', 'ls-files', '-z', '--', androidDir], { cwd: REPO_ROOT })
 				.stdout.toString()
@@ -976,16 +1010,40 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				.filter((file) => file !== '')
 				.sort();
 			expect(tracked).toContain(`${androidDir}/app/build.gradle.kts`);
+			const expectedAndroid = tracked
+				.map((file) => file.replaceAll('com/example/agent_ready_app/', 'com/example/my_desk/'))
+				.sort();
 			const placed = readdirSync(join(destDir, androidDir), { recursive: true, withFileTypes: true })
 				.filter((entry) => entry.isFile())
 				.map((entry) => relative(destDir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
 				.sort();
-			expect(placed).toEqual(tracked);
+			expect(placed).toEqual(expectedAndroid);
+			expect(
+				readFileSync(join(destDir, androidDir, 'app/build.gradle.kts'), 'utf8')
+			).toContain('applicationId = "com.example.my_desk"');
+			expect(
+				readFileSync(join(destDir, androidDir, 'app/build.gradle.kts'), 'utf8')
+			).toContain('namespace = "com.example.my_desk"');
 			expect(
 				readFileSync(join(destDir, androidDir, 'app/src/main/AndroidManifest.xml'), 'utf8')
 			).toContain('android:scheme="mydesk"');
+			expect(
+				readFileSync(join(destDir, androidDir, 'app/src/main/AndroidManifest.xml'), 'utf8')
+			).toContain('android:theme="@style/Theme.my_desk_native"');
+			expect(
+				readFileSync(
+					join(destDir, androidDir, 'app/src/main/java/com/example/my_desk/MainActivity.kt'),
+					'utf8'
+				)
+			).toContain('package com.example.my_desk');
+			expect(
+				readFileSync(join(destDir, androidDir, 'app/src/main/res/values/strings.xml'), 'utf8')
+			).toContain('"My Desk"');
+			expect(
+				readFileSync(join(destDir, androidDir, 'app/src/main/res/values/themes.xml'), 'utf8')
+			).toContain('Theme.my_desk_native');
 
-			// Every committed Apple project file is placed, and nothing else from gen/apple.
+			// Every committed Apple project file is placed (with renamed Xcode paths), and nothing else.
 			const appleDir = 'apps/native/src-tauri/gen/apple';
 			const trackedApple = Bun.spawnSync(['git', 'ls-files', '-z', '--', appleDir], {
 				cwd: REPO_ROOT
@@ -995,6 +1053,9 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				.filter((file) => file !== '')
 				.sort();
 			expect(trackedApple).toContain(`${appleDir}/project.yml`);
+			const expectedApple = trackedApple
+				.map((file) => file.replaceAll('agent-ready-app-native', 'my-desk-native'))
+				.sort();
 			const placedApple = readdirSync(join(destDir, appleDir), {
 				recursive: true,
 				withFileTypes: true
@@ -1002,10 +1063,31 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				.filter((entry) => entry.isFile())
 				.map((entry) => relative(destDir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
 				.sort();
-			expect(placedApple).toEqual(trackedApple);
+			expect(placedApple).toEqual(expectedApple);
 			expect(
-				readFileSync(join(destDir, appleDir, 'agent-ready-app-native_iOS/Info.plist'), 'utf8')
+				readFileSync(join(destDir, appleDir, 'my-desk-native_iOS/Info.plist'), 'utf8')
 			).toContain('<string>mydesk</string>');
+			expect(
+				readFileSync(join(destDir, appleDir, 'project.yml'), 'utf8')
+			).toContain('name: my-desk-native');
+			expect(
+				readFileSync(join(destDir, appleDir, 'my-desk-native.xcodeproj/project.pbxproj'), 'utf8')
+			).toContain('PRODUCT_BUNDLE_IDENTIFIER = com.example.my-desk;');
+			expect(
+				readFileSync(
+					join(
+						destDir,
+						appleDir,
+						'my-desk-native.xcodeproj/xcshareddata/xcschemes/my-desk-native_iOS.xcscheme'
+					),
+					'utf8'
+				)
+			).toContain('container:my-desk-native.xcodeproj');
+			expect(
+				existsSync(join(destDir, appleDir, 'my-desk-native_iOS/my-desk-native_iOS.entitlements'))
+			).toBe(true);
+			expect(existsSync(join(destDir, appleDir, 'agent-ready-app-native.xcodeproj'))).toBe(false);
+			expect(existsSync(join(destDir, appleDir, 'agent-ready-app-native_iOS'))).toBe(false);
 
 			const mainRs = readFileSync(join(destDir, 'apps/native/src-tauri/src/main.rs'), 'utf8');
 			expect(mainRs).toContain('my_desk_native_lib::run()');
@@ -1063,6 +1145,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(destDir, '.github/workflows/deploy-gcp.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/aws-cdk-ci.yml'))).toBe(false);
 			expect(existsSync(join(destDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(destDir, '.github/workflows/native-mobile-ci.yml'))).toBe(true);
 			expect(existsSync(join(destDir, '.github/workflows/scripts-ci.yml'))).toBe(false);
 			expect(
 				readFileSync(join(destDir, '.github/workflows/terraform-validate.yml'), 'utf8')
@@ -1925,6 +2008,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				'apps/native',
 				'.github/workflows/web-app-ci.yml',
 				'.github/workflows/native-desktop-ci.yml',
+				'.github/workflows/native-mobile-ci.yml',
 				'.github/workflows/rust-api-ci.yml',
 				'.github/workflows/terraform-validate.yml',
 				'.github/workflows/aws-cdk-ci.yml',
@@ -2173,6 +2257,7 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			expect(existsSync(join(cloudFirstDir, 'compose.yaml'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, '.github/workflows/web-app-ci.yml'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(cloudFirstDir, '.github/workflows/native-mobile-ci.yml'))).toBe(true);
 			expect(existsSync(join(cloudFirstDir, '.github/workflows/desktop-local-ci.yml'))).toBe(true);
 
 			// Non-colliding identifiers between apps/native and apps/desktop-local
@@ -2237,6 +2322,143 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			rmSync(localFirstDir, { recursive: true, force: true });
 		}
 	}, 60_000);
+
+	it('renames the Xcode project once when the slug itself ends in agent-ready-app', () => {
+		const destDir = createEmptyTargetDir();
+		try {
+			runScaffold({
+				target: 'native',
+				name: 'my-agent-ready-app',
+				withCi: false,
+				withDocs: false,
+				force: false,
+				dryRun: false,
+				yes: true,
+				destDir,
+				templateRoot: REPO_ROOT
+			});
+			const appleDir = join(destDir, 'apps/native/src-tauri/gen/apple');
+			const pkgName = 'my-agent-ready-app-native';
+			const projectYml = readFileSync(join(appleDir, 'project.yml'), 'utf8');
+			const pbxproj = readFileSync(join(appleDir, `${pkgName}.xcodeproj/project.pbxproj`), 'utf8');
+			const xcscheme = readFileSync(
+				join(appleDir, `${pkgName}.xcodeproj/xcshareddata/xcschemes/${pkgName}_iOS.xcscheme`),
+				'utf8'
+			);
+			for (const content of [projectYml, pbxproj, xcscheme]) {
+				expect(content).toContain(`${pkgName}_iOS`);
+				expect(content).not.toContain('my-my-');
+			}
+			expect(projectYml).toContain('PRODUCT_BUNDLE_IDENTIFIER: com.example.my-agent-ready-app\n');
+
+			// Every file the Xcode project points at must exist under its renamed path.
+			const referenced = [
+				...pbxproj.matchAll(/(?:INFOPLIST_FILE|CODE_SIGN_ENTITLEMENTS) = "([^"]+)";/g)
+			].map((match) => match[1] ?? '');
+			expect(new Set(referenced)).toEqual(
+				new Set([`${pkgName}_iOS/Info.plist`, `${pkgName}_iOS/${pkgName}_iOS.entitlements`])
+			);
+			for (const file of referenced) {
+				expect(existsSync(join(appleDir, file))).toBe(true);
+			}
+		} finally {
+			rmSync(destDir, { recursive: true, force: true });
+		}
+	});
+
+	it('supports --platforms pruning for native and both targets and rejects invalid combinations', () => {
+		const deskOnlyDir = createEmptyTargetDir();
+		const mobOnlyDir = createEmptyTargetDir();
+		const bothDeskDir = createEmptyTargetDir();
+		try {
+			// --target=native --platforms=desktop --with-ci
+			runScaffold({
+				target: 'native',
+				platforms: 'desktop',
+				name: 'my-desk',
+				withCi: true,
+				withDocs: false,
+				force: false,
+				dryRun: false,
+				yes: true,
+				destDir: deskOnlyDir,
+				templateRoot: REPO_ROOT
+			});
+			expect(existsSync(join(deskOnlyDir, 'apps/native/src-tauri/tauri.conf.json'))).toBe(true);
+			expect(existsSync(join(deskOnlyDir, 'apps/native/src-tauri/gen/android'))).toBe(false);
+			expect(existsSync(join(deskOnlyDir, 'apps/native/src-tauri/gen/apple'))).toBe(false);
+			expect(existsSync(join(deskOnlyDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(deskOnlyDir, '.github/workflows/native-mobile-ci.yml'))).toBe(false);
+
+			// --target=native --platforms=mobile --with-ci
+			runScaffold({
+				target: 'native',
+				platforms: 'mobile',
+				name: 'my-mob',
+				withCi: true,
+				withDocs: false,
+				force: false,
+				dryRun: false,
+				yes: true,
+				destDir: mobOnlyDir,
+				templateRoot: REPO_ROOT
+			});
+			expect(existsSync(join(mobOnlyDir, 'apps/native/src-tauri/gen/android'))).toBe(true);
+			expect(existsSync(join(mobOnlyDir, 'apps/native/src-tauri/gen/apple'))).toBe(true);
+			expect(existsSync(join(mobOnlyDir, '.github/workflows/native-mobile-ci.yml'))).toBe(true);
+			expect(existsSync(join(mobOnlyDir, '.github/workflows/native-desktop-ci.yml'))).toBe(false);
+			expect(
+				readFileSync(join(mobOnlyDir, '.github/workflows/native-mobile-ci.yml'), 'utf8')
+			).toContain('My Mob.app');
+			expect(
+				readFileSync(join(mobOnlyDir, '.github/workflows/native-mobile-ci.yml'), 'utf8')
+			).toContain('"mymob"');
+			expect(
+				existsSync(
+					join(mobOnlyDir, 'apps/native/src-tauri/gen/apple/my-mob-native.xcodeproj/project.pbxproj')
+				)
+			).toBe(true);
+
+			// --target=both --platforms=desktop --with-ci
+			runScaffold({
+				target: 'both',
+				variant: 'light',
+				cloud: 'gcp',
+				platforms: 'desktop',
+				name: 'my-app',
+				withCi: true,
+				withDocs: false,
+				force: false,
+				dryRun: false,
+				yes: true,
+				destDir: bothDeskDir,
+				templateRoot: REPO_ROOT,
+				lockfileRunner: () => ({ exitCode: 0 })
+			});
+			expect(existsSync(join(bothDeskDir, 'apps/web/package.json'))).toBe(true);
+			expect(existsSync(join(bothDeskDir, 'apps/native/src-tauri/tauri.conf.json'))).toBe(true);
+			expect(existsSync(join(bothDeskDir, 'apps/native/src-tauri/gen/android'))).toBe(false);
+			expect(existsSync(join(bothDeskDir, 'apps/native/src-tauri/gen/apple'))).toBe(false);
+			expect(existsSync(join(bothDeskDir, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(bothDeskDir, '.github/workflows/native-mobile-ci.yml'))).toBe(false);
+
+			// Invalid CLI combinations fail fast
+			const cliScript = join(REPO_ROOT, 'scripts/scaffold.ts');
+			for (const badArgs of [
+				['--target=web', '--variant=light', '--platforms=desktop', '--dir', deskOnlyDir],
+				['--target=desktop-local', '--platforms=desktop', '--dir', deskOnlyDir],
+				['--target=native', '--platforms=invalid', '--dir', deskOnlyDir]
+			]) {
+				const res = runCmd(['bun', cliScript, ...badArgs], REPO_ROOT);
+				expect(res.exitCode).not.toBe(0);
+				expect(res.stderr).toContain('Error:');
+			}
+		} finally {
+			rmSync(deskOnlyDir, { recursive: true, force: true });
+			rmSync(mobOnlyDir, { recursive: true, force: true });
+			rmSync(bothDeskDir, { recursive: true, force: true });
+		}
+	});
 
 	it('keeps rewritten Rust sources rustfmt-clean across targets and slug lengths/ordering', () => {
 		const cases: Array<{

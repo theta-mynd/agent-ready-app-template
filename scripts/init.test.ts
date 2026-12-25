@@ -22,6 +22,7 @@ import {
 	validateAppName,
 	validateCloud,
 	validateInitTarget,
+	validateNativePlatforms,
 	validateVariant
 } from './init.ts';
 
@@ -62,7 +63,7 @@ function createTempRepoCopy(): string {
 					!normalized.includes('/.svelte-kit') &&
 					!normalized.includes('/.lambda') &&
 					!normalized.includes('/.local-dev-data') &&
-					!normalized.includes('/build') &&
+					!/\/build(\/|$)/.test(normalized) &&
 					!normalized.includes('/target') &&
 					!normalized.includes('/.terraform') &&
 					!normalized.includes('/cdk.out') &&
@@ -295,8 +296,32 @@ describe('scripts/init CLI parsing & validation', () => {
 			assertValidInitFlagCombination('desktop-local', { keepApi: true })
 		).toThrow('--keep-api');
 		expect(() =>
-			assertValidInitFlagCombination('cloud', { cloud: 'gcp', variant: 'light', keepApi: true })
+			assertValidInitFlagCombination('desktop-local', { native: 'desktop' })
+		).toThrow('--native');
+		expect(() =>
+			assertValidInitFlagCombination('cloud', {
+				cloud: 'gcp',
+				variant: 'light',
+				native: 'desktop',
+				keepApi: true
+			})
 		).not.toThrow();
+
+		expect(parseCliArgs(['--variant=light', '--native=desktop', '--yes'])).toMatchObject({
+			variant: 'light',
+			native: 'desktop',
+			yes: true
+		});
+		expect(parseCliArgs(['--variant=light', '--native', 'mobile'])).toMatchObject({
+			variant: 'light',
+			native: 'mobile'
+		});
+		expect(validateNativePlatforms(undefined)).toBe('all');
+		expect(validateNativePlatforms('ALL')).toBe('all');
+		expect(validateNativePlatforms('desktop')).toBe('desktop');
+		expect(validateNativePlatforms('Mobile')).toBe('mobile');
+		expect(validateNativePlatforms('none')).toBe('none');
+		expect(() => validateNativePlatforms('web')).toThrow('Invalid --native');
 	});
 });
 
@@ -499,18 +524,99 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(tauriConf.plugins['deep-link'].mobile.map((entry) => entry.scheme)).toEqual([
 				['demostdapp']
 			]);
+			const androidRoot = join(tempRoot, 'apps/native/src-tauri/gen/android');
+			const androidGradle = readFileSync(join(androidRoot, 'app/build.gradle.kts'), 'utf8');
+			expect(androidGradle).toContain('namespace = "com.example.demo_std_app"');
+			expect(androidGradle).toContain('applicationId = "com.example.demo_std_app"');
 			const androidManifest = readFileSync(
-				join(tempRoot, 'apps/native/src-tauri/gen/android/app/src/main/AndroidManifest.xml'),
+				join(androidRoot, 'app/src/main/AndroidManifest.xml'),
 				'utf8'
 			);
+			expect(androidManifest).toContain('android:theme="@style/Theme.demo_std_app_native"');
 			expect(androidManifest).toContain('android:scheme="demostdapp"');
 			expect(androidManifest).not.toContain('agentreadyapp');
+			expect(
+				readFileSync(join(androidRoot, 'app/src/main/res/values/strings.xml'), 'utf8')
+			).toContain('"Demo Std App"');
+			for (const themeFile of [
+				'app/src/main/res/values/themes.xml',
+				'app/src/main/res/values-night/themes.xml'
+			]) {
+				expect(readFileSync(join(androidRoot, themeFile), 'utf8')).toContain(
+					'Theme.demo_std_app_native'
+				);
+			}
+			expect(
+				readFileSync(
+					join(androidRoot, 'app/src/main/java/com/example/demo_std_app/MainActivity.kt'),
+					'utf8'
+				)
+			).toContain('package com.example.demo_std_app');
+			expect(
+				existsSync(join(androidRoot, 'app/src/main/java/com/example/agent_ready_app'))
+			).toBe(false);
+			expect(
+				existsSync(join(androidRoot, 'buildSrc/src/main/java/com/example/demo_std_app/kotlin'))
+			).toBe(true);
+			expect(
+				existsSync(join(androidRoot, 'buildSrc/src/main/java/com/example/agent_ready_app'))
+			).toBe(false);
+
+			const appleRoot = join(tempRoot, 'apps/native/src-tauri/gen/apple');
 			const iosInfoPlist = readFileSync(
-				join(tempRoot, 'apps/native/src-tauri/gen/apple/agent-ready-app-native_iOS/Info.plist'),
+				join(appleRoot, 'demo-std-app-native_iOS/Info.plist'),
 				'utf8'
 			);
 			expect(iosInfoPlist).toContain('<string>demostdapp</string>');
 			expect(iosInfoPlist).not.toContain('agentreadyapp');
+			const projectYml = readFileSync(join(appleRoot, 'project.yml'), 'utf8');
+			expect(projectYml).toContain('name: demo-std-app-native');
+			expect(projectYml).toContain('bundleIdPrefix: com.example.demo-std-app');
+			expect(projectYml).toContain('PRODUCT_NAME: Demo Std App');
+			expect(projectYml).toContain('demo-std-app-native_iOS/demo-std-app-native_iOS.entitlements');
+			const podfile = readFileSync(join(appleRoot, 'Podfile'), 'utf8');
+			expect(podfile).toContain("target 'demo-std-app-native_iOS' do");
+			const pbxproj = readFileSync(
+				join(appleRoot, 'demo-std-app-native.xcodeproj/project.pbxproj'),
+				'utf8'
+			);
+			expect(pbxproj).toContain('PRODUCT_BUNDLE_IDENTIFIER = com.example.demo-std-app;');
+			expect(pbxproj).toContain('PRODUCT_NAME = "Demo Std App";');
+			expect(pbxproj).not.toContain('agent-ready-app-native');
+			const xcscheme = readFileSync(
+				join(
+					appleRoot,
+					'demo-std-app-native.xcodeproj/xcshareddata/xcschemes/demo-std-app-native_iOS.xcscheme'
+				),
+				'utf8'
+			);
+			expect(xcscheme).toContain('demo-std-app-native_iOS');
+			expect(xcscheme).toContain('container:demo-std-app-native.xcodeproj');
+			expect(existsSync(join(appleRoot, 'Sources/demo-std-app-native/main.mm'))).toBe(true);
+			expect(existsSync(join(appleRoot, 'agent-ready-app-native.xcodeproj'))).toBe(false);
+			expect(existsSync(join(appleRoot, 'agent-ready-app-native_iOS'))).toBe(false);
+			expect(existsSync(join(appleRoot, 'Sources/agent-ready-app-native'))).toBe(false);
+			const tauriVersion = (
+				JSON.parse(readFileSync(join(tempRoot, 'apps/native/src-tauri/tauri.conf.json'), 'utf8')) as {
+					version: string;
+				}
+			).version.split(/[-+]/)[0];
+			expect(iosInfoPlist).toMatch(
+				new RegExp(`<key>CFBundleShortVersionString</key>\\r?\\n\\t<string>${tauriVersion.replaceAll('.', '\\.')}</string>`)
+			);
+			expect(iosInfoPlist).toMatch(
+				new RegExp(`<key>CFBundleVersion</key>\\r?\\n\\t<string>${tauriVersion.replaceAll('.', '\\.')}</string>`)
+			);
+			expect(projectYml).toContain(`CFBundleShortVersionString: ${tauriVersion}`);
+			expect(projectYml).toContain(`CFBundleVersion: "${tauriVersion}"`);
+			const mobileCi = readFileSync(
+				join(tempRoot, '.github/workflows/native-mobile-ci.yml'),
+				'utf8'
+			);
+			expect(mobileCi).toContain('Demo Std App.app');
+			expect(mobileCi).toContain('"demostdapp"');
+			expect(mobileCi).not.toContain('Agent Ready App.app');
+			expect(mobileCi).not.toContain('"agentreadyapp"');
 			// The desktop shell and the web server's development default name the same scheme.
 			expect(
 				readFileSync(join(tempRoot, 'apps/native/src-tauri/src/identity.rs'), 'utf8')
@@ -2028,6 +2134,7 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 				'.github/workflows/rust-api-ci.yml',
 				'.github/workflows/proto-stubs-ci.yml',
 				'.github/workflows/native-desktop-ci.yml',
+				'.github/workflows/native-mobile-ci.yml',
 				'.github/workflows/terraform-validate.yml',
 				'.github/workflows/deploy-gcp.yml',
 				'.github/workflows/deploy-gcp-standard.yml',
@@ -2164,12 +2271,22 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 					rootDir: tempRoot
 				})
 			).toThrow('--keep-api');
+			expect(() =>
+				runInit({
+					target: 'desktop-local',
+					native: 'desktop',
+					dryRun: true,
+					yes: true,
+					rootDir: tempRoot
+				})
+			).toThrow('--native');
 
 			const cliScript = join(REPO_ROOT, 'scripts/init.ts');
 			for (const badArgs of [
 				['--target=unknown', '--yes', `--root=${tempRoot}`],
 				['--target=desktop-local', '--cloud=aws', '--yes', `--root=${tempRoot}`],
 				['--target=desktop-local', '--variant=standard', '--yes', `--root=${tempRoot}`],
+				['--target=desktop-local', '--native=desktop', '--yes', `--root=${tempRoot}`],
 				['--target=desktop-local', '--keep-api', '--yes', `--root=${tempRoot}`]
 			]) {
 				const res = runCmd(['bun', cliScript, ...badArgs], REPO_ROOT);
@@ -2191,6 +2308,114 @@ describe('scripts/init --target=desktop-local & cloud target separation', () => 
 			expect(existsSync(join(tempRoot, 'apps/desktop-local/package.json'))).toBe(true);
 		} finally {
 			rmSync(tempRoot, { recursive: true, force: true });
+		}
+	});
+
+	it('prunes native platforms cleanly for --native=desktop, --native=mobile, and --native=none', () => {
+		// --native=desktop: keeps apps/native and native-desktop-ci.yml, removes gen/android, gen/apple, native-mobile-ci.yml
+		const desktopRoot = createTempRepoCopy();
+		try {
+			const actions = runInit({
+				target: 'cloud',
+				variant: 'light',
+				cloud: 'gcp',
+				native: 'desktop',
+				name: 'desk-only',
+				dryRun: false,
+				yes: true,
+				skipLockfileSync: true,
+				rootDir: desktopRoot
+			});
+			expect(actions.some((a) => a.kind === 'write' && a.path.includes('gen/android'))).toBe(false);
+			expect(actions.some((a) => a.kind === 'write' && a.path.includes('gen/apple'))).toBe(false);
+			expect(existsSync(join(desktopRoot, 'apps/native/src-tauri/tauri.conf.json'))).toBe(true);
+			expect(existsSync(join(desktopRoot, 'apps/native/src-tauri/gen/android'))).toBe(false);
+			expect(existsSync(join(desktopRoot, 'apps/native/src-tauri/gen/apple'))).toBe(false);
+			expect(existsSync(join(desktopRoot, '.github/workflows/native-desktop-ci.yml'))).toBe(true);
+			expect(existsSync(join(desktopRoot, '.github/workflows/native-mobile-ci.yml'))).toBe(false);
+			const dependabot = readFileSync(join(desktopRoot, '.github/dependabot.yml'), 'utf8');
+			expect(dependabot).toContain('directory: "/apps/native"');
+			expect(dependabot).toContain('directory: "/apps/native/src-tauri"');
+		} finally {
+			rmSync(desktopRoot, { recursive: true, force: true });
+		}
+
+		// --native=mobile: removes native-desktop-ci.yml, keeps gen/android, gen/apple, native-mobile-ci.yml
+		const mobileRoot = createTempRepoCopy();
+		try {
+			runInit({
+				target: 'cloud',
+				variant: 'light',
+				cloud: 'gcp',
+				native: 'mobile',
+				name: 'mob-only',
+				dryRun: false,
+				yes: true,
+				skipLockfileSync: true,
+				rootDir: mobileRoot
+			});
+			expect(existsSync(join(mobileRoot, 'apps/native/src-tauri/gen/android'))).toBe(true);
+			expect(existsSync(join(mobileRoot, 'apps/native/src-tauri/gen/apple'))).toBe(true);
+			expect(existsSync(join(mobileRoot, '.github/workflows/native-mobile-ci.yml'))).toBe(true);
+			expect(existsSync(join(mobileRoot, '.github/workflows/native-desktop-ci.yml'))).toBe(false);
+			expect(
+				existsSync(
+					join(
+						mobileRoot,
+						'apps/native/src-tauri/gen/apple/mob-only-native.xcodeproj/project.pbxproj'
+					)
+				)
+			).toBe(true);
+			const mobileCi = readFileSync(
+				join(mobileRoot, '.github/workflows/native-mobile-ci.yml'),
+				'utf8'
+			);
+			expect(mobileCi).toContain('Mob Only.app');
+			expect(mobileCi).toContain('"mobonly"');
+		} finally {
+			rmSync(mobileRoot, { recursive: true, force: true });
+		}
+
+		// --native=none: removes apps/native, both native CI workflows, Dependabot native entries, and native bridge env section
+		const webOnlyRoot = createTempRepoCopy();
+		try {
+			const dryPlan = runInit({
+				target: 'cloud',
+				variant: 'light',
+				cloud: 'gcp',
+				native: 'none',
+				name: 'web-only',
+				dryRun: true,
+				yes: true,
+				skipLockfileSync: true,
+				rootDir: webOnlyRoot
+			});
+			expect(dryPlan.some((a) => a.kind === 'delete' && a.path === 'apps/native')).toBe(true);
+			expect(dryPlan.some((a) => a.kind === 'write' && a.path.startsWith('apps/native/'))).toBe(false);
+			expect(existsSync(join(webOnlyRoot, 'apps/native'))).toBe(true);
+
+			runInit({
+				target: 'cloud',
+				variant: 'light',
+				cloud: 'gcp',
+				native: 'none',
+				name: 'web-only',
+				dryRun: false,
+				yes: true,
+				skipLockfileSync: true,
+				rootDir: webOnlyRoot
+			});
+			expect(existsSync(join(webOnlyRoot, 'apps/native'))).toBe(false);
+			expect(existsSync(join(webOnlyRoot, '.github/workflows/native-desktop-ci.yml'))).toBe(false);
+			expect(existsSync(join(webOnlyRoot, '.github/workflows/native-mobile-ci.yml'))).toBe(false);
+			const dependabot = readFileSync(join(webOnlyRoot, '.github/dependabot.yml'), 'utf8');
+			expect(dependabot).not.toContain('directory: "/apps/native"');
+			expect(dependabot).not.toContain('directory: "/apps/native/src-tauri"');
+			expect(readFileSync(join(webOnlyRoot, 'apps/web/.env.example'), 'utf8')).not.toContain(
+				'NATIVE_DEEP_LINK_SCHEME'
+			);
+		} finally {
+			rmSync(webOnlyRoot, { recursive: true, force: true });
 		}
 	});
 });

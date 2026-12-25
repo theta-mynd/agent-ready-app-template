@@ -15,6 +15,10 @@ on:
       - "apps/api/**/*.rs"
       - "apps/native/src-tauri/**/*.rs"
       - "apps/desktop-local/src-tauri/**/*.rs"
+      # Mobile project and Tauri config files that `init` / `scaffold` rewrite on `--name`.
+      - "apps/native/src-tauri/tauri.conf.json"
+      - "apps/native/src-tauri/gen/android/**"
+      - "apps/native/src-tauri/gen/apple/**"
       - "compose.yaml"
       - "docker/**"
       - ".github/workflows/**"
@@ -31,6 +35,10 @@ on:
       - "apps/api/**/*.rs"
       - "apps/native/src-tauri/**/*.rs"
       - "apps/desktop-local/src-tauri/**/*.rs"
+      # Mobile project and Tauri config files that `init` / `scaffold` rewrite on `--name`.
+      - "apps/native/src-tauri/tauri.conf.json"
+      - "apps/native/src-tauri/gen/android/**"
+      - "apps/native/src-tauri/gen/apple/**"
       - "compose.yaml"
       - "docker/**"
       - ".github/workflows/**"
