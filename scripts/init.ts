@@ -3268,6 +3268,53 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 					}
 				);
 			}
+
+			const nativeLibPath = join(root, 'apps/native/src-tauri/src/lib.rs');
+			if (existsSync(nativeLibPath)) {
+				addWrite(
+					'apps/native/src-tauri/src/lib.rs',
+					`Set DEFAULT_WINDOW_TITLE to "${display}"`,
+					() => {
+						const src = readFileSync(nativeLibPath, 'utf8');
+						writeFileSync(
+							nativeLibPath,
+							src.replace(
+								/const DEFAULT_WINDOW_TITLE: &str = "Agent Ready App";/,
+								`const DEFAULT_WINDOW_TITLE: &str = "${display}";`
+							),
+							'utf8'
+						);
+					}
+				);
+			}
+
+			const nativeIndexHtmlPath = join(root, 'apps/native/public/index.html');
+			if (existsSync(nativeIndexHtmlPath)) {
+				addWrite(
+					'apps/native/public/index.html',
+					`Set native setup page display name to "${display}"`,
+					() => {
+						const src = readFileSync(nativeIndexHtmlPath, 'utf8');
+						writeFileSync(nativeIndexHtmlPath, src.replaceAll('Agent Ready App', display), 'utf8');
+					}
+				);
+			}
+
+			const nativeCapabilityPath = join(root, 'apps/native/src-tauri/capabilities/default.json');
+			if (existsSync(nativeCapabilityPath)) {
+				addWrite(
+					'apps/native/src-tauri/capabilities/default.json',
+					`Set native capability description display name to "${display}"`,
+					() => {
+						const src = readFileSync(nativeCapabilityPath, 'utf8');
+						writeFileSync(
+							nativeCapabilityPath,
+							src.replaceAll('Agent Ready App', display),
+							'utf8'
+						);
+					}
+				);
+			}
 		}
 
 		// The web server's development default must name the same scheme as the native shell, or the

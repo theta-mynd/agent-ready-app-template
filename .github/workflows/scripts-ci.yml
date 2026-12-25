@@ -17,6 +17,8 @@ on:
       - "apps/desktop-local/src-tauri/**/*.rs"
       # Mobile project and Tauri config files that `init` / `scaffold` rewrite on `--name`.
       - "apps/native/src-tauri/tauri.conf.json"
+      - "apps/native/public/index.html"
+      - "apps/native/src-tauri/capabilities/default.json"
       - "apps/native/src-tauri/gen/android/**"
       - "apps/native/src-tauri/gen/apple/**"
       - "compose.yaml"
@@ -37,6 +39,8 @@ on:
       - "apps/desktop-local/src-tauri/**/*.rs"
       # Mobile project and Tauri config files that `init` / `scaffold` rewrite on `--name`.
       - "apps/native/src-tauri/tauri.conf.json"
+      - "apps/native/public/index.html"
+      - "apps/native/src-tauri/capabilities/default.json"
       - "apps/native/src-tauri/gen/android/**"
       - "apps/native/src-tauri/gen/apple/**"
       - "compose.yaml"

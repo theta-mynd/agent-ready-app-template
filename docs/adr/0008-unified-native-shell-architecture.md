@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "claude-code/claude-opus-5-6"
-  at: "2026-12-25T14:54:00+09:00"
+  at: "2026-12-25T15:20:00+09:00"
 stale_after: "2027-06-25T00:00:00Z"
 sources:
   - id: tauri-v2-mobile
@@ -54,7 +54,7 @@ sources:
 # ADR-0008: Unified Native Shell Architecture (Tauri v2 Desktop & Mobile — iOS / Android)
 
 - **Related ADRs:** [ADR-0001: Light (GCP)](./0001-light-architecture.md) | [ADR-0002: Standard (GCP)](./0002-standard-architecture.md) | [ADR-0003: Light (AWS)](./0003-aws-light-architecture.md) | [ADR-0004: Standard (AWS)](./0004-aws-standard-architecture.md) | [ADR-0005: Light (Azure)](./0005-azure-light-architecture.md) | [ADR-0006: Standard (Azure)](./0006-azure-standard-architecture.md) | [ADR-0007: Standalone Local Desktop](./0007-desktop-local-architecture.md)
-- **Implementation Tracking:** [Issue #253](https://github.com/theta-mynd/agent-ready-app-template/issues/253) (parent) | [Issue #373](https://github.com/theta-mynd/agent-ready-app-template/issues/373) (Phase 1: rename `apps/desktop/` -> `apps/native/`) | [Issue #374](https://github.com/theta-mynd/agent-ready-app-template/issues/374) (Phase 2a: Android & mobile Rust foundation) | [Issue #401](https://github.com/theta-mynd/agent-ready-app-template/issues/401) (Phase 2b: iOS `gen/apple/` & Simulator verification) | [Issue #375](https://github.com/theta-mynd/agent-ready-app-template/issues/375) (Phase 3: CLI `--platforms` / `--native` & mobile renaming) | [Issue #376](https://github.com/theta-mynd/agent-ready-app-template/issues/376) (Phase 4: docs, ADR, diagrams) | Follow-ups: [#405](https://github.com/theta-mynd/agent-ready-app-template/issues/405) (hosted macOS CI runner) | [#408](https://github.com/theta-mynd/agent-ready-app-template/issues/408) (remaining template display names)
+- **Implementation Tracking:** [Issue #253](https://github.com/theta-mynd/agent-ready-app-template/issues/253) (parent) | [Issue #373](https://github.com/theta-mynd/agent-ready-app-template/issues/373) (Phase 1: rename `apps/desktop/` -> `apps/native/`) | [Issue #374](https://github.com/theta-mynd/agent-ready-app-template/issues/374) (Phase 2a: Android & mobile Rust foundation) | [Issue #401](https://github.com/theta-mynd/agent-ready-app-template/issues/401) (Phase 2b: iOS `gen/apple/` & Simulator verification) | [Issue #375](https://github.com/theta-mynd/agent-ready-app-template/issues/375) (Phase 3: CLI `--platforms` / `--native` & mobile renaming) | [Issue #376](https://github.com/theta-mynd/agent-ready-app-template/issues/376) (Phase 4: docs, ADR, diagrams) | [Issue #408](https://github.com/theta-mynd/agent-ready-app-template/issues/408) (remaining template display names) | Follow-up: [#405](https://github.com/theta-mynd/agent-ready-app-template/issues/405) (hosted macOS CI runner)
 
 ---
 
@@ -109,7 +109,6 @@ Prior to this decision, the cloud-backed remote WebView shell lived under `apps/
 - **Known Limitations / Follow-Ups:**
   - The iOS CI job has not passed yet: no hosted arm64 macOS runner has been assigned to it, so the iOS build is verified only locally ([Issue #405](https://github.com/theta-mynd/agent-ready-app-template/issues/405)).
   - Not verified yet: a completed sign-in with a real identity provider on mobile, physical devices, Android 14–16, and release (minified) mobile builds.
-  - Three remaining `"Agent Ready App"` display-name strings (`src-tauri/src/lib.rs`, `public/index.html`, `capabilities/default.json`) are tracked in [Issue #408](https://github.com/theta-mynd/agent-ready-app-template/issues/408).
   - The navigation policy only covers what each WebView reports. Cross-origin `http(s)` frames load on Windows and Android, and on Android a cross-origin form `POST` also loads in the window. These pages get no IPC access.
   - `tauri ios build` does not pass `APP_URL` from the shell to the Rust build; `apps/native/README.md` documents the `.cargo/config.toml` setting that works on both mobile platforms.
   - `cargo-about` covers Rust crates only; downstream teams distributing store binaries should add Gradle/iOS notice generation for native platform libraries.

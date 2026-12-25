@@ -621,6 +621,20 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(
 				readFileSync(join(tempRoot, 'apps/native/src-tauri/src/identity.rs'), 'utf8')
 			).toContain('pub const DEEP_LINK_SCHEME: &str = "demostdapp";');
+			const nativeLibRs = readFileSync(join(tempRoot, 'apps/native/src-tauri/src/lib.rs'), 'utf8');
+			expect(nativeLibRs).toContain('const DEFAULT_WINDOW_TITLE: &str = "Demo Std App";');
+			expect(nativeLibRs).not.toContain('Agent Ready App');
+			const nativeIndexHtml = readFileSync(join(tempRoot, 'apps/native/public/index.html'), 'utf8');
+			expect(nativeIndexHtml).toContain('<title>Demo Std App — Native Setup</title>');
+			expect(nativeIndexHtml).toContain('<h1>Demo Std App</h1>');
+			expect(nativeIndexHtml).not.toContain('Agent Ready App');
+			const nativeCapRaw = readFileSync(
+				join(tempRoot, 'apps/native/src-tauri/capabilities/default.json'),
+				'utf8'
+			);
+			expect(nativeCapRaw).not.toContain('Agent Ready App');
+			const nativeCap = JSON.parse(nativeCapRaw) as { description: string };
+			expect(nativeCap.description).toContain('Demo Std App');
 			const webDesktopAuth = readFileSync(
 				join(tempRoot, 'apps/web/src/lib/server/native-auth.ts'),
 				'utf8'
