@@ -3446,6 +3446,8 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			}
 
 			// Apple / iOS Xcode project, targets, schemes, bundle identifier, and deep-link scheme.
+			// Replace the package name once per file, without a separate `_iOS` pass: a slug that itself
+			// ends in "agent-ready-app" (e.g. `my-agent-ready-app`) would be matched and expanded twice.
 			const appleRootRel = 'apps/native/src-tauri/gen/apple';
 			const projectYmlRel = `${appleRootRel}/project.yml`;
 			const projectYmlPath = join(root, projectYmlRel);
@@ -3459,7 +3461,6 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 							projectYmlPath,
 							src
 								.replaceAll('com.example.agent-ready-app', bundleId)
-								.replaceAll('agent-ready-app-native_iOS', `${nativePkgName}_iOS`)
 								.replaceAll('agent-ready-app-native', nativePkgName)
 								.replaceAll('PRODUCT_NAME: Agent Ready App', `PRODUCT_NAME: ${display}`),
 							'utf8'
@@ -3548,7 +3549,6 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 							pbxprojPath,
 							src
 								.replaceAll('com.example.agent-ready-app', bundleId)
-								.replaceAll('agent-ready-app-native_iOS', `${nativePkgName}_iOS`)
 								.replaceAll('agent-ready-app-native', nativePkgName)
 								.replaceAll('PRODUCT_NAME = "Agent Ready App";', `PRODUCT_NAME = "${display}";`),
 							'utf8'

@@ -2323,6 +2323,49 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 		}
 	}, 60_000);
 
+	it('renames the Xcode project once when the slug itself ends in agent-ready-app', () => {
+		const destDir = createEmptyTargetDir();
+		try {
+			runScaffold({
+				target: 'native',
+				name: 'my-agent-ready-app',
+				withCi: false,
+				withDocs: false,
+				force: false,
+				dryRun: false,
+				yes: true,
+				destDir,
+				templateRoot: REPO_ROOT
+			});
+			const appleDir = join(destDir, 'apps/native/src-tauri/gen/apple');
+			const pkgName = 'my-agent-ready-app-native';
+			const projectYml = readFileSync(join(appleDir, 'project.yml'), 'utf8');
+			const pbxproj = readFileSync(join(appleDir, `${pkgName}.xcodeproj/project.pbxproj`), 'utf8');
+			const xcscheme = readFileSync(
+				join(appleDir, `${pkgName}.xcodeproj/xcshareddata/xcschemes/${pkgName}_iOS.xcscheme`),
+				'utf8'
+			);
+			for (const content of [projectYml, pbxproj, xcscheme]) {
+				expect(content).toContain(`${pkgName}_iOS`);
+				expect(content).not.toContain('my-my-');
+			}
+			expect(projectYml).toContain('PRODUCT_BUNDLE_IDENTIFIER: com.example.my-agent-ready-app\n');
+
+			// Every file the Xcode project points at must exist under its renamed path.
+			const referenced = [
+				...pbxproj.matchAll(/(?:INFOPLIST_FILE|CODE_SIGN_ENTITLEMENTS) = "([^"]+)";/g)
+			].map((match) => match[1] ?? '');
+			expect(new Set(referenced)).toEqual(
+				new Set([`${pkgName}_iOS/Info.plist`, `${pkgName}_iOS/${pkgName}_iOS.entitlements`])
+			);
+			for (const file of referenced) {
+				expect(existsSync(join(appleDir, file))).toBe(true);
+			}
+		} finally {
+			rmSync(destDir, { recursive: true, force: true });
+		}
+	});
+
 	it('supports --platforms pruning for native and both targets and rejects invalid combinations', () => {
 		const deskOnlyDir = createEmptyTargetDir();
 		const mobOnlyDir = createEmptyTargetDir();
