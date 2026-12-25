@@ -13,7 +13,7 @@
     <mxCell id="web_browser" value="&lt;b&gt;Web Browser&lt;/b&gt;&lt;br&gt;Home: shadcn-svelte (sidebar-07)&lt;br&gt;Login: shadcn-svelte (login-03)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=11;" vertex="1" parent="clients">
       <mxGeometry x="12" y="38" width="186" height="82" as="geometry"/>
     </mxCell>
-    <mxCell id="tauri_desktop" value="&lt;b&gt;Desktop App (Tauri)&lt;/b&gt;&lt;br&gt;Wraps apps/web&lt;br&gt;OAuth: OS Browser + Deep Link" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=11;" vertex="1" parent="clients">
+    <mxCell id="tauri_desktop" value="&lt;b&gt;Native App (Tauri v2)&lt;/b&gt;&lt;br&gt;Desktop &amp;amp; Mobile (apps/native)&lt;br&gt;OAuth: OS Browser + Deep Link" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=11;" vertex="1" parent="clients">
       <mxGeometry x="12" y="134" width="186" height="82" as="geometry"/>
     </mxCell>
 

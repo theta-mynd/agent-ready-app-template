@@ -13,8 +13,8 @@ For the MCP servers, agent skills/plugins, and `draw.io` CLI setup used to desig
 ![Light Architecture (GCP)](./gcp/light-architecture.drawio.svg)
 
 - **Editable Diagram:** [gcp/light-architecture.drawio](./gcp/light-architecture.drawio)
-- **ADR (OKF v0.3):** [ADR-0001: Light Architecture Design](../adr/0001-light-architecture.md)
-- **Summary:** `<$10/month`, Cloud Run v2 (`min_instance_count = 0`, `asia-northeast1`), single-container Svelte 5 + SvelteKit 3 (`adapter-bun`, distroless, `shadcn-svelte` `sidebar-07` / `login-03`), `better-auth` Stateless Cookie + Google OAuth only (with env-based Allowlist & E2E toggle), Cloud Firestore Standard (Always Free tier), and Tauri desktop wrapper (OS browser + Deep Link OAuth).
+- **ADR (OKF v0.3):** [ADR-0001: Light Architecture Design](../adr/0001-light-architecture.md) | [ADR-0008: Unified Native Shell Architecture](../adr/0008-unified-native-shell-architecture.md)
+- **Summary:** `<$10/month`, Cloud Run v2 (`min_instance_count = 0`, `asia-northeast1`), single-container Svelte 5 + SvelteKit 3 (`adapter-bun`, distroless, `shadcn-svelte` `sidebar-07` / `login-03`), `better-auth` Stateless Cookie + Google OAuth only (with env-based Allowlist & E2E toggle), Cloud Firestore Standard (Always Free tier), and unified Tauri v2 desktop & mobile shell (`apps/native`, OS browser + Deep Link OAuth).
 
 ### Standard Architecture (Roadmap in Progress)
 
