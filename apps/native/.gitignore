@@ -15,6 +15,14 @@ src-tauri/gen/android/app/src/main/assets/resources/
 *.keystore
 *.jks
 
+# iOS build outputs & generated assets
+src-tauri/gen/apple/.tauri/
+src-tauri/gen/apple/build/
+src-tauri/gen/apple/Externals/
+src-tauri/gen/apple/Pods/
+src-tauri/gen/apple/xcuserdata/
+src-tauri/gen/apple/assets/resources/
+
 # Environment variables & secrets
 .env
 .env.*

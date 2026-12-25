@@ -985,6 +985,28 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 				readFileSync(join(destDir, androidDir, 'app/src/main/AndroidManifest.xml'), 'utf8')
 			).toContain('android:scheme="mydesk"');
 
+			// Every committed Apple project file is placed, and nothing else from gen/apple.
+			const appleDir = 'apps/native/src-tauri/gen/apple';
+			const trackedApple = Bun.spawnSync(['git', 'ls-files', '-z', '--', appleDir], {
+				cwd: REPO_ROOT
+			})
+				.stdout.toString()
+				.split('\0')
+				.filter((file) => file !== '')
+				.sort();
+			expect(trackedApple).toContain(`${appleDir}/project.yml`);
+			const placedApple = readdirSync(join(destDir, appleDir), {
+				recursive: true,
+				withFileTypes: true
+			})
+				.filter((entry) => entry.isFile())
+				.map((entry) => relative(destDir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+				.sort();
+			expect(placedApple).toEqual(trackedApple);
+			expect(
+				readFileSync(join(destDir, appleDir, 'agent-ready-app-native_iOS/Info.plist'), 'utf8')
+			).toContain('<string>mydesk</string>');
+
 			const mainRs = readFileSync(join(destDir, 'apps/native/src-tauri/src/main.rs'), 'utf8');
 			expect(mainRs).toContain('my_desk_native_lib::run()');
 

@@ -3252,6 +3252,26 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			});
 		}
 
+		// The deep-link plugin rewrites CFBundleURLTypes in Info.plist from `tauri.conf.json` on
+		// every iOS build, and the native unit tests compare the two, so rename both together.
+		const iosInfoPlistRel = 'apps/native/src-tauri/gen/apple/agent-ready-app-native_iOS/Info.plist';
+		const iosInfoPlistPath = join(root, iosInfoPlistRel);
+		if (existsSync(iosInfoPlistPath)) {
+			addWrite(iosInfoPlistRel, `Set iOS deep-link scheme to "${scheme}"`, () => {
+				const src = readFileSync(iosInfoPlistPath, 'utf8');
+				writeFileSync(
+					iosInfoPlistPath,
+					src
+						.replaceAll('<string>agentreadyapp</string>', `<string>${scheme}</string>`)
+						.replaceAll(
+							'<string>$(PRODUCT_BUNDLE_IDENTIFIER).agentreadyapp</string>',
+							`<string>$(PRODUCT_BUNDLE_IDENTIFIER).${scheme}</string>`
+						),
+					'utf8'
+				);
+			});
+		}
+
 		// Infra files (operate on promoted infra/)
 		if (options.cloud === 'aws') {
 			addWrite('infra/package.json', `Set AWS CDK package name to "${slug}-infra"`, () => {

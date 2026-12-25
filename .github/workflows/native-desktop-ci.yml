@@ -5,12 +5,10 @@ on:
     branches: ["main"]
     paths:
       - "apps/native/**"
-      - "!apps/native/src-tauri/gen/apple/**"
       - ".github/workflows/native-desktop-ci.yml"
   pull_request:
     paths:
       - "apps/native/**"
-      - "!apps/native/src-tauri/gen/apple/**"
       - ".github/workflows/native-desktop-ci.yml"
   workflow_dispatch:
 

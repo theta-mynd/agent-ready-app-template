@@ -109,6 +109,17 @@ fn log_refusal(refusal: Option<Refusal>, url: &Url) {
     }
 }
 
+/// Opens the gate and handles the links it held, after the calling WebView callback has returned.
+fn release_held_deep_links(app: &AppHandle, gate: &DeepLinkGate, app_origin: Option<&Url>) {
+    let held = gate.open();
+    if held.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    let origin = app_origin.cloned();
+    std::thread::spawn(move || handle_deep_links(&app, &held, origin.as_ref()));
+}
+
 fn focus_main_window(_app: &AppHandle) {
     #[cfg(desktop)]
     if let Some(window) = _app.get_webview_window("main") {
@@ -216,6 +227,8 @@ pub fn run() {
             let link_gate = Arc::new(DeepLinkGate::new(cfg!(mobile)));
             let load_gate = Arc::clone(&link_gate);
             let load_origin = app_url.clone();
+            #[cfg(target_os = "ios")]
+            let (nav_gate, nav_origin) = (Arc::clone(&link_gate), app_url.clone());
             let builder = WebviewWindowBuilder::new(app, "main", webview_url);
             #[cfg(desktop)]
             let builder = builder
@@ -229,19 +242,16 @@ pub fn run() {
                     if payload.event() != PageLoadEvent::Started {
                         return;
                     }
-                    let held = load_gate.open();
-                    if held.is_empty() {
-                        return;
-                    }
-                    let handle = window.app_handle().clone();
-                    let origin = load_origin.clone();
-                    // Navigate after this WebView callback has returned.
-                    std::thread::spawn(move || {
-                        handle_deep_links(&handle, &held, origin.as_ref());
-                    });
+                    release_held_deep_links(window.app_handle(), &load_gate, load_origin.as_ref());
                 })
                 // Both handlers only carry out the plan the policy returns.
                 .on_navigation(move |url| {
+                    // WKWebView reports `Started` only once the server has answered, so a launch
+                    // without a connection would hold every deep link until the app is restarted.
+                    // It also asks for this decision on the initial load, which Android does not.
+                    #[cfg(target_os = "ios")]
+                    release_held_deep_links(&nav_handle, &nav_gate, nav_origin.as_ref());
+
                     if deep_link::is_licenses_deep_link(url) {
                         let plan = nav_policy.plan_licenses(&nav_throttles, Instant::now());
                         if plan.open_in_os {
@@ -591,6 +601,141 @@ mod tests {
         assert!(
             manifest.contains(&scheme_attr),
             "AndroidManifest.xml must register custom URL scheme {scheme_attr}"
+        );
+    }
+
+    #[test]
+    fn ios_project_matches_tauri_config_and_minimum_os_policy() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let config = read_json(&manifest_dir.join("tauri.conf.json"));
+
+        assert_eq!(
+            config["bundle"]["iOS"]["minimumSystemVersion"].as_str(),
+            Some("26.0"),
+            "iOS minimumSystemVersion must stay at 26.0 or higher"
+        );
+
+        let mobile_schemes: Vec<&str> = config["plugins"]["deep-link"]["mobile"]
+            .as_array()
+            .expect("plugins.deep-link.mobile must be an array")
+            .iter()
+            .filter_map(|entry| entry["scheme"].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            mobile_schemes.contains(&identity::DEEP_LINK_SCHEME),
+            "plugins.deep-link.mobile must list {}; found {mobile_schemes:?}",
+            identity::DEEP_LINK_SCHEME
+        );
+
+        let apple_dir = manifest_dir.join("gen").join("apple");
+
+        let project_yml = std::fs::read_to_string(apple_dir.join("project.yml"))
+            .expect("gen/apple/project.yml should be readable");
+        assert!(
+            project_yml.contains("iOS: 26.0"),
+            "project.yml must pin deploymentTarget.iOS to 26.0"
+        );
+
+        let pbxproj = std::fs::read_to_string(
+            apple_dir
+                .join("agent-ready-app-native.xcodeproj")
+                .join("project.pbxproj"),
+        )
+        .expect("project.pbxproj should be readable");
+        let deployment_targets: Vec<&str> = pbxproj
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("IPHONEOS_DEPLOYMENT_TARGET ="))
+            .collect();
+        assert!(
+            deployment_targets.len() >= 2,
+            "project.pbxproj must declare IPHONEOS_DEPLOYMENT_TARGET for debug and release; found {deployment_targets:?}"
+        );
+        for line in &deployment_targets {
+            assert_eq!(
+                *line, "IPHONEOS_DEPLOYMENT_TARGET = 26.0;",
+                "every Xcode build configuration must pin IPHONEOS_DEPLOYMENT_TARGET = 26.0"
+            );
+        }
+
+        let podfile = std::fs::read_to_string(apple_dir.join("Podfile"))
+            .expect("gen/apple/Podfile should be readable");
+        assert!(
+            podfile.contains("platform :ios, '26.0'"),
+            "Podfile must pin platform :ios, '26.0'"
+        );
+
+        let ios_dir = apple_dir.join("agent-ready-app-native_iOS");
+        let info_plist = std::fs::read_to_string(ios_dir.join("Info.plist"))
+            .expect("gen/apple/agent-ready-app-native_iOS/Info.plist should be readable");
+        assert!(
+            info_plist.contains("<key>CFBundleURLTypes</key>"),
+            "Info.plist must declare CFBundleURLTypes for deep-link callbacks"
+        );
+        assert!(
+            info_plist.contains("<key>CFBundleURLSchemes</key>"),
+            "Info.plist must declare CFBundleURLSchemes for deep-link callbacks"
+        );
+        // `tauri ios build` rewrites the bundle versions from `tauri.conf.json` (without a
+        // prerelease tag), so a version bump that leaves them behind makes every iOS build modify
+        // the committed project.
+        let version = config["version"]
+            .as_str()
+            .and_then(|version| version.split(['-', '+']).next())
+            .expect("tauri.conf.json must define a string version");
+        let plist_string = |key: &str| {
+            let tag = format!("<key>{key}</key>");
+            info_plist
+                .split_once(&tag)
+                .and_then(|(_, rest)| rest.split_once("<string>"))
+                .and_then(|(_, rest)| rest.split_once("</string>"))
+                .map(|(value, _)| value)
+        };
+        assert_eq!(
+            plist_string("CFBundleShortVersionString"),
+            Some(version),
+            "set CFBundleShortVersionString in Info.plist to the tauri.conf.json version"
+        );
+        assert_eq!(
+            plist_string("CFBundleVersion"),
+            Some(version),
+            "set CFBundleVersion in Info.plist to the tauri.conf.json version"
+        );
+        let project_yml_value = |key: &str| {
+            let prefix = format!("{key}:");
+            project_yml.lines().map(str::trim).find_map(|line| {
+                line.strip_prefix(&prefix)
+                    .map(|value| value.trim().trim_matches('"').trim_matches('\''))
+            })
+        };
+        assert_eq!(
+            project_yml_value("CFBundleShortVersionString"),
+            Some(version),
+            "set CFBundleShortVersionString in project.yml to the tauri.conf.json version"
+        );
+        assert_eq!(
+            project_yml_value("CFBundleVersion"),
+            Some(version),
+            "set CFBundleVersion in project.yml to the tauri.conf.json version"
+        );
+        let scheme_entry = format!("<string>{}</string>", identity::DEEP_LINK_SCHEME);
+        assert!(
+            info_plist.contains(&scheme_entry),
+            "Info.plist must register custom URL scheme {scheme_entry}"
+        );
+        assert!(
+            !info_plist.contains("NSAllowsArbitraryLoads"),
+            "Info.plist must keep App Transport Security enabled (no NSAllowsArbitraryLoads)"
+        );
+
+        let entitlements =
+            std::fs::read_to_string(ios_dir.join("agent-ready-app-native_iOS.entitlements"))
+                .expect("iOS entitlements file should be readable");
+        assert!(
+            !entitlements.contains("com.apple.developer.associated-domains"),
+            "iOS entitlements must not require associated-domains when appLink is false"
         );
     }
 }

@@ -96,6 +96,7 @@ This file defines shared rules for all AI coding agents and contributors working
   - `apps/desktop-local/package.json`
   - `apps/desktop-local/src-tauri/Cargo.toml`
   - `apps/desktop-local/src-tauri/tauri.conf.json`
+  - Also set the same version in the committed Apple project: `CFBundleShortVersionString` and `CFBundleVersion` in `apps/native/src-tauri/gen/apple/agent-ready-app-native_iOS/Info.plist` (checked by the native unit tests) and in `apps/native/src-tauri/gen/apple/project.yml`.
 - **Changelog & Release Notes:**
   - Maintain `CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format (English-only).
   - Keep `.github/release.yml` configured so GitHub Release Notes categorize PRs cleanly.
