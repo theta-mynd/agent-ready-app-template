@@ -194,7 +194,7 @@ Before building a release installer (`bun run build` / `cargo build --release`),
    - **iOS:** replace the old identifier in `gen/apple/project.yml` and in `gen/apple/<pkg>.xcodeproj/project.pbxproj`.
    - Run `bun run check` to confirm that both projects match `tauri.conf.json`.
 
-> **Note on `bun run init` / scaffold CLI:** Passing `--name <slug>` rewrites `identifier` (`com.example.<slug>`), package/crate names, the deep-link scheme (across `tauri.conf.json`, `src/identity.rs`, and `apps/web/src/lib/server/native-auth.ts`), and the committed mobile projects:
+> **Note on `bun run init` / scaffold CLI:** Passing `--name <slug>` rewrites `identifier` (`com.example.<slug>`), package/crate names, the deep-link scheme (across `tauri.conf.json`, `src/identity.rs`, and `apps/web/src/lib/server/native-auth.ts`), the display name (`productName` in `tauri.conf.json`, which is also the desktop window title; its fallback in `src/lib.rs`; `public/index.html`; and the `capabilities/default.json` description), and the committed mobile projects:
 >
 > - **Android (`src-tauri/gen/android/`):** converts hyphens to underscores (`com.example.<snake>`), updates `namespace` / `applicationId` in `app/build.gradle.kts`, theme and scheme in `AndroidManifest.xml`, `strings.xml`, `themes.xml` / `values-night/themes.xml`, and `MainActivity.kt` package, and relocates the Kotlin and `buildSrc` package directories.
 > - **Apple / iOS (`src-tauri/gen/apple/`):** updates `project.yml`, `Podfile`, `Info.plist`, `project.pbxproj`, and `<pkg>_iOS.xcscheme`, and renames `Sources/<pkg>/`, `<pkg>_iOS/`, `<pkg>_iOS.entitlements`, and `<pkg>.xcodeproj` (keeping `CFBundleShortVersionString` / `CFBundleVersion` synchronized with `tauri.conf.json`).
