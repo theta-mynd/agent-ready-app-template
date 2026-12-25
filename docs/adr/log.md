@@ -1,5 +1,8 @@
 # Directory Update Log
 
+## 2026-12-25
+* **Creation**: Authored [ADR-0008: Unified Native Shell Architecture (Tauri v2 Desktop & Mobile — iOS / Android)](0008-unified-native-shell-architecture.md) (`draft` / `proposed`) along with its synchronized Japanese mirror ([docs/ja/adr/0008-unified-native-shell-architecture.md](../ja/adr/0008-unified-native-shell-architecture.md)), registered them in [index.md](index.md), and updated `apps/native/README.md`, `README.md`, `docs/ja/README.md`, `docs/architecture/README.md`, `docs/ja/architecture/README.md`, and the six cloud `.drawio` / `.drawio.svg` architecture diagrams for unified `apps/native/` ([Issue #376](https://github.com/theta-mynd/agent-ready-app-template/issues/376)).
+
 ## 2026-12-24
 * **Update**: Added bounded PostgreSQL pool timeouts (`10s` connect / `5s` statement / `8s` query) in `apps/web/src/lib/server/standard/auth-db.ts` and updated the Aurora `0 ACU` wake-up note (including that the limits apply per step, not per request) in [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)) ([Issue #365](https://github.com/theta-mynd/agent-ready-app-template/issues/365)).
 * **Update**: Aligned the Aurora `0 ACU` wake-up note in [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)) with the implemented `apps/api` pool and `apps/web` RPC timeouts ([Issue #363](https://github.com/theta-mynd/agent-ready-app-template/issues/363)).

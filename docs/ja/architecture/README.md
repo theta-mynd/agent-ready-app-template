@@ -13,8 +13,8 @@ GCP・AWS・Azure のアーキテクチャ設計および構成図更新に使�
 ![Light Architecture (GCP)](../../architecture/gcp/light-architecture.drawio.svg)
 
 - **編集可能な構成図:** [gcp/light-architecture.drawio](../../architecture/gcp/light-architecture.drawio)
-- **ADR（日本語ミラー）:** [ADR-0001: Light 構成アーキテクチャ設計](../adr/0001-light-architecture.md)
-- **概要:** 月額 `$10` 未満、Cloud Run v2（`min_instance_count = 0`, `asia-northeast1`）、Svelte 5 + SvelteKit 3 単一コンテナ（`adapter-bun`、distroless、`shadcn-svelte` `sidebar-07` / `login-03`）、`better-auth` Stateless Cookie + Google OAuth のみ（環境変数ベース Allowlist & E2E 切替対応）、Cloud Firestore Standard（永年無料枠）、Tauri デスクトップラッパー（OS ブラウザ + Deep Link OAuth）。
+- **ADR（日本語ミラー）:** [ADR-0001: Light 構成アーキテクチャ設計](../adr/0001-light-architecture.md) | [ADR-0008: 統合ネイティブシェル構成アーキテクチャ設計](../adr/0008-unified-native-shell-architecture.md)
+- **概要:** 月額 `$10` 未満、Cloud Run v2（`min_instance_count = 0`, `asia-northeast1`）、Svelte 5 + SvelteKit 3 単一コンテナ（`adapter-bun`、distroless、`shadcn-svelte` `sidebar-07` / `login-03`）、`better-auth` Stateless Cookie + Google OAuth のみ（環境変数ベース Allowlist & E2E 切替対応）、Cloud Firestore Standard（永年無料枠）、統合 Tauri v2 デスクトップ & モバイルシェル（`apps/native`、OS ブラウザ + Deep Link OAuth）。
 
 ### Standard 構成（段階的に実装中）
 

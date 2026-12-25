@@ -1,7 +1,7 @@
 ---
 okf_version: "0.3"
 title: "agent-ready-app-template Architecture Decision Records"
-description: "OKF v0.3 formatted Architecture Decision Records (ADRs) for agent-ready-app-template covering GCP, AWS, and Azure Light and Standard architectures, standalone local desktop architecture, auth, datastore, RLS, and IaC decisions."
+description: "OKF v0.3 formatted Architecture Decision Records (ADRs) for agent-ready-app-template covering GCP, AWS, and Azure Light and Standard architectures, standalone local desktop architecture, unified native desktop/mobile shell architecture, auth, datastore, RLS, and IaC decisions."
 license: MIT
 ---
 
@@ -14,6 +14,7 @@ license: MIT
 * [ADR-0005: Light Architecture Design (Azure / <$10/month / Scale-to-Zero)](./0005-azure-light-architecture.md) - Azure Container Apps (Workload Profiles v2 Consumption, `linux/amd64`, managed HTTPS ingress, scale-to-zero), Better Auth Stateless JWE Cookie + Microsoft Entra ID (Workforce) and/or Google OAuth, Azure Cosmos DB for NoSQL (Serverless, `disableLocalAuth`, Entra RBAC), Key Vault, ACR Basic, Tauri, and `infra/azure/light/` Azure Bicep + AVM.
 * [ADR-0006: Standard Architecture Design (Azure / VNet Container Apps + Rust Connect RPC API + Private PostgreSQL 18 RLS)](./0006-azure-standard-architecture.md) - VNet-injected Azure Container Apps (`web` external HTTPS + internal-only `api` via built-in Envoy + `db-bootstrap`/`api-migrate` Jobs, optional `prod` App Gateway WAF), Better Auth PostgreSQL DB sessions + Microsoft Entra ID (Workforce) / Google OAuth, Private VNet Azure Database for PostgreSQL 18 Flexible Server with 4-layer security & `FORCE RLS`, and `infra/azure/standard/` Azure Bicep + AVM.
 * [ADR-0007: Standalone Local Desktop Architecture (Tauri v2 + SvelteKit Static SPA + Bundled SQLite)](./0007-desktop-local-architecture.md) - Cloud-free, single-binary Tauri v2 desktop app (`apps/desktop-local/`, preserved as `apps/desktop-local/` on scaffold) with Svelte 5 + SvelteKit 3 (`@sveltejs/adapter-static`), bundled `rusqlite` behind swappable Repository traits, Argon2id local user authentication (debug-only test seed / release First-Time Setup), and Rust-encapsulated native file dialog JSON export/import.
+* [ADR-0008: Unified Native Shell Architecture (Tauri v2 Desktop & Mobile — iOS / Android)](./0008-unified-native-shell-architecture.md) - Unified cloud-backed Tauri v2 shell (`apps/native/`) with committed `gen/android/` and `gen/apple/` projects, CLI pruning (`--platforms` / `--native`), OS-browser OAuth + custom scheme confirmation handoff, minimum OS policy (Android `minSdk = 34` / `targetSdk = 36`, iOS `26.0+`), zero-IPC bundled licenses (`<scheme>://licenses`), mobile runtime safeguards, and full `--name` mobile renaming.
 
 # Bundle & Supporting Files
 
@@ -26,6 +27,7 @@ license: MIT
 * [ADR-0005 (Japanese Mirror)](../ja/adr/0005-azure-light-architecture.md) - Synchronized Japanese translation outside the OKF bundle.
 * [ADR-0006 (Japanese Mirror)](../ja/adr/0006-azure-standard-architecture.md) - Synchronized Japanese translation outside the OKF bundle.
 * [ADR-0007 (Japanese Mirror)](../ja/adr/0007-desktop-local-architecture.md) - Synchronized Japanese translation outside the OKF bundle.
+* [ADR-0008 (Japanese Mirror)](../ja/adr/0008-unified-native-shell-architecture.md) - Synchronized Japanese translation outside the OKF bundle.
 * [Light Architecture Diagram (GCP / SVG)](../architecture/gcp/light-architecture.drawio.svg) - Editable diagram source in [gcp/light-architecture.drawio](../architecture/gcp/light-architecture.drawio).
 * [Standard Architecture Diagram (GCP / SVG)](../architecture/gcp/standard-architecture.drawio.svg) - Editable diagram source in [gcp/standard-architecture.drawio](../architecture/gcp/standard-architecture.drawio).
 * [Light Architecture Diagram (AWS / SVG)](../architecture/aws/light-architecture.drawio.svg) - Editable diagram source in [aws/light-architecture.drawio](../architecture/aws/light-architecture.drawio).
