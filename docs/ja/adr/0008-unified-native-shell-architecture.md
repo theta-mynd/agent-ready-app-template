@@ -3,7 +3,7 @@
 # ADR-0008: 統合ネイティブシェル構成アーキテクチャ設計（Tauri v2 デスクトップ & モバイル — iOS / Android）
 
 - **関連 ADR:** [ADR-0001: Light（GCP）](./0001-light-architecture.md) | [ADR-0002: Standard（GCP）](./0002-standard-architecture.md) | [ADR-0003: Light（AWS）](./0003-aws-light-architecture.md) | [ADR-0004: Standard（AWS）](./0004-aws-standard-architecture.md) | [ADR-0005: Light（Azure）](./0005-azure-light-architecture.md) | [ADR-0006: Standard（Azure）](./0006-azure-standard-architecture.md) | [ADR-0007: ローカル完結デスクトップ](./0007-desktop-local-architecture.md)
-- **実装トラッキング:** [Issue #253](https://github.com/theta-mynd/agent-ready-app-template/issues/253)（親 Issue） | [Issue #373](https://github.com/theta-mynd/agent-ready-app-template/issues/373)（Phase 1: `apps/desktop/` → `apps/native/` リネーム統合） | [Issue #374](https://github.com/theta-mynd/agent-ready-app-template/issues/374)（Phase 2a: Android & モバイル Rust 基盤） | [Issue #401](https://github.com/theta-mynd/agent-ready-app-template/issues/401)（Phase 2b: iOS `gen/apple/` & シミュレータ検証） | [Issue #375](https://github.com/theta-mynd/agent-ready-app-template/issues/375)（Phase 3: CLI `--platforms` / `--native` & モバイルリネーム） | [Issue #376](https://github.com/theta-mynd/agent-ready-app-template/issues/376)（Phase 4: ドキュメント・ADR・構成図） | フォローアップ: [#405](https://github.com/theta-mynd/agent-ready-app-template/issues/405)（hosted macOS CI ランナー） | [#408](https://github.com/theta-mynd/agent-ready-app-template/issues/408)（残存テンプレート表示名）
+- **実装トラッキング:** [Issue #253](https://github.com/theta-mynd/agent-ready-app-template/issues/253)（親 Issue） | [Issue #373](https://github.com/theta-mynd/agent-ready-app-template/issues/373)（Phase 1: `apps/desktop/` → `apps/native/` リネーム統合） | [Issue #374](https://github.com/theta-mynd/agent-ready-app-template/issues/374)（Phase 2a: Android & モバイル Rust 基盤） | [Issue #401](https://github.com/theta-mynd/agent-ready-app-template/issues/401)（Phase 2b: iOS `gen/apple/` & シミュレータ検証） | [Issue #375](https://github.com/theta-mynd/agent-ready-app-template/issues/375)（Phase 3: CLI `--platforms` / `--native` & モバイルリネーム） | [Issue #376](https://github.com/theta-mynd/agent-ready-app-template/issues/376)（Phase 4: ドキュメント・ADR・構成図） | [Issue #408](https://github.com/theta-mynd/agent-ready-app-template/issues/408)（残存テンプレート表示名） | フォローアップ: [#405](https://github.com/theta-mynd/agent-ready-app-template/issues/405)（hosted macOS CI ランナー）
 
 ---
 
@@ -58,7 +58,6 @@
 - **既知の制約・フォローアップ:**
   - iOS の CI ジョブはまだ成功していない。hosted の arm64 macOS ランナーが割り当てられないためで、iOS ビルドの検証はローカルのみ（[Issue #405](https://github.com/theta-mynd/agent-ready-app-template/issues/405)）。
   - 未検証: モバイルでの実際の IdP によるサインイン完了、実機、Android 14〜16、リリース（minify 済み）のモバイルビルド。
-  - 残存する `"Agent Ready App"` 表示名 3 箇所（`src-tauri/src/lib.rs`・`public/index.html`・`capabilities/default.json`）は [Issue #408](https://github.com/theta-mynd/agent-ready-app-template/issues/408) で追跡中。
   - ナビゲーションポリシーの対象は、各 WebView が通知するナビゲーションに限られる。Windows と Android では別オリジンの `http(s)` フレームが読み込まれ、Android では別オリジンへのフォームの `POST` もウィンドウ内に表示される。これらのページに IPC の権限はない。
   - `tauri ios build` はシェルの `APP_URL` を Rust のビルドに渡さない。Android / iOS の両方で有効な `.cargo/config.toml` での設定方法を `apps/native/README.md` に記載。
   - `cargo-about` の対象は Rust クレートのみであるため、ストア配布時は Android/iOS ネイティブライブラリ用のライセンス表記ツールを別途導入する。

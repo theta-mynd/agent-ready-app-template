@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-25
+* **Update**: Removed the resolved `#408` caveat from [ADR-0008](0008-unified-native-shell-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0008-unified-native-shell-architecture.md](../ja/adr/0008-unified-native-shell-architecture.md)) after deriving the desktop window title from `tauri.conf.json` `productName` and renaming the remaining `"Agent Ready App"` display-name strings in `apps/native/` on `--name` ([Issue #408](https://github.com/theta-mynd/agent-ready-app-template/issues/408)).
 * **Creation**: Authored [ADR-0008: Unified Native Shell Architecture (Tauri v2 Desktop & Mobile — iOS / Android)](0008-unified-native-shell-architecture.md) (`draft` / `proposed`) along with its synchronized Japanese mirror ([docs/ja/adr/0008-unified-native-shell-architecture.md](../ja/adr/0008-unified-native-shell-architecture.md)), registered them in [index.md](index.md), and updated `apps/native/README.md`, `README.md`, `docs/ja/README.md`, `docs/architecture/README.md`, `docs/ja/architecture/README.md`, and the six cloud `.drawio` / `.drawio.svg` architecture diagrams for unified `apps/native/` ([Issue #376](https://github.com/theta-mynd/agent-ready-app-template/issues/376)).
 
 ## 2026-12-24

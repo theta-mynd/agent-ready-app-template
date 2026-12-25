@@ -17,6 +17,17 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+#[cfg(any(desktop, test))]
+const DEFAULT_WINDOW_TITLE: &str = "Agent Ready App";
+
+#[cfg(any(desktop, test))]
+fn resolve_window_title(product_name: Option<&str>) -> &str {
+    product_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEFAULT_WINDOW_TITLE)
+}
+
 #[cfg(test)]
 const THIRD_PARTY_LICENSES_RESOURCE: &str = "resources/licenses.html";
 
@@ -231,8 +242,10 @@ pub fn run() {
             let (nav_gate, nav_origin) = (Arc::clone(&link_gate), app_url.clone());
             let builder = WebviewWindowBuilder::new(app, "main", webview_url);
             #[cfg(desktop)]
+            let window_title = resolve_window_title(app.config().product_name.as_deref());
+            #[cfg(desktop)]
             let builder = builder
-                .title("Agent Ready App")
+                .title(window_title)
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 600.0)
                 .resizable(true)
@@ -344,6 +357,14 @@ mod tests {
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
         serde_json::from_str(&raw)
             .unwrap_or_else(|err| panic!("failed to parse {}: {err}", path.display()))
+    }
+
+    #[test]
+    fn window_title_prefers_product_name_and_falls_back_to_default() {
+        assert_eq!(resolve_window_title(Some("  Acme Portal  ")), "Acme Portal");
+        assert_eq!(resolve_window_title(Some("   ")), DEFAULT_WINDOW_TITLE);
+        assert_eq!(resolve_window_title(Some("")), DEFAULT_WINDOW_TITLE);
+        assert_eq!(resolve_window_title(None), DEFAULT_WINDOW_TITLE);
     }
 
     #[test]

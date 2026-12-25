@@ -200,7 +200,7 @@ Before building a release installer (`bun run build` / `cargo build --release`),
 > - **Apple / iOS (`src-tauri/gen/apple/`):** updates `project.yml`, `Podfile`, `Info.plist`, `project.pbxproj`, and `<pkg>_iOS.xcscheme`, and renames `Sources/<pkg>/`, `<pkg>_iOS/`, `<pkg>_iOS.entitlements`, and `<pkg>.xcodeproj` (keeping `CFBundleShortVersionString` / `CFBundleVersion` synchronized with `tauri.conf.json`).
 > - **Mobile CI:** updates the `<Display>.app` bundle path and scheme check in `.github/workflows/native-mobile-ci.yml`.
 >
-> Even with `--name`, the rewritten `identifier` still keeps the RFC 2606 `com.example.` prefix (`com.example.<slug>`), so you must still replace `com.example.` with your own reverse-DNS domain (steps 1 and 3) before building a release. Some template display-name strings in `src-tauri/src/lib.rs`, `public/index.html`, and `capabilities/default.json` are tracked separately in [#408](https://github.com/theta-mynd/agent-ready-app-template/issues/408).
+> Even with `--name`, the rewritten `identifier` still keeps the RFC 2606 `com.example.` prefix (`com.example.<slug>`), so you must still replace `com.example.` with your own reverse-DNS domain (steps 1 and 3) before building a release.
 
 **Debug vs. release behavior:**
 

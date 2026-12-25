@@ -1098,6 +1098,23 @@ describe('scripts/scaffold end-to-end placement into existing repositories', () 
 			);
 			expect(identityRs).toContain('pub const DEEP_LINK_SCHEME: &str = "mydesk";');
 
+			const libRs = readFileSync(join(destDir, 'apps/native/src-tauri/src/lib.rs'), 'utf8');
+			expect(libRs).toContain('const DEFAULT_WINDOW_TITLE: &str = "My Desk";');
+			expect(libRs).not.toContain('Agent Ready App');
+
+			const indexHtml = readFileSync(join(destDir, 'apps/native/public/index.html'), 'utf8');
+			expect(indexHtml).toContain('<title>My Desk — Native Setup</title>');
+			expect(indexHtml).toContain('<h1>My Desk</h1>');
+			expect(indexHtml).not.toContain('Agent Ready App');
+
+			const capRaw = readFileSync(
+				join(destDir, 'apps/native/src-tauri/capabilities/default.json'),
+				'utf8'
+			);
+			expect(capRaw).not.toContain('Agent Ready App');
+			const cap = JSON.parse(capRaw) as { description: string };
+			expect(cap.description).toContain('My Desk');
+
 			const deepLinkRs = readFileSync(
 				join(destDir, 'apps/native/src-tauri/src/deep_link.rs'),
 				'utf8'
