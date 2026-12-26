@@ -148,6 +148,8 @@ describe('Standard Better Auth pg.Pool configuration and error handling', () => 
 			query_timeout: DEFAULT_AUTH_DB_QUERY_TIMEOUT_MS
 		});
 		expect(pool.listenerCount('error')).toBe(1);
+		expect(pool.listenerCount('acquire')).toBe(1);
+		expect(pool.listenerCount('release')).toBe(1);
 
 		const disconnectErr = Object.assign(
 			new Error('terminating connection due to administrator command'),
@@ -191,9 +193,44 @@ describe('Standard Better Auth pg.Pool configuration and error handling', () => 
 			);
 		}
 	});
+
+	it('attaches a busy error listener on acquire, logs errors without crashing, and removes it on release', async () => {
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { createStandardAuthSessionStore } = await import('#lib/server/standard/auth-db.js');
+
+		await createStandardAuthSessionStore(makeStandardConfig());
+
+		expect(createdPools).toHaveLength(1);
+		const pool = createdPools[0];
+		const mockClient = new EventEmitter();
+
+		pool.emit('acquire', mockClient);
+		expect(mockClient.listenerCount('error')).toBe(1);
+
+		const resetErr = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+		const terminatedErr = new Error('Connection terminated unexpectedly');
+
+		expect(() => mockClient.emit('error', resetErr)).not.toThrow();
+		expect(() => mockClient.emit('error', terminatedErr)).not.toThrow();
+		expect(errorSpy).toHaveBeenCalledTimes(2);
+		expect(errorSpy).toHaveBeenNthCalledWith(
+			1,
+			'[auth] busy PostgreSQL pool client error (ECONNRESET): read ECONNRESET'
+		);
+		expect(errorSpy).toHaveBeenNthCalledWith(
+			2,
+			'[auth] busy PostgreSQL pool client error: Connection terminated unexpectedly'
+		);
+		for (const call of errorSpy.mock.calls) {
+			expect(String(call[0])).not.toContain('local-dev-auth-password');
+		}
+
+		pool.emit('release', undefined, mockClient);
+		expect(mockClient.listenerCount('error')).toBe(0);
+	});
 });
 
-describe('Standard Better Auth real pg.Pool timeout behavior', () => {
+describe('Standard Better Auth real pg.Pool timeout and disconnect behavior', () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.doUnmock('pg');
@@ -275,6 +312,77 @@ describe('Standard Better Auth real pg.Pool timeout behavior', () => {
 						socket.write(Buffer.concat([commandComplete, readyForQuery]));
 					}
 					// The first connection accepts the session, then never answers a query.
+				});
+			}
+		);
+	});
+
+	it('survives an abrupt connection drop during a checked-out query and succeeds on the next query', async () => {
+		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const { createStandardAuthSessionStore } = await import('#lib/server/standard/auth-db.js');
+		const authenticationOk = pgMessage('R', Buffer.alloc(4));
+		const readyForQuery = pgMessage('Z', Buffer.from('I'));
+		const commandComplete = pgMessage('C', Buffer.from('SELECT 0\0'));
+		let connections = 0;
+
+		await withTcpServer(
+			async (port) => {
+				const store = await createStandardAuthSessionStore(
+					makeStandardConfig({
+						authDatabaseUrl: `postgres://auth_user:local-dev-auth-password@127.0.0.1:${port}/app`
+					}),
+					{ connectionTimeoutMillis: 2_000, statementTimeoutMs: 1_000, queryTimeoutMs: 2_000 }
+				);
+				const pool = store.database as unknown as Pool;
+				try {
+					// Same sequence as Kysely's PostgresDriver: the client is released without an error.
+					const dropped = await pool.connect();
+					await expect(dropped.query('SELECT 1')).rejects.toThrow(
+						/Connection terminated unexpectedly|ECONNRESET/i
+					);
+					dropped.release();
+					expect(pool.totalCount).toBe(0);
+					expect(
+						errorSpy.mock.calls.some((call) =>
+							/^\[auth\] busy PostgreSQL pool client error/.test(String(call[0]))
+						)
+					).toBe(true);
+					for (const call of errorSpy.mock.calls) {
+						expect(String(call[0])).not.toContain('local-dev-auth-password');
+					}
+
+					const healthy = await pool.connect();
+					await expect(healthy.query('SELECT 1')).resolves.toMatchObject({ command: 'SELECT' });
+					healthy.release();
+					expect(connections).toBe(2);
+					expect(pool.idleCount).toBe(1);
+
+					// Reusing the healthy client must not leak extra error listeners.
+					const reused = await pool.connect();
+					await expect(reused.query('SELECT 1')).resolves.toMatchObject({ command: 'SELECT' });
+					reused.release();
+					expect(connections).toBe(2);
+					expect(pool.idleCount).toBe(1);
+					expect(reused.listenerCount('error')).toBe(1);
+				} finally {
+					await store.close?.();
+				}
+			},
+			(socket) => {
+				const isFirstConnection = ++connections === 1;
+				let started = false;
+				socket.on('data', (data) => {
+					if (data.toString('latin1', 0, 1) === 'X') {
+						socket.end();
+					} else if (!started) {
+						started = true;
+						socket.write(Buffer.concat([authenticationOk, readyForQuery]));
+					} else if (isFirstConnection) {
+						// Drop the socket abruptly with no PostgreSQL ErrorResponse.
+						socket.destroy();
+					} else {
+						socket.write(Buffer.concat([commandComplete, readyForQuery]));
+					}
 				});
 			}
 		);

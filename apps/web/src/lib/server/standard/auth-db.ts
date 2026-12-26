@@ -87,9 +87,27 @@ export async function createStandardAuthSessionStore(
 		statement_timeout: statementTimeoutMs,
 		query_timeout: queryTimeoutMs
 	});
+	const formatErrorCode = (err: Error & { code?: string }): string =>
+		typeof err.code === 'string' && err.code ? ` (${err.code})` : '';
+
 	pool.on('error', (err: Error & { code?: string }) => {
-		const code = typeof err.code === 'string' && err.code ? ` (${err.code})` : '';
-		console.error(`[auth] idle PostgreSQL pool client error${code}: ${err.message}`);
+		console.error(
+			`[auth] idle PostgreSQL pool client error${formatErrorCode(err)}: ${err.message}`
+		);
+	});
+	// pg-pool detaches its idle `error` listener while a client is checked out. Kysely (Better Auth's
+	// driver) checks clients out with `pool.connect()`, so an abrupt socket drop during a query would
+	// emit an unhandled `'error'` event on the client and terminate the process.
+	const onBusyClientError = (err: Error & { code?: string }) => {
+		console.error(
+			`[auth] busy PostgreSQL pool client error${formatErrorCode(err)}: ${err.message}`
+		);
+	};
+	pool.on('acquire', (client) => {
+		client.on('error', onBusyClientError);
+	});
+	pool.on('release', (_err, client) => {
+		client.removeListener('error', onBusyClientError);
 	});
 
 	return {
