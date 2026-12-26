@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-26
+
+Fixes a Standard architecture crash where the web process exited with an unhandled error event when the PostgreSQL connection dropped abruptly during a checked-out Better Auth query ([#422](https://github.com/theta-mynd/agent-ready-app-template/issues/422), [#423](https://github.com/theta-mynd/agent-ready-app-template/pull/423)).
+
+### Fixed
+
+- **Standard Auth `pg.Pool` Busy-Client Error Handling (`apps/web/src/lib/server/standard/auth-db.ts`, `apps/web/tests/server/standard/auth-pool.test.ts`, [#422](https://github.com/theta-mynd/agent-ready-app-template/issues/422), [#423](https://github.com/theta-mynd/agent-ready-app-template/pull/423)):**
+  - Attached an `error` listener (`onBusyClientError`) via `client.on('error', ...)` on `pool.on('acquire')` and removed it on `pool.on('release')` so abrupt TCP drops or resets during a Kysely `pool.connect()` query or transaction do not terminate the web process when `pg-pool` has detached its idle listener.
+  - Shared error-code formatting without logging connection strings or credentials, and added unit plus real-`pg.Pool` regression tests verifying process survival, broken-client eviction on `release()`, recovery on the next query, and zero listener leaks on client reuse.
+
 ## [0.11.0] - 2026-12-25
 
 Unifies the Tauri v2 client into `apps/native/` for desktop and mobile (Android API 34+ & iOS 26.0+) — a breaking v0.x rename from `apps/desktop/` — with CLI `--platforms` / `--native` pruning, full mobile `gen/` renaming, ADR-0008, and updated diagrams ([#253](https://github.com/theta-mynd/agent-ready-app-template/issues/253), [#373](https://github.com/theta-mynd/agent-ready-app-template/issues/373)–[#376](https://github.com/theta-mynd/agent-ready-app-template/issues/376), [#401](https://github.com/theta-mynd/agent-ready-app-template/issues/401), [#408](https://github.com/theta-mynd/agent-ready-app-template/issues/408)). Also adds opt-in parallel Standard E2E execution ([#406](https://github.com/theta-mynd/agent-ready-app-template/issues/406), [#412](https://github.com/theta-mynd/agent-ready-app-template/pull/412)), Standard auth PostgreSQL pool timeouts and Connect RPC deadlines/budgets ([#363](https://github.com/theta-mynd/agent-ready-app-template/issues/363)–[#366](https://github.com/theta-mynd/agent-ready-app-template/pull/366)), native `$BUILDPLATFORM` Docker cross-compilation ([#367](https://github.com/theta-mynd/agent-ready-app-template/issues/367), [#370](https://github.com/theta-mynd/agent-ready-app-template/pull/370)), AWS budget replacement and OIDC documentation updates ([#368](https://github.com/theta-mynd/agent-ready-app-template/issues/368), [#369](https://github.com/theta-mynd/agent-ready-app-template/issues/369), [#371](https://github.com/theta-mynd/agent-ready-app-template/pull/371), [#372](https://github.com/theta-mynd/agent-ready-app-template/pull/372)), repository-wide dependency updates, and a security fix for the `glib` unsoundness advisory in `apps/native/` ([#417](https://github.com/theta-mynd/agent-ready-app-template/issues/417), [#418](https://github.com/theta-mynd/agent-ready-app-template/pull/418)).
@@ -508,7 +518,8 @@ First public release establishing both **Light** (`<$10/month`, scale-to-zero) a
   - GitHub Actions workflows for Web App CI (check, unit tests, build, Playwright E2E, Docker), Rust API CI (fmt, clippy, RLS integration tests against PostgreSQL 18), Terraform Validate matrix, Gitleaks secret scanning, and keyless GCP deploys (`deploy-gcp.yml`, `deploy-gcp-standard.yml`).
   - Architecture diagrams (`docs/architecture/gcp/`), OKF v0.3 ADRs (`ADR-0001`, `ADR-0002`), synchronized Japanese documentation (`docs/jp/`), `.github/release.yml`, and repository release policy (`AGENTS.md §7`).
 
-[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.7...v0.11.0
 [0.10.7]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.5...v0.10.6
