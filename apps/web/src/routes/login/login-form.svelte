@@ -105,7 +105,9 @@ async function handlePasswordLogin(event: SubmitEvent) {
 			errorMessage = res.error.message || m.login_invalid_credentials();
 			return;
 		}
-		await goto('/');
+		if (!res.data?.redirect) {
+			await goto('/');
+		}
 	} catch (err) {
 		errorMessage = err instanceof Error ? err.message : m.login_sign_in_failed();
 	} finally {

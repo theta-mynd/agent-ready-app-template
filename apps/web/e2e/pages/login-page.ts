@@ -73,8 +73,15 @@ export class LoginPage {
 			await this.emailInput.fill(email);
 			await this.passwordInput.fill(password);
 			const response = this.page.waitForResponse((r) => new URL(r.url()).pathname === SIGN_IN_PATH);
+			const loaded = this.page.waitForEvent('load');
+			// A refused or rate-limited sign-in starts no page load.
+			loaded.catch(() => undefined);
 			await this.emailSignInButton.click();
 			const result = await response;
+			if (result.ok()) {
+				await loaded;
+				return;
+			}
 			if (result.status() !== 429 || attempt === 2) {
 				return;
 			}

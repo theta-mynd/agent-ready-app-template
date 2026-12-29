@@ -69,7 +69,9 @@ async function handlePasswordLogin(event: SubmitEvent) {
 			errorMessage = res.error.message || 'Invalid email or password.';
 			return;
 		}
-		await goto('/');
+		if (!res.data?.redirect) {
+			await goto('/');
+		}
 	} catch (err) {
 		errorMessage = err instanceof Error ? err.message : 'Sign-in failed.';
 	} finally {
