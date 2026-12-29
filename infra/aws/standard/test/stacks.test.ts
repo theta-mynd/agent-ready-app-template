@@ -85,6 +85,30 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     stacks.AgentReadyAppProdEdge.hasResourceProperties('AWS::WAFv2::LoggingConfiguration', {
       RedactedFields: [{ SingleHeader: { Name: 'cookie' } }, { SingleHeader: { Name: 'authorization' } }],
     });
+    const [[, prodWebAcl]] = resources(stacks.AgentReadyAppProdEdge, 'AWS::WAFv2::WebACL');
+    const prodRules = prodWebAcl.Properties.Rules as {
+      Name: string;
+      Action?: Record<string, unknown>;
+      Statement: {
+        ManagedRuleGroupStatement?: {
+          RuleActionOverrides?: { Name: string; ActionToUse: Record<string, unknown> }[];
+        };
+        SizeConstraintStatement?: Record<string, unknown>;
+      };
+    }[];
+    const commonRule = prodRules.find((r) => r.Name === 'AWSManagedRulesCommonRuleSet');
+    expect(commonRule?.Statement.ManagedRuleGroupStatement?.RuleActionOverrides).toEqual([
+      { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
+    ]);
+    const sizeRule = prodRules.find((r) => r.Name === 'MaxRequestBodySize');
+    expect(sizeRule?.Action).toEqual({ Block: {} });
+    expect(sizeRule?.Statement.SizeConstraintStatement).toEqual({
+      FieldToMatch: { Body: { OversizeHandling: 'MATCH' } },
+      ComparisonOperator: 'GT',
+      Size: 16_384,
+      TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+    });
+    expect(prodWebAcl.Properties.AssociationConfig).toBeUndefined();
 
     // Prod Service: HTTPS listener on Internal ALB (TLS 1.3) + CloudFront TLS 1.2+
     stacks.AgentReadyAppProdService.hasResourceProperties('AWS::ElasticLoadBalancingV2::LoadBalancer', {
@@ -312,5 +336,32 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     expect(withEmailA).toMatch(/^agent-ready-app-dev-monthly-cost-[0-9a-f]{8}$/);
     expect(withEmailA).not.toBe(withoutEmail);
     expect(withEmailB).not.toBe(withEmailA);
+  });
+
+  it('supports wafMaxBodyBytes overrides, AssociationConfig tiers, none, and rejects invalid values', () => {
+    expect(() => synth({ env: 'dev', wafMaxBodyBytes: '-1' })).toThrow(/wafMaxBodyBytes/);
+    expect(() => synth({ env: 'dev', wafMaxBodyBytes: '65537' })).toThrow(/65536/);
+    expect(() => synth({ env: 'dev', wafMaxBodyBytes: 'abc' })).toThrow(/wafMaxBodyBytes/);
+
+    const { stacks: tier32, report: report32 } = synth({ env: 'dev', wafMaxBodyBytes: '32768' });
+    expect(violations(report32)).toEqual([]);
+    const [[, acl32]] = resources(tier32.AgentReadyAppDevEdge, 'AWS::WAFv2::WebACL');
+    expect(acl32.Properties.AssociationConfig).toEqual({
+      RequestBody: { CLOUDFRONT: { DefaultSizeInspectionLimit: 'KB_32' } },
+    });
+
+    const { stacks: tier64, report: report64 } = synth({ env: 'dev', wafMaxBodyBytes: '65536' });
+    expect(violations(report64)).toEqual([]);
+    const [[, acl64]] = resources(tier64.AgentReadyAppDevEdge, 'AWS::WAFv2::WebACL');
+    expect(acl64.Properties.AssociationConfig).toEqual({
+      RequestBody: { CLOUDFRONT: { DefaultSizeInspectionLimit: 'KB_64' } },
+    });
+
+    const { stacks: disabled, report: reportDisabled } = synth({ env: 'dev', wafMaxBodyBytes: 'none' });
+    expect(violations(reportDisabled)).toEqual([]);
+    const [[, disabledAcl]] = resources(disabled.AgentReadyAppDevEdge, 'AWS::WAFv2::WebACL');
+    const disabledNames = (disabledAcl.Properties.Rules as { Name: string }[]).map((r) => r.Name);
+    expect(disabledNames).not.toContain('MaxRequestBodySize');
+    expect(disabledAcl.Properties.AssociationConfig).toBeUndefined();
   });
 });

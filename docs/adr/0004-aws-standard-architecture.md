@@ -27,7 +27,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "claude-code/claude-opus-5-6"
-  at: "2026-12-24T14:20:00+09:00"
+  at: "2026-12-30T08:45:00+09:00"
 verified:
   - by: "human:theta"
     at: "2026-11-29T20:41:00+09:00"
@@ -122,7 +122,7 @@ sources:
 
 | Layer | Technology / Service | Rationale |
 | :--- | :--- | :--- |
-| **Edge, WAF & Headers** | **Amazon CloudFront** + **AWS WAF (`us-east-1`)** + **CloudFront Functions (`cloudfront-js-2.0`)** + managed `SecurityHeadersPolicy` | WAF evaluates real viewer IPs at the edge with `cookie` and `authorization` header redaction (`DataProtectionConfig` + `RedactedFields`). CloudFront Functions inject `x-client-ip`, `x-viewer-host`, and `x-viewer-proto` (overwriting viewer headers) for SvelteKit CSRF checks and rate limiting. Supports Pay-as-you-go or CloudFront Flat-Rate Pricing Plans (`Free` / `Pro`).[^cloudfront-flat-rate] |
+| **Edge, WAF & Headers** | **Amazon CloudFront** + **AWS WAF (`us-east-1`)** + **CloudFront Functions (`cloudfront-js-2.0`)** + managed `SecurityHeadersPolicy` | WAF evaluates real viewer IPs at the edge with `cookie` and `authorization` header redaction (`DataProtectionConfig` + `RedactedFields`). `AWSManagedRulesCommonRuleSet`'s `SizeRestrictions_BODY` (8 KB) is overridden to `Count` and replaced by a configurable `MaxRequestBodySize` rule (`waf.maxBodyBytes`, default **16 KB** = CloudFront WAF's free inspection ceiling; up to 64 KB via `AssociationConfig` at extra cost, or `none` to enforce higher limits in the app). Upload larger files directly to object storage (e.g., S3 presigned URLs). CloudFront Functions inject `x-client-ip`, `x-viewer-host`, and `x-viewer-proto` (overwriting viewer headers) for SvelteKit CSRF checks and rate limiting. Supports Pay-as-you-go or CloudFront Flat-Rate Pricing Plans (`Free` / `Pro`).[^cloudfront-flat-rate] |
 | **Private Ingress** | **CloudFront VPC Origin** -> **Internal ALB** (`PRIVATE_WITH_EGRESS` subnet, zero Public IP) | CloudFront VPC Origins support ALB, NLB, and EC2 (not ECS tasks directly), so an internal ALB bridges CloudFront to `apps/web`.[^cloudfront-vpc-origins] ALB SG accepts only the regional CloudFront managed prefix list (`pl-58a04531` in `ap-northeast-1`), tightened post-deploy to `CloudFront-VPCOrigins-Service-SG`. Uses `origin.<domain>` ACM HTTPS (TLS 1.3) in `prod` and VPC-internal HTTP in domainless `dev`. |
 | **Networking (`NetworkStack`)** | **3-tier VPC** across 2 AZs (`public`: NAT Gateway only + IGW; `app`: `PRIVATE_WITH_EGRESS`; `db`: `PRIVATE_ISOLATED`) + **S3 Gateway Endpoint (`$0`)** + VPC Flow Logs | IGW is required by CloudFront VPC Origins (not used for public ingress). NAT Gateway provides outbound access to Cognito/Google OAuth, ECR, Secrets Manager, and CloudWatch Logs while avoiding costly multi-AZ Interface VPC Endpoints; the free S3 Gateway Endpoint keeps ECR image layer downloads off NAT. **Tokyo AZ note:** exclude AZ ID `apne1-az3` (unsupported by CloudFront VPC Origins). |
 | **Compute (`apps/web`, `apps/api`)** | **ECS Fargate (ARM64 / Graviton)** with `readonlyRootFilesystem: true`, `ContainerInsights.ENHANCED`, and deployment circuit breaker with rollback | Runs the exact `apps/web` (`adapter-bun`, port `3000`) and `apps/api` (Rust distroless, port `8080`) container images with strong Graviton price-performance and zero host OS patching.[^ecs-pricing] |

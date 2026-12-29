@@ -1,5 +1,6 @@
 import { RemovalPolicy } from 'aws-cdk-lib';
 import { RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { DEFAULT_WAF_MAX_BODY_BYTES, MAX_WAF_CLOUDFRONT_BODY_BYTES } from './constructs/web-acl.ts';
 
 /** CloudFront WAF and pricing plan mode for the AWS Light edge tier. */
 export type WafMode = 'none' | 'flat-rate-free' | 'pay-as-you-go';
@@ -30,6 +31,12 @@ export interface LightEnvConfig {
   readonly waf: {
     /** Rate limit per IP address over a 5-minute window. */
     readonly rateLimitPer5Min: number;
+    /**
+     * Request body size limit in bytes enforced by `MaxRequestBodySize` (1..65,536).
+     * Defaults to 16,384 (16 KB, CloudFront WAF's free inspection ceiling). Leave undefined to
+     * disable WAF body-size blocking and enforce a higher limit at the web server.
+     */
+    readonly maxBodyBytes?: number;
     /** Optional ISO 3166-1 alpha-2 country allowlist for WAF geo-match rule. */
     readonly allowedCountries?: string[];
   };
@@ -117,7 +124,7 @@ export const lightConfigs: Record<EnvName, LightEnvConfig> = {
     stackPrefix: 'AgentReadyLightDev',
     region: 'ap-northeast-1',
     wafMode: 'none',
-    waf: { rateLimitPer5Min: 2000 },
+    waf: { rateLimitPer5Min: 2000, maxBodyBytes: DEFAULT_WAF_MAX_BODY_BYTES },
     authAccessMode: 'allowlist',
     enableGoogleOAuth: false,
     enableE2ePasswordAuth: false,
@@ -143,7 +150,7 @@ export const lightConfigs: Record<EnvName, LightEnvConfig> = {
     stackPrefix: 'AgentReadyLightProd',
     region: 'ap-northeast-1',
     wafMode: 'none',
-    waf: { rateLimitPer5Min: 2000 },
+    waf: { rateLimitPer5Min: 2000, maxBodyBytes: DEFAULT_WAF_MAX_BODY_BYTES },
     authAccessMode: 'allowlist',
     enableGoogleOAuth: false,
     enableE2ePasswordAuth: false,
@@ -278,11 +285,12 @@ export function resolveConfig(context: (key: string) => unknown): LightEnvConfig
 
   const domain = resolveDomain(context, base.domain);
   const allowedCountries = resolveAllowedCountries(context, base.waf.allowedCountries);
+  const maxBodyBytes = resolveWafMaxBodyBytes(context('wafMaxBodyBytes'), base.waf.maxBodyBytes, wafMode);
 
   return {
     ...base,
     wafMode,
-    waf: { ...base.waf, allowedCountries },
+    waf: { ...base.waf, maxBodyBytes, allowedCountries },
     domain,
     authAccessMode,
     enableGoogleOAuth,
@@ -296,4 +304,35 @@ export function resolveConfig(context: (key: string) => unknown): LightEnvConfig
       oidcHost,
     },
   };
+}
+
+function resolveWafMaxBodyBytes(raw: unknown, fallback: number | undefined, wafMode: WafMode): number | undefined {
+  let value: number | undefined;
+  if (raw === undefined || raw === '') {
+    value = fallback;
+  } else {
+    const normalized = String(raw).trim().toLowerCase();
+    if (normalized === 'none' || normalized === '0') {
+      return undefined;
+    }
+    if (!/^\d+$/.test(normalized)) {
+      throw new Error(
+        `wafMaxBodyBytes must be an integer between 1 and ${MAX_WAF_CLOUDFRONT_BODY_BYTES}, or 'none' (got ${String(raw)})`,
+      );
+    }
+    const parsed = Number(normalized);
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_WAF_CLOUDFRONT_BODY_BYTES) {
+      throw new Error(
+        `wafMaxBodyBytes must be an integer between 1 and ${MAX_WAF_CLOUDFRONT_BODY_BYTES}, or 'none' (got ${String(raw)})`,
+      );
+    }
+    value = parsed;
+  }
+
+  if (wafMode === 'flat-rate-free' && value !== undefined && value > DEFAULT_WAF_MAX_BODY_BYTES) {
+    throw new Error(
+      `wafMaxBodyBytes cannot exceed ${DEFAULT_WAF_MAX_BODY_BYTES} when wafMode is 'flat-rate-free' (got ${value})`,
+    );
+  }
+  return value;
 }

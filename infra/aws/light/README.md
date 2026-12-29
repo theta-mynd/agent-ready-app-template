@@ -31,7 +31,8 @@ bun run nag
 Pass CDK context flags via `-c key=value` or customize presets in [`lib/config.ts`](./lib/config.ts):
 
 - `env`: `dev` (default) | `prod`
-- `wafMode`: `none` (default, `$0`) | `flat-rate-free` (`$0` with CloudFront Flat-Rate Free plan, max 5 custom WAF rules, no Rule Groups) | `pay-as-you-go` (AWS Managed Rule Groups + rate limiting)
+- `wafMode`: `none` (default, `$0`) | `flat-rate-free` (`$0` with CloudFront Flat-Rate Free plan, max 5 custom WAF rules, no Rule Groups, max 16 KB body inspection) | `pay-as-you-go` (AWS Managed Rule Groups with `SizeRestrictions_BODY` set to `Count`, custom `MaxRequestBodySize` rule, and rate limiting)
+- `wafMaxBodyBytes`: Request body size limit in bytes enforced by WAF `MaxRequestBodySize` (default `16384`, i.e., 16 KB at no extra cost; `pay-as-you-go` accepts up to `65536` with `AssociationConfig` at extra inspection cost; pass `none` or `0` to disable WAF body-size blocking and enforce a higher limit at the web server; upload larger files directly to object storage such as S3 presigned URLs)
 - `allowedCountries`: Optional comma-separated ISO 3166-1 alpha-2 country codes (e.g., `JP,US`) when `wafMode != 'none'`
 - `domainName`, `hostedZoneId`, `zoneName`: Optional custom domain (must be passed together)
 - `enableGoogleOAuth`: `false` (default) | `true` (provisions `<prefix>/google-oauth` secret container)

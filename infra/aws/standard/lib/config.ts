@@ -1,5 +1,6 @@
 import { RemovalPolicy } from 'aws-cdk-lib';
 import { RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { DEFAULT_WAF_MAX_BODY_BYTES, MAX_WAF_CLOUDFRONT_BODY_BYTES } from './constructs/web-acl.ts';
 import { resolveEnableE2ePasswordAuth } from './password-login.ts';
 
 /** Sizing and scaling parameters for a single ECS Fargate service. */
@@ -66,6 +67,12 @@ export interface EnvConfig {
   readonly waf: {
     /** Per-IP 5-minute request ceiling enforced by the WAF rate-based rule. */
     readonly rateLimitPer5Min: number;
+    /**
+     * Request body size limit in bytes enforced by `MaxRequestBodySize` (1..65,536).
+     * Defaults to 16,384 (16 KB, CloudFront WAF's free inspection ceiling). Leave undefined to
+     * disable WAF body-size blocking and enforce a higher limit at the web server.
+     */
+    readonly maxBodyBytes?: number;
     /** Optional ISO 3166-1 alpha-2 country code allowlist. */
     readonly allowedCountries?: string[];
   };
@@ -150,7 +157,7 @@ export const configs: Record<EnvConfig['envName'], EnvConfig> = {
     aurora: { minAcu: 0, maxAcu: 2, readers: 0, deletionProtection: false, backupRetentionDays: 1 },
     app: { cpu: 256, memoryMiB: 512, desiredCount: 1, maxCount: 2 },
     api: { cpu: 256, memoryMiB: 512, desiredCount: 1, maxCount: 2 },
-    waf: { rateLimitPer5Min: 2000 },
+    waf: { rateLimitPer5Min: 2000, maxBodyBytes: DEFAULT_WAF_MAX_BODY_BYTES },
     flatRatePlan: 'none',
     enableE2ePasswordAuth: false,
     authAccessMode: 'allowlist',
@@ -173,7 +180,7 @@ export const configs: Record<EnvConfig['envName'], EnvConfig> = {
     aurora: { minAcu: 0.5, maxAcu: 8, readers: 1, deletionProtection: true, backupRetentionDays: 14 },
     app: { cpu: 512, memoryMiB: 1024, desiredCount: 2, maxCount: 6 },
     api: { cpu: 512, memoryMiB: 1024, desiredCount: 2, maxCount: 6 },
-    waf: { rateLimitPer5Min: 2000 },
+    waf: { rateLimitPer5Min: 2000, maxBodyBytes: DEFAULT_WAF_MAX_BODY_BYTES },
     flatRatePlan: 'none',
     enableE2ePasswordAuth: false,
     authAccessMode: 'allowlist',
@@ -261,6 +268,8 @@ export function resolveConfig(context: (key: string) => unknown): EnvConfig {
   const allowedEmails = (context('allowedEmails') as string | undefined) ?? base.allowedEmails;
   const allowedDomains = (context('allowedDomains') as string | undefined) ?? base.allowedDomains;
 
+  const maxBodyBytes = resolveWafMaxBodyBytes(context('wafMaxBodyBytes'), base.waf.maxBodyBytes);
+
   const allowedCountriesRaw = context('allowedCountries') as string | undefined;
   const allowedCountries = allowedCountriesRaw
     ? allowedCountriesRaw
@@ -282,7 +291,7 @@ export function resolveConfig(context: (key: string) => unknown): EnvConfig {
     ...base,
     domain,
     cloudFrontOriginSecurityGroupId,
-    waf: { ...base.waf, allowedCountries },
+    waf: { ...base.waf, maxBodyBytes, allowedCountries },
     flatRatePlan: flatRatePlanRaw,
     enableE2ePasswordAuth,
     authAccessMode: authAccessModeRaw,
@@ -308,4 +317,22 @@ export function resolveDomain(context: (key: string) => unknown, base?: DomainCo
     throw new Error(`domainName ${name} must be within hosted zone ${zoneName}`);
   }
   return { name, hostedZoneId, zoneName };
+}
+
+function resolveWafMaxBodyBytes(raw: unknown, fallback?: number): number | undefined {
+  if (raw === undefined || raw === '') return fallback;
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'none' || normalized === '0') return undefined;
+  if (!/^\d+$/.test(normalized)) {
+    throw new Error(
+      `wafMaxBodyBytes must be an integer between 1 and ${MAX_WAF_CLOUDFRONT_BODY_BYTES}, or 'none' (got ${String(raw)})`,
+    );
+  }
+  const value = Number(normalized);
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_WAF_CLOUDFRONT_BODY_BYTES) {
+    throw new Error(
+      `wafMaxBodyBytes must be an integer between 1 and ${MAX_WAF_CLOUDFRONT_BODY_BYTES}, or 'none' (got ${String(raw)})`,
+    );
+  }
+  return value;
 }
