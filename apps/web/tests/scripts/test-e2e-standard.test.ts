@@ -712,6 +712,58 @@ describe('parseCargoBinaryPath', () => {
 		);
 	});
 
+	it('prefers default_run, then package name, then first bin target', () => {
+		const multiBin = JSON.stringify({
+			target_directory: '/repo/apps/api/target',
+			packages: [
+				{
+					name: 'demo-api',
+					targets: [
+						{ name: 'batch', kind: ['bin'] },
+						{ name: 'demo-api', kind: ['bin'] }
+					]
+				}
+			]
+		});
+		expect(parseCargoBinaryPath(multiBin, '/fallback', 'linux')).toBe(
+			join('/repo/apps/api/target', 'debug', 'demo-api')
+		);
+
+		const withDefaultRun = JSON.stringify({
+			target_directory: '/repo/apps/api/target',
+			packages: [
+				{
+					name: 'demo-api',
+					default_run: 'server',
+					targets: [
+						{ name: 'batch', kind: ['bin'] },
+						{ name: 'demo-api', kind: ['bin'] },
+						{ name: 'server', kind: ['bin'] }
+					]
+				}
+			]
+		});
+		expect(parseCargoBinaryPath(withDefaultRun, '/fallback', 'linux')).toBe(
+			join('/repo/apps/api/target', 'debug', 'server')
+		);
+
+		const fallbackFirst = JSON.stringify({
+			target_directory: '/repo/apps/api/target',
+			packages: [
+				{
+					name: 'demo-api',
+					targets: [
+						{ name: 'custom-server', kind: ['bin'] },
+						{ name: 'worker', kind: ['bin'] }
+					]
+				}
+			]
+		});
+		expect(parseCargoBinaryPath(fallbackFirst, '/fallback', 'linux')).toBe(
+			join('/repo/apps/api/target', 'debug', 'custom-server')
+		);
+	});
+
 	it('throws on invalid JSON or empty package list', () => {
 		expect(() => parseCargoBinaryPath('not-json', '/fallback')).toThrow(
 			'Failed to parse cargo metadata JSON'
