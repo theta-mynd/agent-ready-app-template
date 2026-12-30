@@ -1,10 +1,12 @@
 import { defineConfig, devices } from '@playwright/test';
 import { envFileValue } from './e2e/env-file';
-import { E2E_BETTER_AUTH_SECRET, E2E_TEST_EMAIL, E2E_TEST_PASSWORD } from './e2e/test-account';
-
-// Fixed test-only credentials for the optional second E2E user used by Standard multi-tenant RLS tests.
-const E2E_TEST_EMAIL_2 = 'e2e-2@example.com';
-const E2E_TEST_PASSWORD_2 = 'e2e-local-password-5678';
+import {
+	E2E_BETTER_AUTH_SECRET,
+	E2E_TEST_EMAIL,
+	E2E_TEST_EMAIL_2,
+	E2E_TEST_PASSWORD,
+	E2E_TEST_PASSWORD_2
+} from './e2e/test-account';
 
 /**
  * A TCP port (1-65535) from `raw`, or undefined when it is unset or empty. Any other value throws:
@@ -76,6 +78,8 @@ export default defineConfig({
 			: [['list'], ['json', { outputFile: REPORT }]],
 	use: {
 		baseURL: BASE_URL,
+		actionTimeout: 15_000,
+		navigationTimeout: 15_000,
 		trace: 'on-first-retry'
 	},
 	projects: [

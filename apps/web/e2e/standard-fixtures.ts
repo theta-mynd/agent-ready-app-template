@@ -1,0 +1,205 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { type Browser, type BrowserContext, type Page, request } from '@playwright/test';
+import type { QueryResult, QueryResultRow } from 'pg';
+import { test as base, expect } from './fixtures';
+import { LoginPage } from './pages/login-page';
+import {
+	E2E_TEST_EMAIL,
+	E2E_TEST_EMAIL_2,
+	E2E_TEST_PASSWORD,
+	E2E_TEST_PASSWORD_2
+} from './test-account';
+
+export { expect };
+
+export interface StandardApiControl {
+	stop(): Promise<void>;
+	start(): Promise<void>;
+}
+
+export type SqlQueryFn = <T extends QueryResultRow = Record<string, unknown>>(
+	text: string,
+	values?: readonly unknown[]
+) => Promise<QueryResult<T>>;
+
+interface StandardTestFixtures {
+	other: Page;
+	api: StandardApiControl;
+}
+
+interface StandardWorkerFixtures {
+	sql: SqlQueryFn;
+}
+
+interface Account {
+	email: string;
+	password: string;
+}
+
+const USER_A: Account = { email: E2E_TEST_EMAIL, password: E2E_TEST_PASSWORD };
+const USER_B: Account = { email: E2E_TEST_EMAIL_2, password: E2E_TEST_PASSWORD_2 };
+
+const DEFAULT_LOCALE = 'en';
+
+// `LoginPage.signInWithEmail` waits up to 15 seconds when Better Auth's sign-in limit is reached.
+const SIGN_IN_TIMEOUT_MS = 60_000;
+
+async function setLocaleCookie(
+	context: BrowserContext,
+	baseURL: string | undefined
+): Promise<void> {
+	if (!baseURL) {
+		throw new Error('playwright.config.ts must set `baseURL` for the Standard fixtures.');
+	}
+	await context.addCookies([{ name: 'PARAGLIDE_LOCALE', value: DEFAULT_LOCALE, url: baseURL }]);
+}
+
+/** `/` redirects to `/login` without a session. (The app does not expose Better Auth's `get-session`.) */
+async function hasSession(baseURL: string | undefined, storageState: string): Promise<boolean> {
+	const app = await request.newContext({ baseURL, storageState });
+	try {
+		const response = await app.get('/', { maxRedirects: 0 });
+		return response.status() === 200;
+	} finally {
+		await app.dispose();
+	}
+}
+
+/**
+ * Returns the file with the saved session of `account`. It signs in through the login form only when
+ * this run has no session yet or a test has signed the account out, because Better Auth allows three
+ * sign-ins per 10 seconds. The file is in the project's `outputDir`, which Playwright empties before
+ * every run and which each `--parallel` group has for itself.
+ */
+async function signedInState(
+	browser: Browser,
+	baseURL: string | undefined,
+	account: Account
+): Promise<string> {
+	const path = join(test.info().project.outputDir, '.auth', `${account.email}.json`);
+	if (existsSync(path) && (await hasSession(baseURL, path))) {
+		return path;
+	}
+	// `storageState: undefined` keeps an existing session out of the new one.
+	const context = await browser.newContext({ baseURL, storageState: undefined });
+	try {
+		await setLocaleCookie(context, baseURL);
+		const page = await context.newPage();
+		const loginPage = new LoginPage(page);
+		await loginPage.goto();
+		await loginPage.signInWithEmail(account.email, account.password);
+		await expect(page).toHaveURL(/\/$/);
+		await context.storageState({ path });
+		// Otherwise every test would silently sign in again and wait for the sign-in limit.
+		expect(await hasSession(baseURL, path), 'the saved session can be reused').toBe(true);
+		return path;
+	} finally {
+		await context.close();
+	}
+}
+
+async function callApiControl(action: 'start' | 'stop'): Promise<void> {
+	const controlUrl = process.env.E2E_API_CONTROL_URL?.trim();
+	const controlToken = process.env.E2E_API_CONTROL_TOKEN?.trim();
+	if (!controlUrl || !controlToken) {
+		throw new Error(
+			`api.${action}() requires E2E_API_CONTROL_URL and E2E_API_CONTROL_TOKEN (run via bun run test:e2e:standard).`
+		);
+	}
+	const response = await fetch(`${controlUrl}/${action}`, {
+		method: 'POST',
+		headers: {
+			Authorization: `Bearer ${controlToken}`
+		}
+	});
+	if (!response.ok) {
+		const body = await response.text().catch(() => '');
+		throw new Error(
+			`api.${action}() failed with HTTP ${response.status}: ${body || response.statusText}`
+		);
+	}
+}
+
+/**
+ * Shared Playwright fixtures for Standard full-stack E2E specs (`bun run test:e2e:standard`):
+ * - `page` is already signed in as User A (`E2E_TEST_EMAIL`) with `PARAGLIDE_LOCALE=en`.
+ *   `test.use({ storageState: { cookies: [], origins: [] } })` gives a signed-out page instead.
+ * - `other` is a second signed-in page for User B (`E2E_TEST_EMAIL_2`, another tenant).
+ * - `api.stop()` / `api.start()` stop and restart this group's Rust API (always restarted on teardown).
+ * - `sql(text, values)` queries PostgreSQL as the schema owner (`migrator`) for arrange/assert steps.
+ */
+export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
+	storageState: [
+		async ({ browser, baseURL }, use) => {
+			await use(await signedInState(browser, baseURL, USER_A));
+		},
+		{ scope: 'test', timeout: SIGN_IN_TIMEOUT_MS }
+	],
+
+	context: async ({ context, baseURL }, use) => {
+		await setLocaleCookie(context, baseURL);
+		await use(context);
+	},
+
+	other: [
+		async ({ browser, baseURL }, use) => {
+			const storageState = await signedInState(browser, baseURL, USER_B);
+			const context = await browser.newContext({ baseURL, storageState });
+			try {
+				await use(await context.newPage());
+			} finally {
+				await context.close();
+			}
+		},
+		{ scope: 'test', timeout: SIGN_IN_TIMEOUT_MS }
+	],
+
+	sql: [
+		// biome-ignore lint/correctness/noEmptyPattern: Playwright requires destructuring the first fixture parameter.
+		async ({}, use) => {
+			const connectionString = process.env.MIGRATOR_DATABASE_URL?.trim();
+			if (!connectionString) {
+				throw new Error(
+					'sql() requires MIGRATOR_DATABASE_URL (run via bun run test:e2e:standard).'
+				);
+			}
+			// Lazy import so Light projects that prune `pg` can still load Playwright config/specs cleanly.
+			const { Pool } = await import('pg');
+			const pool = new Pool({ connectionString, max: 2 });
+			try {
+				await use(
+					<T extends QueryResultRow = Record<string, unknown>>(
+						text: string,
+						values?: readonly unknown[]
+					) => pool.query<T>(text, values ? [...values] : undefined)
+				);
+			} finally {
+				await pool.end();
+			}
+		},
+		{ scope: 'worker' }
+	],
+
+	// biome-ignore lint/correctness/noEmptyPattern: Playwright requires destructuring the first fixture parameter.
+	api: async ({}, use) => {
+		let stopped = false;
+		const control: StandardApiControl = {
+			async stop() {
+				stopped = true;
+				await callApiControl('stop');
+			},
+			async start() {
+				await callApiControl('start');
+				stopped = false;
+			}
+		};
+		try {
+			await use(control);
+		} finally {
+			if (stopped) {
+				await callApiControl('start');
+			}
+		}
+	}
+});
