@@ -690,6 +690,7 @@ interface CargoMetadata {
 	target_directory?: string;
 	packages?: Array<{
 		name?: string;
+		default_run?: string | null;
 		targets?: Array<{
 			name?: string;
 			kind?: string[];
@@ -718,7 +719,11 @@ export function parseCargoBinaryPath(
 	if (!pkg) {
 		throw new Error('cargo metadata returned no packages for apps/api.');
 	}
-	const binTarget = pkg.targets?.find((t) => Array.isArray(t.kind) && t.kind.includes('bin'));
+	const bins = pkg.targets?.filter((t) => Array.isArray(t.kind) && t.kind.includes('bin')) ?? [];
+	const binTarget =
+		(pkg.default_run ? bins.find((t) => t.name === pkg.default_run) : undefined) ??
+		bins.find((t) => t.name === pkg.name) ??
+		bins[0];
 	const binName = binTarget?.name ?? pkg.name;
 	if (!binName) {
 		throw new Error('Could not determine Rust API binary name from cargo metadata.');
