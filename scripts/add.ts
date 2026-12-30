@@ -138,15 +138,22 @@ export async function runAddCli(argv: string[], templateRoot: string): Promise<n
 		cloud: parsed.cloud,
 		name: parsed.name
 	});
-	const selected = resolveModuleSelection(parsed.modules, catalog, project.cloud);
+	// A dependency that is already installed stays as it is, also with --force: only the modules
+	// named on the command line are applied again.
+	const selected = resolveModuleSelection(parsed.modules, catalog, project.cloud).filter(
+		(module) =>
+			parsed.modules.includes(module.id) || !project.installedModules.includes(module.id)
+	);
 
+	const pending = new Map<string, string>();
 	const plans = selected.map((module) =>
 		planModuleAdd({
 			module,
 			moduleDir: join(catalogDir, module.id),
 			projectRoot,
 			project,
-			force: parsed.force
+			force: parsed.force,
+			pending
 		})
 	);
 

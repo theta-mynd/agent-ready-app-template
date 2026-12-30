@@ -11,14 +11,17 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     const { stacks, regions, report } = synth({ env: 'dev' });
 
     expect(violations(report)).toEqual([]);
-    expect(Object.keys(stacks).sort()).toEqual([
-      'AgentReadyAppDevAuth',
-      'AgentReadyAppDevBudget',
-      'AgentReadyAppDevData',
-      'AgentReadyAppDevEdge',
-      'AgentReadyAppDevNetwork',
-      'AgentReadyAppDevService',
-    ]);
+    expect(Object.keys(stacks).sort()).toEqual(
+      [
+        'AgentReadyAppDevAuth',
+        'AgentReadyAppDevBudget',
+        'AgentReadyAppDevData',
+        'AgentReadyAppDevEdge',
+        'AgentReadyAppDevNetwork',
+        'AgentReadyAppDevService',
+        // arat:module:cdk-test-dev-stacks
+      ].sort(),
+    );
     expect(regions.AgentReadyAppDevEdge).toBe(EDGE_REGION);
     expect(regions.AgentReadyAppDevService).toBe('ap-northeast-1');
 
@@ -36,15 +39,18 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     });
 
     expect(violations(report)).toEqual([]);
-    expect(Object.keys(stacks).sort()).toEqual([
-      'AgentReadyAppProdAuth',
-      'AgentReadyAppProdBudget',
-      'AgentReadyAppProdData',
-      'AgentReadyAppProdEdge',
-      'AgentReadyAppProdGithubOidc',
-      'AgentReadyAppProdNetwork',
-      'AgentReadyAppProdService',
-    ]);
+    expect(Object.keys(stacks).sort()).toEqual(
+      [
+        'AgentReadyAppProdAuth',
+        'AgentReadyAppProdBudget',
+        'AgentReadyAppProdData',
+        'AgentReadyAppProdEdge',
+        'AgentReadyAppProdGithubOidc',
+        'AgentReadyAppProdNetwork',
+        'AgentReadyAppProdService',
+        // arat:module:cdk-test-prod-stacks
+      ].sort(),
+    );
 
     for (const template of Object.values(stacks)) {
       expect(resourceCycles(template)).toEqual([]);
@@ -52,7 +58,13 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
 
     // Prod Network: 2 NAT Gateways + S3 Gateway Endpoint + VPC Flow Logs
     stacks.AgentReadyAppProdNetwork.resourceCountIs('AWS::EC2::NatGateway', 2);
-    stacks.AgentReadyAppProdNetwork.resourceCountIs('AWS::EC2::VPCEndpoint', 1);
+    // Optional modules may add free gateway endpoints, but no interface endpoint, which has an hourly charge.
+    const network = stacks.AgentReadyAppProdNetwork;
+    network.hasResourceProperties('AWS::EC2::VPCEndpoint', {
+      ServiceName: { 'Fn::Join': ['', ['com.amazonaws.', Match.anyValue(), '.s3']] },
+      VpcEndpointType: 'Gateway',
+    });
+    network.resourcePropertiesCountIs('AWS::EC2::VPCEndpoint', { VpcEndpointType: 'Interface' }, 0);
     stacks.AgentReadyAppProdNetwork.resourceCountIs('AWS::EC2::FlowLog', 1);
 
     // Prod Data: Aurora PG 18 Serverless v2 (0.5..8 ACU, writer + reader, deletionProtection, rds.force_ssl=1)
@@ -258,10 +270,9 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     const taskDefs: Record<string, Resource['Properties']> = Object.fromEntries(
       resources(service, 'AWS::ECS::TaskDefinition').map(([, r]) => [String(r.Properties.Family), r.Properties]),
     );
+    const apiTask = taskDefs['agent-ready-app-dev-api'];
     const apiEnv = Object.fromEntries(
-      taskDefs['agent-ready-app-dev-api'].ContainerDefinitions[0].Environment.map(
-        (e: { Name: string; Value: unknown }) => [e.Name, e.Value],
-      ),
+      apiTask.ContainerDefinitions[0].Environment.map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]),
     );
     expect(apiEnv.AUTO_CREATE_PERSONAL_TENANT).toBe('false');
 

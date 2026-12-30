@@ -5,6 +5,8 @@ export type ModuleCloudProvider = 'gcp' | 'aws' | 'azure';
 
 export const ARAT_MANIFEST_FILENAME = '.arat.json';
 export const MODULE_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
+const ANCHOR_PREFIX = 'arat:module:';
+const ANCHOR_PATTERN = /^arat:module:[a-z][a-z0-9-]*$/;
 const VALID_CLOUDS: readonly ModuleCloudProvider[] = ['gcp', 'aws', 'azure'];
 
 export interface AratProjectManifest {
@@ -21,17 +23,15 @@ export interface ModuleFileEntry {
 	source: string;
 	/** Target path relative to project root (template layout; `infra/<cloud>/standard/` is promoted to `infra/` when needed). */
 	target: string;
-	/** Set true for files that should be skipped if an optional path is absent (rare). */
-	skipIfMissing?: boolean;
 }
 
 export interface ModuleAnchorPatch {
 	kind: 'anchor';
 	/** Target path relative to project root (template layout; `infra/<cloud>/standard/` is promoted to `infra/` when needed). */
 	target: string;
-	/** Exact anchor token line substring to insert immediately before (e.g. `arat:module:api-mods`). */
+	/** Anchor to insert immediately before (e.g. `arat:module:api-mods`). */
 	anchor: string;
-	/** Snippet lines inserted between `arat:module:<id>:start` and `arat:module:<id>:end`. */
+	/** Snippet lines inserted between `arat:module:<id>:start <slot>` and `arat:module:<id>:end <slot>`. */
 	content: string;
 	/** Override comment prefix derived from file extension (`//` or `#`). */
 	commentStyle?: '//' | '#';
@@ -208,6 +208,18 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 		promotedPath: 'infra/lib/service-stack.ts',
 		anchor: 'arat:module:cdk-api-grants',
 		clouds: ['aws']
+	},
+	{
+		path: 'infra/aws/standard/test/stacks.test.ts',
+		promotedPath: 'infra/test/stacks.test.ts',
+		anchor: 'arat:module:cdk-test-dev-stacks',
+		clouds: ['aws']
+	},
+	{
+		path: 'infra/aws/standard/test/stacks.test.ts',
+		promotedPath: 'infra/test/stacks.test.ts',
+		anchor: 'arat:module:cdk-test-prod-stacks',
+		clouds: ['aws']
 	}
 ];
 
@@ -369,8 +381,7 @@ function validateModuleManifest(raw: unknown, dirName: string, moduleDir: string
 		if (rec.target === expectedDocsPath) hasDocsFile = true;
 		return {
 			source: rec.source,
-			target: rec.target,
-			...(typeof rec.skipIfMissing === 'boolean' ? { skipIfMissing: rec.skipIfMissing } : {})
+			target: rec.target
 		};
 	});
 	if (!hasDocsFile) {
@@ -379,6 +390,7 @@ function validateModuleManifest(raw: unknown, dirName: string, moduleDir: string
 	if (!Array.isArray(obj.patches)) {
 		throw new Error(`Module "${dirName}": patches must be an array.`);
 	}
+	const seenAnchors = new Set<string>();
 	const patches: ModulePatch[] = obj.patches.map((entry, idx) => {
 		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
 			throw new Error(`Module "${dirName}": patches[${idx}] must be an object.`);
@@ -388,11 +400,20 @@ function validateModuleManifest(raw: unknown, dirName: string, moduleDir: string
 			throw new Error(`Module "${dirName}": patches[${idx}].target must be a non-empty string.`);
 		}
 		if (rec.kind === 'anchor') {
-			if (typeof rec.anchor !== 'string' || !rec.anchor.trim()) {
+			if (typeof rec.anchor !== 'string' || !ANCHOR_PATTERN.test(rec.anchor)) {
 				throw new Error(
-					`Module "${dirName}": patches[${idx}].anchor must be a non-empty string.`
+					`Module "${dirName}": patches[${idx}].anchor must match ${ANCHOR_PATTERN.source}.`
 				);
 			}
+			// The markers name the module and the anchor, so a second patch for the same anchor would
+			// look like it had been applied already.
+			const anchorKey = `${rec.target}\n${rec.anchor}`;
+			if (seenAnchors.has(anchorKey)) {
+				throw new Error(
+					`Module "${dirName}": patches[${idx}] repeats anchor "${rec.anchor}" in "${rec.target}". Merge both snippets into one patch.`
+				);
+			}
+			seenAnchors.add(anchorKey);
 			if (typeof rec.content !== 'string') {
 				throw new Error(`Module "${dirName}": patches[${idx}].content must be a string.`);
 			}
@@ -528,6 +549,17 @@ export function resolveModuleSelection(
 	return ordered;
 }
 
+/** Commands to run after `--with` installed `ids` (deduplicated, dependencies first). */
+export function collectPostInstallCommands(
+	ids: readonly string[],
+	catalogDir: string,
+	cloud: ModuleCloudProvider
+): string[] {
+	if (ids.length === 0) return [];
+	const selected = resolveModuleSelection(ids, loadModuleCatalog(catalogDir), cloud);
+	return [...new Set(selected.flatMap((module) => module.postInstallCommands))];
+}
+
 export function readAratManifest(projectRoot: string): AratProjectManifest | null {
 	const path = join(projectRoot, ARAT_MANIFEST_FILENAME);
 	if (!existsSync(path)) return null;
@@ -575,33 +607,18 @@ function inferProjectSlug(projectRoot: string): string | undefined {
 	return undefined;
 }
 
-function inferCloudAndLayout(projectRoot: string): {
+const INFRA_PROBES: readonly {
 	cloud: ModuleCloudProvider;
 	infraLayout: 'promoted' | 'template';
-} {
-	if (existsSync(join(projectRoot, 'infra/aws/standard/lib/app.ts'))) {
-		return { cloud: 'aws', infraLayout: 'template' };
-	}
-	if (existsSync(join(projectRoot, 'infra/azure/standard/main.bicep'))) {
-		return { cloud: 'azure', infraLayout: 'template' };
-	}
-	if (existsSync(join(projectRoot, 'infra/gcp/standard/cloud_sql.tf'))) {
-		return { cloud: 'gcp', infraLayout: 'template' };
-	}
-	if (
-		existsSync(join(projectRoot, 'infra/lib/app.ts')) ||
-		existsSync(join(projectRoot, 'infra/bin/app.ts'))
-	) {
-		return { cloud: 'aws', infraLayout: 'promoted' };
-	}
-	if (existsSync(join(projectRoot, 'infra/main.bicep'))) {
-		return { cloud: 'azure', infraLayout: 'promoted' };
-	}
-	if (existsSync(join(projectRoot, 'infra/cloud_sql.tf'))) {
-		return { cloud: 'gcp', infraLayout: 'promoted' };
-	}
-	return { cloud: 'gcp', infraLayout: 'promoted' };
-}
+	path: string;
+}[] = [
+	{ cloud: 'aws', infraLayout: 'template', path: 'infra/aws/standard/lib/app.ts' },
+	{ cloud: 'azure', infraLayout: 'template', path: 'infra/azure/standard/main.bicep' },
+	{ cloud: 'gcp', infraLayout: 'template', path: 'infra/gcp/standard/cloud_sql.tf' },
+	{ cloud: 'aws', infraLayout: 'promoted', path: 'infra/lib/app.ts' },
+	{ cloud: 'azure', infraLayout: 'promoted', path: 'infra/main.bicep' },
+	{ cloud: 'gcp', infraLayout: 'promoted', path: 'infra/cloud_sql.tf' }
+];
 
 /** Detect whether `projectRoot` is a Standard project, using `.arat.json` when available. */
 export function detectStandardProject(
@@ -611,21 +628,30 @@ export function detectStandardProject(
 	const root = resolve(projectRoot);
 	const hasApi = existsSync(join(root, 'apps/api/Cargo.toml'));
 	const hasStandardWeb = existsSync(join(root, 'apps/web/src/lib/server/standard'));
-	if (!hasApi && !hasStandardWeb) {
+	// Both are needed: a Light project created with --keep-api has apps/api/, too.
+	if (!hasApi || !hasStandardWeb) {
 		throw new Error(
-			`Optional modules require a Standard project (expected apps/api/Cargo.toml or apps/web/src/lib/server/standard under ${root}).`
+			`Optional modules require a Standard project (expected apps/api/Cargo.toml and apps/web/src/lib/server/standard under ${root}).`
 		);
 	}
 
 	const manifest = readAratManifest(root);
-	const inferred = inferCloudAndLayout(root);
-	const cloud = overrides.cloud ?? manifest?.cloud ?? inferred.cloud;
+	const found = INFRA_PROBES.filter((probe) => existsSync(join(root, probe.path)));
+	const cloud =
+		overrides.cloud ?? manifest?.cloud ?? (found.length === 1 ? found[0].cloud : undefined);
+	if (!cloud) {
+		throw new Error(
+			found.length === 0
+				? `Could not detect the cloud provider from infra/ under ${root}. Pass --cloud=<gcp|aws|azure>.`
+				: `Found infrastructure for several clouds under ${root}. Run "bun run init" first (it accepts --with=<modules>), or pass --cloud=<gcp|aws|azure>.`
+		);
+	}
 	const name = overrides.name ?? manifest?.name ?? inferProjectSlug(root);
 	return {
 		variant: 'standard',
 		cloud,
 		...(name ? { name } : {}),
-		infraLayout: inferred.infraLayout,
+		infraLayout: found.find((probe) => probe.cloud === cloud)?.infraLayout ?? 'promoted',
 		hasManifest: manifest !== null,
 		installedModules: manifest?.modules ?? []
 	};
@@ -719,16 +745,45 @@ function applyJsonPath(
 	return { status: 'conflict', existing: current[leaf] };
 }
 
-/** Build a non-destructive installation plan for a single module into `projectRoot`. */
+/**
+ * Serialize `value` in the style of `original`: same indentation, and arrays that `original` has on
+ * one line stay on one line. `JSON.stringify` alone would expand them, which adds unrelated changes
+ * and fails the Biome check of `infra/`.
+ */
+function stringifyJsonLike(original: string, value: unknown): string {
+	const indent = /^\{\r?\n([ \t]+)/.exec(original)?.[1] ?? '  ';
+	return JSON.stringify(value, null, indent).replace(/\[\n[^[\]{}]*\n\s*\]/g, (block) => {
+		const inline = `[${(JSON.parse(block) as unknown[]).map((item) => JSON.stringify(item)).join(', ')}]`;
+		return original.includes(inline) ? inline : block;
+	});
+}
+
+/** Line index of `anchor`, matching the whole token (`api-config` is not `api-config-fields`). */
+function findAnchorLine(lines: readonly string[], anchor: string): number {
+	const token = new RegExp(`${anchor}(?![a-z0-9:-])`);
+	return lines.findIndex((line) => token.test(line));
+}
+
+/**
+ * Build a non-destructive installation plan for a single module into `projectRoot`.
+ * Pass the same `pending` map when planning several modules before applying any of them, so that
+ * each plan builds on the changes of the previous ones instead of overwriting them.
+ */
 export function planModuleAdd(options: {
 	module: ModuleManifest;
 	moduleDir: string;
 	projectRoot: string;
 	project: DetectedProject;
 	force?: boolean;
+	pending?: Map<string, string>;
 }): ModuleAddPlan {
 	const { module, moduleDir, projectRoot, project, force = false } = options;
+	const pending = options.pending ?? new Map<string, string>();
 	const root = resolve(projectRoot);
+	/** Planned content if any, else the content on disk, else undefined when the file does not exist. */
+	const readCurrent = (destPath: string): string | undefined =>
+		pending.get(destPath) ??
+		(existsSync(destPath) ? readFileSync(destPath, 'utf8') : undefined);
 
 	const files: PlannedModuleFile[] = module.files.map((entry) => {
 		const sourcePath = join(moduleDir, 'files', entry.source);
@@ -737,13 +792,15 @@ export function planModuleAdd(options: {
 		const raw = readFileSync(sourcePath, 'utf8');
 		const content = rewriteModuleContent(raw, project.name);
 
-		if (!existsSync(destPath)) {
+		const existing = readCurrent(destPath);
+		if (existing === undefined) {
+			pending.set(destPath, content);
 			return { kind: 'create', sourcePath, targetRelPath, destPath, content };
 		}
-		const existing = readFileSync(destPath, 'utf8');
 		if (existing.replace(/\r\n/g, '\n') === content.replace(/\r\n/g, '\n')) {
 			return { kind: 'already-applied', sourcePath, targetRelPath, destPath, content };
 		}
+		if (force) pending.set(destPath, content);
 		return {
 			kind: force ? 'overwrite' : 'conflict',
 			sourcePath,
@@ -753,22 +810,24 @@ export function planModuleAdd(options: {
 		};
 	});
 
-	const patchBuffers = new Map<string, string>();
 	const patches: PlannedModulePatch[] = [];
 
 	for (const patch of module.patches) {
 		const targetRelPath = rewriteModuleTargetPath(patch.target, project);
 		const destPath = join(root, targetRelPath);
 		const skipIfMissing = patch.skipIfMissing ?? targetRelPath.startsWith('.github/workflows/');
+		const currentContent = readCurrent(destPath);
 
 		if (patch.kind === 'anchor') {
 			const prefix = commentPrefixFor(targetRelPath, patch.commentStyle);
-			const startMarker = `${prefix} arat:module:${module.id}:start`;
-			const endMarker = `${prefix} arat:module:${module.id}:end`;
+			// The slot keeps the patches of one module in the same file apart.
+			const slot = patch.anchor.slice(ANCHOR_PREFIX.length);
+			const startMarker = `${prefix} ${ANCHOR_PREFIX}${module.id}:start ${slot}`;
+			const endMarker = `${prefix} ${ANCHOR_PREFIX}${module.id}:end ${slot}`;
 			const rewrittenContent = rewriteModuleContent(patch.content, project.name);
 			const snippet = [startMarker, rewrittenContent, endMarker].join('\n');
 
-			if (!existsSync(destPath)) {
+			if (currentContent === undefined) {
 				if (skipIfMissing) {
 					patches.push({
 						kind: 'skip-missing-optional',
@@ -793,8 +852,7 @@ export function planModuleAdd(options: {
 				continue;
 			}
 
-			const currentContent = patchBuffers.get(destPath) ?? readFileSync(destPath, 'utf8');
-			if (currentContent.includes(startMarker)) {
+			if (currentContent.split(/\r?\n/).some((line) => line.trim() === startMarker)) {
 				patches.push({
 					kind: 'already-applied',
 					targetRelPath,
@@ -806,7 +864,7 @@ export function planModuleAdd(options: {
 
 			const eol = currentContent.includes('\r\n') ? '\r\n' : '\n';
 			const lines = currentContent.split(/\r?\n/);
-			const anchorIdx = lines.findIndex((line) => line.includes(patch.anchor));
+			const anchorIdx = findAnchorLine(lines, patch.anchor);
 			if (anchorIdx === -1) {
 				patches.push({
 					kind: 'manual',
@@ -829,14 +887,18 @@ export function planModuleAdd(options: {
 			if (patch.ensureTrailingComma) {
 				ensureCommaOnPreviousCodeLine(lines, anchorIdx, prefix);
 			}
+			// Biome sorts imports up to the next comment that is followed by a blank line. Without that line it
+			// reports the new import as unsorted, and its fix moves other imports between the markers.
+			const isImportBlock = targetRelPath.endsWith('.ts') && /^import\b/.test(rewrittenContent);
 			const blockLines = [
 				`${indent}${startMarker}`,
+				...(isImportBlock ? [''] : []),
 				...rewrittenContent.split(/\r?\n/).map((line) => (line.length > 0 ? `${indent}${line}` : '')),
 				`${indent}${endMarker}`
 			];
 			lines.splice(anchorIdx, 0, ...blockLines);
 			const nextContent = lines.join(eol);
-			patchBuffers.set(destPath, nextContent);
+			pending.set(destPath, nextContent);
 			patches.push({
 				kind: 'patch',
 				targetRelPath,
@@ -846,7 +908,7 @@ export function planModuleAdd(options: {
 			});
 		} else {
 			const snippet = `${patch.path.join('.')} = ${JSON.stringify(patch.value)}`;
-			if (!existsSync(destPath)) {
+			if (currentContent === undefined) {
 				if (skipIfMissing) {
 					patches.push({
 						kind: 'skip-missing-optional',
@@ -870,7 +932,6 @@ export function planModuleAdd(options: {
 				continue;
 			}
 
-			const currentContent = patchBuffers.get(destPath) ?? readFileSync(destPath, 'utf8');
 			let parsed: Record<string, unknown>;
 			try {
 				parsed = JSON.parse(currentContent) as Record<string, unknown>;
@@ -909,10 +970,9 @@ export function planModuleAdd(options: {
 					}
 				});
 			} else {
-				const indent = /^\{\r?\n(\s+)/.exec(currentContent)?.[1] ?? '  ';
 				const eol = currentContent.includes('\r\n') ? '\r\n' : '\n';
-				const nextContent = `${JSON.stringify(parsed, null, indent)}${eol}`.replace(/\n/g, eol);
-				patchBuffers.set(destPath, nextContent);
+				const nextContent = `${stringifyJsonLike(currentContent, parsed)}\n`.replace(/\n/g, eol);
+				pending.set(destPath, nextContent);
 				patches.push({
 					kind: 'patch',
 					targetRelPath,
@@ -1006,6 +1066,19 @@ export function formatModuleAddSummary(result: ModuleAddResult, module: ModuleMa
 		`  Created: ${result.created.length}, Overwritten: ${result.overwritten.length}, Patched: ${result.patched.length}, Already applied: ${result.alreadyApplied.length}, Skipped optional: ${result.skippedOptional.length}, Conflicts: ${result.conflicts.length}, Manual edits: ${result.manualEdits.length}`
 	];
 
+	for (const [label, entries] of [
+		['Created', result.created],
+		['Overwritten', result.overwritten],
+		['Patched', result.patched],
+		['Already applied', result.alreadyApplied],
+		['Skipped optional', result.skippedOptional]
+	] as const) {
+		if (entries.length === 0) continue;
+		lines.push(`  ${label}:`);
+		for (const entry of entries) {
+			lines.push(`    - ${entry}`);
+		}
+	}
 	if (result.conflicts.length > 0) {
 		lines.push('  Conflicting files (pass --force to overwrite):');
 		for (const rel of result.conflicts) {

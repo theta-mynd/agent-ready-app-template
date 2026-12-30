@@ -15,6 +15,7 @@ import { createInterface } from 'node:readline/promises';
 import {
 	ARAT_MANIFEST_FILENAME,
 	applyModuleAdd,
+	collectPostInstallCommands,
 	detectStandardProject,
 	loadModuleCatalog,
 	parseWithModulesArg,
@@ -177,7 +178,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 		} else if (arg.startsWith('--with=')) {
 			parsed.withModules = arg.slice('--with='.length);
 		} else if (arg === '--with') {
-			parsed.withModules = argv[++i];
+			parsed.withModules = argv[++i] ?? '';
 		} else if (arg.startsWith('--root=')) {
 			parsed.rootDir = arg.slice('--root='.length);
 		} else if (arg === '--root') {
@@ -3416,7 +3417,10 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 	const agentsMdPath = join(root, 'AGENTS.md');
 	addWrite('AGENTS.md', 'Add/update managed upstream template feedback section', () => {
 		const existing = existsSync(agentsMdPath) ? readFileSync(agentsMdPath, 'utf8') : null;
-		writeTextFile(agentsMdPath, upsertManagedAgentsSection(existing));
+		writeTextFile(
+			agentsMdPath,
+			upsertManagedAgentsSection(existing, { optionalModules: options.variant === 'standard' })
+		);
 	});
 
 	// Optional application rename (--name=<slug>)
@@ -4214,7 +4218,9 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				() => {
 					updateJsonFile(rootPkgPath, (pkg) => {
 						const scripts = pkg.scripts as Record<string, string> | undefined;
-						if (scripts && !scripts.add) {
+						// `modules/` is removed below, so the template's own `bun scripts/add.ts` would find
+						// no module here. Keep any other "add" script.
+						if (scripts && (!scripts.add || scripts.add === 'bun scripts/add.ts')) {
 							scripts.add = 'bunx github:theta-mynd/agent-ready-app-template add';
 						}
 					});
@@ -4572,6 +4578,13 @@ async function main(): Promise<void> {
 		}
 	}
 
+	// Read before the plan runs, because it removes modules/.
+	const moduleCommands = collectPostInstallCommands(
+		options.withModules ?? [],
+		join(options.rootDir, 'modules'),
+		options.cloud ?? 'gcp'
+	);
+
 	for (const action of plan) {
 		action.execute();
 	}
@@ -4637,6 +4650,14 @@ async function main(): Promise<void> {
 		console.log(
 			'       az bicep build --file infra/main.bicep && az bicep lint --file infra/main.bicep'
 		);
+	}
+	if (moduleCommands.length > 0) {
+		console.log(
+			`  ${options.cloud === 'gcp' ? 4 : 5}. Regenerate the files that the optional modules change, and commit them:`
+		);
+		for (const command of moduleCommands) {
+			console.log(`       ${command}`);
+		}
 	}
 }
 

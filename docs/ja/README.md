@@ -174,6 +174,24 @@ bun run init -- --variant=light --cloud=gcp --native=none --name=my-web-app --ye
 
 > **マルチプロバイダー認証:** GCP / AWS / Azure 共通の Better Auth 設定により、`/login` は環境変数（`GOOGLE_CLIENT_*`, `COGNITO_*`, `MICROSOFT_*`）で設定されているプロバイダーに応じて **Google OAuth 2.0**・**Amazon Cognito Managed Login**・**Microsoft Entra ID（Workforce）** のボタンを動的に表示・非表示します。どのクラウドでも任意の組み合わせで併用可能です。
 
+### オプションモジュール（Standard のみ）
+
+ファイルストアやキーバリューストアのように、一部のプロジェクトだけが必要とする機能は [`modules/`](../../modules/README.md) にあります。プロジェクトの作成時、または作成後に指定した場合だけ追加されます（[ADR-0009](./adr/0009-optional-modules-architecture.md)）。現時点で用意されているのは仕組みだけで、利用できるモジュールはまだありません。最新の一覧は `add --list` で確認できます。
+
+```bash
+# プロジェクトの作成時（`bun run init -- --variant=standard ...` でも同じ --with を指定可能）
+bunx github:theta-mynd/agent-ready-app-template --target=web --variant=standard --cloud=aws --name=my-saas --with=<module>,<module> --yes
+
+# 作成後に、既存の Standard プロジェクトのルートで実行
+bunx github:theta-mynd/agent-ready-app-template add --list
+bunx github:theta-mynd/agent-ready-app-template add <module> --dry-run
+bunx github:theta-mynd/agent-ready-app-template add <module> --yes
+```
+
+- **変更済みのプロジェクトでも安全:** `add` はモジュールのファイルをコピーし、`arat:module:*` コメントの位置にコードを挿入します。コメントが見つからない場合や、同じファイルが別の内容で存在する場合は推測せず、残りの作業を表示して終了コード `2` で終了します。同じモジュールを 2 回追加しても、差分は発生しません。
+- **`.arat.json`:** Standard プロジェクトは、テンプレートのバージョン・クラウド・名前・導入済みモジュールをこのファイルに記録します。コミットしてください。このファイルがない古いプロジェクトでは、`add` がこれらの値を検出します（`--cloud` と `--name` でも指定可能）。
+- **オフラインのカタログ:** Release アーカイブにも `modules/` が含まれます: `bun /path/to/agent-ready-app-template-${VERSION}-scaffold-source/scripts/add.ts <module>`。
+
 ---
 
 ## アーキテクチャ構成
@@ -301,10 +319,14 @@ agent-ready-app-template/
 │   ├── architecture/          # .drawio / .drawio.svg アーキテクチャ図（gcp/, aws/, azure/, desktop-local/）
 │   ├── ja/                    # 主要人間向けドキュメントの日本語ミラー
 │   └── screenshots/           # README.md に埋め込む Light/Dark サンプル UI スクリーンショット
+├── modules/                   # Standard 向けオプションモジュール（`--with`・`add <module>`。派生プロジェクトからは削除）
 ├── proto/                     # Buf v2 Protobuf 定義（TenantService, TodoService）
 ├── scripts/
+│   ├── add.ts                 # 既存の Standard プロジェクトへオプションモジュールを追加（`add <module>`）
 │   ├── init.ts                # 構成切替スクリプト（`bun run init`、GCP/AWS/Azure の Light/Standard・`--native`・`desktop-local` 対応）
 │   ├── init.test.ts           # `bun run init` の E2E マトリクス検証テスト（`bun run test:init`）
+│   ├── modules.ts             # モジュールのカタログ・アンカー・インストーラー（`add.ts`・`init.ts`・`scaffold.ts` で共用）
+│   ├── modules.test.ts        # オプションモジュールの検証テスト（`bun run test:modules`）
 │   ├── pack-scaffold-source.ts      # Release アセット用の配置ソースアーカイブ + `.sha256` を作成（`bun run pack:scaffold-source`）
 │   ├── pack-scaffold-source.test.ts # アーカイブからの配置がチェックアウトからの配置と一致するかの検証（`bun run test:scaffold-source`）
 │   ├── scaffold.ts            # 既存リポジトリ向け `bunx` 配置 CLI（web / native / both / desktop-local + `--platforms`）
@@ -315,7 +337,7 @@ agent-ready-app-template/
 ├── CLAUDE.md                  # Claude Code 用ルール（AGENTS.md を読込）
 ├── GEMINI.md                  # Antigravity / Gemini 用ルール（AGENTS.md を読込）
 ├── compose.yaml               # ローカル用 Firestore（既定）、AWS Light PG 18（`aws-light`）、Azure Light Cosmos（`azure-light`）、Standard PG 18（`standard`）
-├── package.json               # ルート CLI bin（`bunx`）& スクリプト（`init`, `scaffold`, `pack:scaffold-source`, `test:init`, `test:scaffold`, `test:scaffold-source`）
+├── package.json               # ルート CLI bin（`bunx`）& スクリプト（`init`, `scaffold`, `add`, `pack:scaffold-source`, `test:modules`, `test:init`, `test:scaffold`, `test:scaffold-source`）
 ├── .gitleaks.toml
 ├── .gitignore
 ├── LICENSE                    # MIT License

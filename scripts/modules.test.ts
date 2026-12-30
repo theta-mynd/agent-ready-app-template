@@ -89,6 +89,28 @@ function createFixtureModule(
 	return modDir;
 }
 
+/** Write the smallest tree that `add` accepts as a promoted Standard project on `cloud`. */
+function writeMinimalProject(root: string, files: Record<string, string> = {}, cloud = 'aws'): void {
+	const infra = { aws: 'infra/lib/app.ts', azure: 'infra/main.bicep', gcp: 'infra/cloud_sql.tf' };
+	const all: Record<string, string> = {
+		'apps/api/Cargo.toml': '[package]\nname = "acme-app-api"\n',
+		'apps/web/src/lib/server/standard/index.ts': '',
+		[infra[cloud as keyof typeof infra]]: '',
+		...files
+	};
+	for (const [rel, content] of Object.entries(all)) {
+		mkdirSync(resolve(join(root, rel), '..'), { recursive: true });
+		writeFileSync(join(root, rel), content, 'utf8');
+	}
+}
+
+function docsOnly(id: string) {
+	return {
+		files: [{ source: `docs/modules/${id}.md`, target: `docs/modules/${id}.md` }],
+		contents: { [`docs/modules/${id}.md`]: `# ${id}\n` }
+	};
+}
+
 describe('scripts/modules CLI parsing and catalog validation', () => {
 	it('parses and deduplicates --with module IDs and rejects invalid values', () => {
 		expect(parseWithModulesArg(undefined)).toEqual([]);
@@ -160,6 +182,13 @@ describe('STANDARD_MODULE_ANCHORS in freshly initialized Standard projects', () 
 					skipLockfileSync: true
 				});
 				expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
+				// modules/ is gone, so `bun run add` has to take the catalog from the template repository.
+				expect(
+					JSON.parse(readFileSync(join(tempRoot, 'package.json'), 'utf8')).scripts.add
+				).toBe('bunx github:theta-mynd/agent-ready-app-template add');
+				expect(readFileSync(join(tempRoot, 'AGENTS.md'), 'utf8')).toContain(
+					'agent-ready-app-template add <module>'
+				);
 				const manifest = readAratManifest(tempRoot);
 				expect(manifest).toMatchObject({
 					schemaVersion: 1,
@@ -308,28 +337,16 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 		const catalogDir = makeTempDir('arat-cat-seq-');
 		const projectDir = makeTempDir('arat-proj-seq-');
 		try {
-			mkdirSync(join(projectDir, 'apps/api/src'), { recursive: true });
-			mkdirSync(join(projectDir, 'apps/web/src'), { recursive: true });
-			writeFileSync(
-				join(projectDir, 'apps/api/Cargo.toml'),
-				'[package]\nname = "acme-app-api"\n',
-				'utf8'
-			);
-			writeFileSync(
-				join(projectDir, 'apps/api/src/lib.rs'),
-				'pub mod service;\n// no anchor here\n',
-				'utf8'
-			);
-			writeFileSync(
-				join(projectDir, 'apps/web/src/env.ts'),
-				'export const variables = defineEnvVars({\n\tINTERNAL_API_JWT_SECRET: { schema: optionalString }\n\t// arat:module:web-env-vars\n});\n',
-				'utf8'
-			);
-			writeFileSync(
-				join(projectDir, 'apps/web/package.json'),
-				JSON.stringify({ name: 'acme-app', dependencies: { existing: '1.0.0' } }, null, 2),
-				'utf8'
-			);
+			writeMinimalProject(projectDir, {
+				'apps/api/src/lib.rs': 'pub mod service;\n// no anchor here\n',
+				'apps/web/src/env.ts':
+					'export const variables = defineEnvVars({\n\tINTERNAL_API_JWT_SECRET: { schema: optionalString }\n\t// arat:module:web-env-vars\n});\n',
+				'apps/web/package.json': JSON.stringify(
+					{ name: 'acme-app', dependencies: { existing: '1.0.0' } },
+					null,
+					2
+				)
+			});
 
 			const modA = createFixtureModule(
 				catalogDir,
@@ -395,6 +412,7 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 			const project = detectStandardProject(projectDir);
 			expect(project.hasManifest).toBe(false);
 			expect(project.name).toBe('acme-app');
+			expect(project.cloud).toBe('aws');
 
 			const catalog = loadModuleCatalog(catalogDir);
 			const planA1 = planModuleAdd({
@@ -437,8 +455,7 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 			expect(resA2.patched).toEqual([]);
 			expect(readFileSync(join(projectDir, 'apps/web/src/env.ts'), 'utf8')).toBe(afterAEnv);
 
-			// Installing mod-b via CLI cleanly returns exit 0 and adds trailing comma after mod-a end marker?
-			// Note: mod-a's block ends with a comment, so ensureTrailingComma must walk up to MOD_A_URL!
+			// mod-a's block ends with a comment, so ensureTrailingComma has to walk up to MOD_A_URL.
 			const exitB = await runAddCli(
 				['mod-b', '--dir', projectDir, '--catalog', catalogDir, '--yes'],
 				REPO_ROOT
@@ -455,11 +472,231 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 			);
 			expect(exitA).toBe(2);
 
-			// Dry-run does not modify anything.
+			// `add` does not create a manifest in a project that has none.
 			expect(existsSync(join(projectDir, ARAT_MANIFEST_FILENAME))).toBe(false);
 		} finally {
 			rmSync(catalogDir, { recursive: true, force: true });
 			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it('applies every patch of a module and keeps the changes of modules added in the same run', async () => {
+		const catalogDir = makeTempDir('arat-cat-multi-');
+		const projectDir = makeTempDir('arat-proj-multi-');
+		const libRs =
+			'pub mod service;\n// arat:module:api-mods\n\npub struct AppState {\n    // arat:module:api-state-fields\n}\n';
+		const appTs =
+			"import { ServiceStack } from './service-stack.ts';\n// arat:module:cdk-app-imports\n";
+		try {
+			writeMinimalProject(projectDir, { 'apps/api/src/lib.rs': libRs, 'infra/lib/app.ts': appTs });
+			for (const id of ['mod-a', 'mod-b']) {
+				const snake = id.replace('-', '_');
+				createFixtureModule(
+					catalogDir,
+					{
+						id,
+						files: docsOnly(id).files,
+						patches: [
+							{
+								kind: 'anchor',
+								target: 'apps/api/src/lib.rs',
+								anchor: 'arat:module:api-mods',
+								content: `pub mod ${snake};`
+							},
+							{
+								kind: 'anchor',
+								target: 'apps/api/src/lib.rs',
+								anchor: 'arat:module:api-state-fields',
+								content: `pub ${snake}: ${snake}::Store,`
+							},
+							{
+								kind: 'anchor',
+								target: 'infra/aws/standard/lib/app.ts',
+								anchor: 'arat:module:cdk-app-imports',
+								content: `import { X } from './${id}-stack.ts';`
+							}
+						]
+					},
+					docsOnly(id).contents
+				);
+			}
+			const args = ['mod-a,mod-b', '--dir', projectDir, '--catalog', catalogDir];
+
+			expect(await runAddCli([...args, '--dry-run'], REPO_ROOT)).toBe(0);
+			expect(readFileSync(join(projectDir, 'apps/api/src/lib.rs'), 'utf8')).toBe(libRs);
+			expect(existsSync(join(projectDir, 'docs'))).toBe(false);
+
+			expect(await runAddCli([...args, '--yes'], REPO_ROOT)).toBe(0);
+			const patched = readFileSync(join(projectDir, 'apps/api/src/lib.rs'), 'utf8');
+			expect(patched).toBe(
+				[
+					'pub mod service;',
+					'// arat:module:mod-a:start api-mods',
+					'pub mod mod_a;',
+					'// arat:module:mod-a:end api-mods',
+					'// arat:module:mod-b:start api-mods',
+					'pub mod mod_b;',
+					'// arat:module:mod-b:end api-mods',
+					'// arat:module:api-mods',
+					'',
+					'pub struct AppState {',
+					'    // arat:module:mod-a:start api-state-fields',
+					'    pub mod_a: mod_a::Store,',
+					'    // arat:module:mod-a:end api-state-fields',
+					'    // arat:module:mod-b:start api-state-fields',
+					'    pub mod_b: mod_b::Store,',
+					'    // arat:module:mod-b:end api-state-fields',
+					'    // arat:module:api-state-fields',
+					'}',
+					''
+				].join('\n')
+			);
+			// The blank line keeps Biome from sorting the import into the imports above the marker.
+			expect(readFileSync(join(projectDir, 'infra/lib/app.ts'), 'utf8')).toContain(
+				"// arat:module:mod-a:start cdk-app-imports\n\nimport { X } from './mod-a-stack.ts';\n// arat:module:mod-a:end"
+			);
+
+			expect(await runAddCli([...args, '--yes'], REPO_ROOT)).toBe(0);
+			expect(readFileSync(join(projectDir, 'apps/api/src/lib.rs'), 'utf8')).toBe(patched);
+		} finally {
+			rmSync(catalogDir, { recursive: true, force: true });
+			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it('leaves an installed dependency alone, also with --force', async () => {
+		const catalogDir = makeTempDir('arat-cat-dep-');
+		const projectDir = makeTempDir('arat-proj-dep-');
+		try {
+			writeMinimalProject(projectDir, {
+				[ARAT_MANIFEST_FILENAME]: JSON.stringify({
+					schemaVersion: 1,
+					templateVersion: '0.0.0',
+					variant: 'standard',
+					cloud: 'aws',
+					modules: ['base-mod']
+				}),
+				'docs/modules/base-mod.md': '# Edited by the project\n'
+			});
+			createFixtureModule(
+				catalogDir,
+				{ id: 'base-mod', files: docsOnly('base-mod').files },
+				docsOnly('base-mod').contents
+			);
+			createFixtureModule(
+				catalogDir,
+				{ id: 'top-mod', requires: ['base-mod'], files: docsOnly('top-mod').files },
+				docsOnly('top-mod').contents
+			);
+			expect(
+				await runAddCli(
+					['top-mod', '--dir', projectDir, '--catalog', catalogDir, '--yes', '--force'],
+					REPO_ROOT
+				)
+			).toBe(0);
+			expect(readFileSync(join(projectDir, 'docs/modules/base-mod.md'), 'utf8')).toBe(
+				'# Edited by the project\n'
+			);
+			expect(readAratManifest(projectDir)?.modules).toEqual(['base-mod', 'top-mod']);
+		} finally {
+			rmSync(catalogDir, { recursive: true, force: true });
+			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it('changes only the added key of a JSON file, with LF and CRLF line endings', async () => {
+		const catalogDir = makeTempDir('arat-cat-json-');
+		try {
+			createFixtureModule(
+				catalogDir,
+				{
+					id: 'mod-json',
+					files: docsOnly('mod-json').files,
+					patches: [
+						{
+							kind: 'json',
+							target: 'infra/aws/standard/cdk.json',
+							path: ['context', 'added'],
+							value: true
+						}
+					]
+				},
+				docsOnly('mod-json').contents
+			);
+			for (const eol of ['\n', '\r\n']) {
+				const projectDir = makeTempDir('arat-proj-json-');
+				try {
+					const lines = [
+						'{',
+						'  "watch": {',
+						'    "include": ["bin/**", "lib/**"]',
+						'  },',
+						'  "context": {',
+						'    "partitions": ["aws", "aws-cn"]'
+					];
+					writeMinimalProject(projectDir, {
+						'infra/cdk.json': [...lines, '  }', '}', ''].join(eol)
+					});
+					await runAddCli(
+						['mod-json', '--dir', projectDir, '--catalog', catalogDir, '--yes'],
+						REPO_ROOT
+					);
+					expect(readFileSync(join(projectDir, 'infra/cdk.json'), 'utf8')).toBe(
+						[...lines.slice(0, -1), `${lines.at(-1)},`, '    "added": true', '  }', '}', ''].join(eol)
+					);
+				} finally {
+					rmSync(projectDir, { recursive: true, force: true });
+				}
+			}
+		} finally {
+			rmSync(catalogDir, { recursive: true, force: true });
+		}
+	});
+
+	it('accepts only Standard projects and never guesses the cloud', () => {
+		const projectDir = makeTempDir('arat-proj-detect-');
+		try {
+			writeMinimalProject(projectDir, {}, 'azure');
+			expect(detectStandardProject(projectDir)).toMatchObject({
+				cloud: 'azure',
+				infraLayout: 'promoted'
+			});
+			rmSync(join(projectDir, 'infra'), { recursive: true, force: true });
+			expect(() => detectStandardProject(projectDir)).toThrow('Pass --cloud=');
+			expect(detectStandardProject(projectDir, { cloud: 'gcp' }).cloud).toBe('gcp');
+			// Light with --keep-api: apps/api/ exists, the Standard BFF does not.
+			rmSync(join(projectDir, 'apps/web/src/lib/server/standard'), { recursive: true, force: true });
+			expect(() => detectStandardProject(projectDir, { cloud: 'gcp' })).toThrow(
+				'require a Standard project'
+			);
+			// This repository before `bun run init` has the infrastructure of every cloud.
+			expect(() => detectStandardProject(REPO_ROOT)).toThrow('Run "bun run init" first');
+		} finally {
+			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it('rejects a manifest that uses an anchor twice or an invalid anchor', () => {
+		const patch = { kind: 'anchor' as const, target: 'apps/api/src/lib.rs', content: 'x' };
+		for (const [anchors, message] of [
+			[['arat:module:api-mods', 'arat:module:api-mods'], 'repeats anchor'],
+			[['api-mods'], 'anchor must match']
+		] as const) {
+			const catalogDir = makeTempDir('arat-cat-anchor-');
+			try {
+				createFixtureModule(
+					catalogDir,
+					{
+						id: 'mod-x',
+						files: docsOnly('mod-x').files,
+						patches: anchors.map((anchor) => ({ ...patch, anchor }))
+					},
+					docsOnly('mod-x').contents
+				);
+				expect(() => loadModuleCatalog(catalogDir)).toThrow(message);
+			} finally {
+				rmSync(catalogDir, { recursive: true, force: true });
+			}
 		}
 	});
 });

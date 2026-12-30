@@ -174,6 +174,24 @@ What `bun run init` does across the 6 supported `(cloud, variant)` combinations:
 
 > **Multi-provider authentication:** GCP, AWS, and Azure share the same Better Auth setup in `apps/web`: `/login` dynamically renders **Google OAuth 2.0**, **Amazon Cognito Managed Login**, and/or **Microsoft Entra ID (Workforce)** buttons based on which credentials are configured in environment variables (`GOOGLE_CLIENT_*`, `COGNITO_*`, `MICROSOFT_*`), so you can enable any combination on any cloud.
 
+### Optional Modules (Standard Only)
+
+Parts that only some projects need, such as a file store or a key-value store, live in [`modules/`](./modules/README.md). A project gets them only when it asks for them, while it is created or later ([ADR-0009](./docs/adr/0009-optional-modules-architecture.md)). The framework is in place, but no module is available yet; `add --list` shows the current catalog.
+
+```bash
+# While creating the project (`bun run init -- --variant=standard ...` takes the same --with option)
+bunx github:theta-mynd/agent-ready-app-template --target=web --variant=standard --cloud=aws --name=my-saas --with=<module>,<module> --yes
+
+# Later, from the root of an existing Standard project
+bunx github:theta-mynd/agent-ready-app-template add --list
+bunx github:theta-mynd/agent-ready-app-template add <module> --dry-run
+bunx github:theta-mynd/agent-ready-app-template add <module> --yes
+```
+
+- **Safe on changed projects:** `add` copies the files of the module and inserts its code at the `arat:module:*` comments. When such a comment is missing, or a file already exists with other content, it does not guess: it prints what is left to do and exits with code `2`. Adding a module twice changes nothing.
+- **`.arat.json`:** Standard projects record their template version, cloud, name, and installed modules in this file. Commit it. In an older project without the file, `add` detects these values, or takes `--cloud` and `--name`.
+- **Offline catalog:** The Release archive contains `modules/`, too: `bun /path/to/agent-ready-app-template-${VERSION}-scaffold-source/scripts/add.ts <module>`.
+
 ---
 
 ## Architecture Variants
@@ -301,10 +319,14 @@ agent-ready-app-template/
 │   ├── architecture/          # .drawio / .drawio.svg architecture diagrams (gcp/, aws/, azure/, and desktop-local/)
 │   ├── ja/                    # Synchronized Japanese documentation mirrors
 │   └── screenshots/           # Light/Dark sample UI screenshots embedded in README.md
+├── modules/                   # Optional modules for Standard (`--with`, `add <module>`; removed from derived projects)
 ├── proto/                     # Buf v2 Protobuf definitions (TenantService, TodoService)
 ├── scripts/
+│   ├── add.ts                 # Adds optional modules to an existing Standard project (`add <module>`)
 │   ├── init.ts                # Template initializer (`bun run init`) for GCP/AWS/Azure (Light/Standard), `--native`, & `desktop-local`
 │   ├── init.test.ts           # End-to-end matrix tests for `bun run init` (`bun run test:init`)
+│   ├── modules.ts             # Module catalog, anchors, & installer shared by `add.ts`, `init.ts`, and `scaffold.ts`
+│   ├── modules.test.ts        # Tests for optional modules (`bun run test:modules`)
 │   ├── pack-scaffold-source.ts      # Builds the slim scaffold source Release asset + `.sha256` (`bun run pack:scaffold-source`)
 │   ├── pack-scaffold-source.test.ts # Scaffold-from-archive equals scaffold-from-checkout tests (`bun run test:scaffold-source`)
 │   ├── scaffold.ts            # `bunx` scaffold CLI for existing repositories (web / native / both / desktop-local + `--platforms`)
@@ -315,7 +337,7 @@ agent-ready-app-template/
 ├── CLAUDE.md                  # Claude Code workspace rules (imports AGENTS.md)
 ├── GEMINI.md                  # Antigravity / Gemini workspace rules (includes AGENTS.md)
 ├── compose.yaml               # Local Firestore (default), AWS Light PG 18 (`aws-light`), Azure Light Cosmos (`azure-light`), & Standard PG 18 (`standard`)
-├── package.json               # Root CLI bin (`bunx`) & scripts (`init`, `scaffold`, `pack:scaffold-source`, `test:init`, `test:scaffold`, `test:scaffold-source`)
+├── package.json               # Root CLI bin (`bunx`) & scripts (`init`, `scaffold`, `add`, `pack:scaffold-source`, `test:modules`, `test:init`, `test:scaffold`, `test:scaffold-source`)
 ├── .gitleaks.toml
 ├── .gitignore
 ├── LICENSE                    # MIT License

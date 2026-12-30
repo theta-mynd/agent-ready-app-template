@@ -28,7 +28,11 @@ import {
 	validateVariant,
 	type WebLockfileCommandRunner
 } from './init.ts';
-import { ARAT_MANIFEST_FILENAME, parseWithModulesArg } from './modules.ts';
+import {
+	ARAT_MANIFEST_FILENAME,
+	collectPostInstallCommands,
+	parseWithModulesArg
+} from './modules.ts';
 import {
 	UPSTREAM_FEEDBACK_SKILL_NAME,
 	UPSTREAM_FEEDBACK_SKILL_PATH,
@@ -229,7 +233,7 @@ export function parseScaffoldArgs(argv: string[]): ParsedScaffoldArgs {
 		} else if (arg.startsWith('--with=')) {
 			parsed.withModules = arg.slice('--with='.length);
 		} else if (arg === '--with') {
-			parsed.withModules = argv[++i];
+			parsed.withModules = argv[++i] ?? '';
 		} else {
 			throw new Error(`Unknown option: ${arg}. Run with --help for usage.`);
 		}
@@ -1103,12 +1107,16 @@ function planManagedAgentsAction(
 	const destPath = join(destRoot, relPath);
 	const stagedAgentsPath = join(stagingDir, relPath);
 	const destExists = existsSync(destPath);
+	// The manifest of an earlier Standard scaffold counts, too, e.g. when only `native` is added now.
+	const optionalModules =
+		existsSync(join(stagingDir, ARAT_MANIFEST_FILENAME)) ||
+		existsSync(join(destRoot, ARAT_MANIFEST_FILENAME));
 
 	if (!destExists) {
 		const content =
 			options.withDocs && existsSync(stagedAgentsPath)
 				? readFileSync(stagedAgentsPath, 'utf8')
-				: upsertManagedAgentsSection(null);
+				: upsertManagedAgentsSection(null, { optionalModules });
 		return {
 			kind: 'create',
 			relPath,
@@ -1128,7 +1136,7 @@ function planManagedAgentsAction(
 	}
 
 	const existing = readFileSync(destPath, 'utf8');
-	const updated = upsertManagedAgentsSection(existing);
+	const updated = upsertManagedAgentsSection(existing, { optionalModules });
 	if (updated === existing) {
 		return null;
 	}
@@ -1894,6 +1902,19 @@ async function main(): Promise<void> {
 				console.log(
 					'       (Set APP_URL=https://... to point the shell at an existing web app.)'
 				);
+			}
+		}
+		const moduleCommands = collectPostInstallCommands(
+			options.withModules ?? [],
+			join(options.templateRoot, 'modules'),
+			options.cloud ?? 'gcp'
+		);
+		if (moduleCommands.length > 0) {
+			console.log(
+				`  ${step++}. Regenerate the files that the optional modules change, and commit them:`
+			);
+			for (const command of moduleCommands) {
+				console.log(`       ${command}`);
 			}
 		}
 		if (result.skipped > 0) {

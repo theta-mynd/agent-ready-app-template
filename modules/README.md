@@ -9,7 +9,7 @@ This directory holds optional modules for the **Standard** architecture variant,
 - **Dual-path installation:**
   - At init/scaffold time: `--with=<m1,m2>` on `bun run init` or `scripts/scaffold.ts`.
   - After scaffolding: `bun run add <module>` (or `bunx github:theta-mynd/agent-ready-app-template add <module>`).
-- **Safe, idempotent patching:** Shared files carry `arat:module:<slot>` comment anchors. Inserted blocks are wrapped in `arat:module:<id>:start` / `end` markers so re-running `add` produces zero diff. Missing anchors are never guessed; exact manual edits are printed instead.
+- **Safe, idempotent patching:** Shared files carry `arat:module:<slot>` comment anchors. Inserted blocks are wrapped in `arat:module:<id>:start <slot>` / `arat:module:<id>:end <slot>` markers so re-running `add` produces zero diff. Missing anchors are never guessed; exact manual edits are printed instead.
 
 ## Directory Layout
 
@@ -21,6 +21,18 @@ modules/<id>/
   files/               # Files copied into the target repository (rewritten for slug/crate/infra path)
     docs/modules/<id>.md   # Required: when to use, when PostgreSQL is enough, lowest Tokyo monthly cost
 ```
+
+## Writing `module.json`
+
+`scripts/modules.ts` defines and validates the schema (`ModuleManifest`), and `STANDARD_MODULE_ANCHORS` in the same file lists every anchor.
+
+- **Paths:** Write `target` as in this repository (`infra/aws/standard/...`). The installer maps it to `infra/` in a derived project. It does not map `postInstallCommands`, so write those for a derived project (`cd infra && ...`).
+- **One patch per anchor:** The markers name the module and the slot, so a module can patch an anchor of a file only once. Put everything for that anchor into one `content`.
+- **Imports:** When `content` for a `.ts` file starts with `import`, the installer puts a blank line after the start marker. Biome then sorts the imports of the module on their own and leaves the markers in place.
+- **`ensureTrailingComma`:** Set it for entries of an object or array that has no trailing comma (`apps/web`, `infra/`).
+- **JSON files:** Use `kind: "json"`. The installer adds a missing key and never changes an existing one.
+- **Generated files** (`Cargo.lock`, `bun.lock`, license notices, TypeScript stubs): Do not patch them. List the commands that regenerate them in `postInstallCommands`.
+- **CDK stacks:** `infra/aws/standard/test/stacks.test.ts` checks the exact list of stacks. A module that adds a stack also patches `cdk-test-dev-stacks` and `cdk-test-prod-stacks`.
 
 ## Mandatory Per-Module Contract
 
