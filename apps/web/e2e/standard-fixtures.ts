@@ -23,7 +23,11 @@ export type SqlQueryFn = <T extends QueryResultRow = Record<string, unknown>>(
 	values?: readonly unknown[]
 ) => Promise<QueryResult<T>>;
 
-interface StandardTestFixtures {
+export interface StandardTestOptions {
+	uiLocale: string;
+}
+
+interface StandardTestFixtures extends StandardTestOptions {
 	other: Page;
 	api: StandardApiControl;
 }
@@ -47,12 +51,13 @@ const SIGN_IN_TIMEOUT_MS = 60_000;
 
 async function setLocaleCookie(
 	context: BrowserContext,
-	baseURL: string | undefined
+	baseURL: string | undefined,
+	locale = DEFAULT_LOCALE
 ): Promise<void> {
 	if (!baseURL) {
 		throw new Error('playwright.config.ts must set `baseURL` for the Standard fixtures.');
 	}
-	await context.addCookies([{ name: 'PARAGLIDE_LOCALE', value: DEFAULT_LOCALE, url: baseURL }]);
+	await context.addCookies([{ name: 'PARAGLIDE_LOCALE', value: locale, url: baseURL }]);
 }
 
 /** `/` redirects to `/login` without a session. (The app does not expose Better Auth's `get-session`.) */
@@ -123,13 +128,17 @@ async function callApiControl(action: 'start' | 'stop'): Promise<void> {
 
 /**
  * Shared Playwright fixtures for Standard full-stack E2E specs (`bun run test:e2e:standard`):
- * - `page` is already signed in as User A (`E2E_TEST_EMAIL`) with `PARAGLIDE_LOCALE=en`.
+ * - `uiLocale` sets the `PARAGLIDE_LOCALE` cookie for `page` and `other` (`'en'` by default).
+ *   Override it in `playwright.config.ts` (`use: { uiLocale: 'ja' }`) or in a spec (`test.use({ uiLocale: 'ja' })`).
+ * - `page` is already signed in as User A (`E2E_TEST_EMAIL`) with `PARAGLIDE_LOCALE` set to `uiLocale`.
  *   `test.use({ storageState: { cookies: [], origins: [] } })` gives a signed-out page instead.
- * - `other` is a second signed-in page for User B (`E2E_TEST_EMAIL_2`, another tenant).
+ * - `other` is a second signed-in page for User B (`E2E_TEST_EMAIL_2`, another tenant) with the same `uiLocale`.
  * - `api.stop()` / `api.start()` stop and restart this group's Rust API (always restarted on teardown).
  * - `sql(text, values)` queries PostgreSQL as the schema owner (`migrator`) for arrange/assert steps.
  */
 export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
+	uiLocale: [DEFAULT_LOCALE, { option: true }],
+
 	storageState: [
 		async ({ browser, baseURL }, use) => {
 			await use(await signedInState(browser, baseURL, USER_A));
@@ -137,16 +146,17 @@ export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
 		{ scope: 'test', timeout: SIGN_IN_TIMEOUT_MS }
 	],
 
-	context: async ({ context, baseURL }, use) => {
-		await setLocaleCookie(context, baseURL);
+	context: async ({ context, baseURL, uiLocale }, use) => {
+		await setLocaleCookie(context, baseURL, uiLocale);
 		await use(context);
 	},
 
 	other: [
-		async ({ browser, baseURL }, use) => {
+		async ({ browser, baseURL, uiLocale }, use) => {
 			const storageState = await signedInState(browser, baseURL, USER_B);
 			const context = await browser.newContext({ baseURL, storageState });
 			try {
+				await setLocaleCookie(context, baseURL, uiLocale);
 				await use(await context.newPage());
 			} finally {
 				await context.close();

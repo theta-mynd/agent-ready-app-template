@@ -47,6 +47,8 @@ baseTest.describe('Standard architecture full-stack E2E (BFF + Rust API + Postgr
 });
 
 test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outage)', () => {
+	// These tests look for English text, also in a project whose playwright.config.ts sets another `uiLocale`.
+	test.use({ uiLocale: 'en' });
 	test.skip(
 		!STANDARD_E2E_REQUIRED,
 		'Runs only with STANDARD_E2E_REQUIRED=true (Standard stack: AUTH_DATABASE_URL, API_BASE_URL and INTERNAL_API_JWT_SECRET set, PostgreSQL and the Rust API running)'
@@ -324,5 +326,20 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 		} finally {
 			await sql('DELETE FROM app.tenants WHERE name IN ($1, $2)', [first, second]);
 		}
+	});
+});
+
+test.describe('Standard fixtures UI locale option', () => {
+	test.skip(
+		!STANDARD_E2E_REQUIRED,
+		'Runs only with STANDARD_E2E_REQUIRED=true (Standard stack: AUTH_DATABASE_URL, API_BASE_URL and INTERNAL_API_JWT_SECRET set, PostgreSQL and the Rust API running)'
+	);
+	test.use({ uiLocale: 'ja' });
+
+	test('applies uiLocale to both page and other contexts', async ({ page, other }) => {
+		await page.goto('/');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+		await other.goto('/');
+		await expect(other.locator('html')).toHaveAttribute('lang', 'ja');
 	});
 });
