@@ -24,6 +24,7 @@ src/lib/server/
 ├── security-headers.ts    # Core: CSP & HTTP security headers
 ├── todos-repo.ts          # Core: thin domain facade delegating to backend.ts
 ├── types.ts               # Core: shared BackendAdapter & domain types
+├── tenant-clients.ts      # Standard only: API clients of the tenant a new screen shows (removed with standard/)
 ├── light/                 # Removed by `bun run init --variant=standard`
 │   ├── index.ts           # Light BackendAdapter (cloud-pluggable; GCP today, future AWS Aurora DSQL)
 │   └── gcp/
