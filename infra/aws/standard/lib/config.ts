@@ -71,6 +71,7 @@ export interface EnvConfig {
      * Request body size limit in bytes enforced by `MaxRequestBodySize` (1..65,536).
      * Defaults to 16,384 (16 KB, CloudFront WAF's free inspection ceiling). Leave undefined to
      * disable WAF body-size blocking and enforce a higher limit at the web server.
+     * Flat-Rate `free` and `pro` plans cap body inspection at 16 KB, so they reject larger values.
      */
     readonly maxBodyBytes?: number;
     /** Optional ISO 3166-1 alpha-2 country code allowlist. */
@@ -269,6 +270,11 @@ export function resolveConfig(context: (key: string) => unknown): EnvConfig {
   const allowedDomains = (context('allowedDomains') as string | undefined) ?? base.allowedDomains;
 
   const maxBodyBytes = resolveWafMaxBodyBytes(context('wafMaxBodyBytes'), base.waf.maxBodyBytes);
+  if (flatRatePlanRaw !== 'none' && maxBodyBytes !== undefined && maxBodyBytes > DEFAULT_WAF_MAX_BODY_BYTES) {
+    throw new Error(
+      `wafMaxBodyBytes cannot exceed ${DEFAULT_WAF_MAX_BODY_BYTES} when flatRatePlan is '${flatRatePlanRaw}' (got ${maxBodyBytes})`,
+    );
+  }
 
   const allowedCountriesRaw = context('allowedCountries') as string | undefined;
   const allowedCountries = allowedCountriesRaw

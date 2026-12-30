@@ -91,8 +91,8 @@ bun run synth -- -c env=prod -c domainName=app.example.com -c hostedZoneId=Z0000
 
 - `AWSManagedRulesCommonRuleSet`'s `SizeRestrictions_BODY` (8 KB) is overridden to `Count` so Japanese form submissions and normal payloads are not blocked at 8 KB.
 - The template enforces its own `MaxRequestBodySize` rule configured via `waf.maxBodyBytes` in `lib/config.ts` or `-c wafMaxBodyBytes=<bytes|none>` (default: `16384`, matching CloudFront WAF's free 16 KB body inspection limit).
-- Values up to `65536` (64 KB) emit `AssociationConfig` (`KB_32` / `KB_48` / `KB_64`) at extra WAF inspection cost.
-- Pass `-c wafMaxBodyBytes=none` (or `0`) to disable the WAF body-size block and enforce a higher limit at the web server.
+- Values up to `65536` (64 KB) emit `AssociationConfig` (`KB_32` / `KB_48` / `KB_64`) at extra WAF inspection cost. This needs pay-as-you-go pricing (`flatRatePlan=none`): the Flat-Rate `free` and `pro` plans cap body inspection at 16 KB, so synth rejects larger values.
+- Pass `-c wafMaxBodyBytes=none` (or `0`) to disable the WAF body-size block and enforce a higher limit at the web server (`BODY_SIZE_LIMIT`, 512 KB by default). WAF then inspects only the first 16 KB of each body.
 - For larger file uploads, send files directly from the browser to object storage (for example, S3 presigned URLs) rather than routing them through CloudFront WAF and the web server.
 
 ---

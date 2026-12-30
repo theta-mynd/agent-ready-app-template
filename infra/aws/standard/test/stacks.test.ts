@@ -1,6 +1,6 @@
 import { Match } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
-import { CLOUDFRONT_ORIGIN_FACING_TOKYO, EDGE_REGION } from '../lib/config.ts';
+import { CLOUDFRONT_ORIGIN_FACING_TOKYO, EDGE_REGION, resolveConfig } from '../lib/config.ts';
 import { REDACTED_HEADERS } from '../lib/constructs/web-acl.ts';
 import { DB_BOOTSTRAP_SCRIPT } from '../lib/db-bootstrap-script.ts';
 import { API_PORT, APP_HEALTH_PATH, APP_PORT, RDS_ROOT_CERT } from '../lib/service-stack.ts';
@@ -350,6 +350,13 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
       RequestBody: { CLOUDFRONT: { DefaultSizeInspectionLimit: 'KB_32' } },
     });
 
+    const { stacks: tier48, report: report48 } = synth({ env: 'dev', wafMaxBodyBytes: '32769' });
+    expect(violations(report48)).toEqual([]);
+    const [[, acl48]] = resources(tier48.AgentReadyAppDevEdge, 'AWS::WAFv2::WebACL');
+    expect(acl48.Properties.AssociationConfig).toEqual({
+      RequestBody: { CLOUDFRONT: { DefaultSizeInspectionLimit: 'KB_48' } },
+    });
+
     const { stacks: tier64, report: report64 } = synth({ env: 'dev', wafMaxBodyBytes: '65536' });
     expect(violations(report64)).toEqual([]);
     const [[, acl64]] = resources(tier64.AgentReadyAppDevEdge, 'AWS::WAFv2::WebACL');
@@ -363,5 +370,17 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     const disabledNames = (disabledAcl.Properties.Rules as { Name: string }[]).map((r) => r.Name);
     expect(disabledNames).not.toContain('MaxRequestBodySize');
     expect(disabledAcl.Properties.AssociationConfig).toBeUndefined();
+  });
+
+  it('rejects wafMaxBodyBytes above 16 KB on Flat-Rate free and pro plans', () => {
+    for (const flatRatePlan of ['free', 'pro']) {
+      const resolve = (wafMaxBodyBytes: string) => {
+        const context: Record<string, string> = { env: 'dev', flatRatePlan, wafMaxBodyBytes };
+        return resolveConfig((key) => context[key]);
+      };
+      expect(() => resolve('16385')).toThrow(/cannot exceed 16384 when flatRatePlan/);
+      expect(resolve('16384').waf.maxBodyBytes).toBe(16_384);
+      expect(resolve('none').waf.maxBodyBytes).toBeUndefined();
+    }
   });
 });
