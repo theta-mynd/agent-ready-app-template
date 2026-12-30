@@ -5,6 +5,7 @@ import { Separator } from '#lib/components/ui/separator/index.js';
 import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 import { m } from '#lib/paraglide/messages.js';
+import { afterNavigate, beforeNavigate } from '$app/navigation';
 import { navigating, page } from '$app/state';
 import type { LayoutProps } from './$types';
 
@@ -19,6 +20,24 @@ const pageTitles = $derived<Record<string, string>>({
 	'/account/passkey': m.nav_user_passkeys()
 });
 
+// The skeleton takes the place of the page only when another page is coming. A navigation within a page (its query: a
+// page number, a filter) keeps what the user has typed, opened and selected there.
+const nextPage = $derived(
+	navigating.to && navigating.to.url.pathname !== navigating.from?.url.pathname
+		? navigating.complete
+		: null
+);
+// But another tab may have switched the tenant since. Such a navigation then brings the data of the new one: start the
+// page again, so that nothing typed for the old tenant is sent to the new one.
+let shownTenant = '';
+let pageKey = $state(0);
+beforeNavigate(() => {
+	if (data.activeTenant) shownTenant = data.activeTenant.id;
+});
+afterNavigate(({ from, to }) => {
+	const tenant = data.activeTenant?.id;
+	if (from?.url.pathname === to?.url.pathname && tenant && tenant !== shownTenant) pageKey += 1;
+});
 const activePathname = $derived(navigating.to?.url.pathname ?? page.url.pathname);
 
 const currentTitle = $derived.by(() => {
@@ -58,7 +77,7 @@ const currentTitle = $derived.by(() => {
 		</header>
 
 		<div class="flex flex-1 flex-col gap-4 p-4 pt-0">
-			{#await navigating.complete}
+			{#await nextPage}
 				<div
 					class="flex flex-1 flex-col gap-4"
 					role="status"
@@ -73,9 +92,13 @@ const currentTitle = $derived.by(() => {
 					<Skeleton class="min-h-64 flex-1 rounded-xl" />
 				</div>
 			{:then}
-				{@render children()}
+				{#key pageKey}
+					{@render children()}
+				{/key}
 			{:catch}
-				{@render children()}
+				{#key pageKey}
+					{@render children()}
+				{/key}
 			{/await}
 		</div>
 	</Sidebar.Inset>

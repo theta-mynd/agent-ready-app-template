@@ -313,6 +313,8 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			await expect(switcherOf(page)).toContainText(second);
 
 			// A link that changes only the query must update the shell and the page together, too.
+			const title = page.locator('form[action="?/create"] input[name="title"]');
+			await title.fill(`Typed for ${second}`);
 			await switchTo(otherTab, first);
 			await page.evaluate(() => {
 				const link = document.createElement('a');
@@ -323,6 +325,7 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			await page.getByRole('link', { name: 'Query link' }).click();
 			await expect(switcherOf(page)).toContainText(first);
 			await expect(page.getByText(`${first} (@`)).toBeVisible();
+			await expect(title).toHaveValue(''); // what was typed for the other tenant must not be sent to this one
 		} finally {
 			await sql('DELETE FROM app.tenants WHERE name IN ($1, $2)', [first, second]);
 		}
