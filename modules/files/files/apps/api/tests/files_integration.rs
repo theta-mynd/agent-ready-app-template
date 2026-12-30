@@ -63,10 +63,8 @@ async fn build_test_store(app: &TestApp) -> Option<FileStore> {
     )
     .await
     .expect("construct FileStore");
-    store
-        .ensure_bucket_exists()
-        .await
-        .expect("ensure test S3 bucket exists");
+    let (res, log) = common::logged(store.ensure_bucket_exists()).await;
+    res.unwrap_or_else(|err| panic!("ensure test S3 bucket exists: {err:?}\nlog:\n{log}"));
     Some(store)
 }
 

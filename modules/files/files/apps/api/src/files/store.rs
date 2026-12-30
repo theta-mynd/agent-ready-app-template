@@ -2,6 +2,7 @@ use aws_config::Region;
 use aws_sdk_s3::error::SdkError;
 use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::presigning::PresigningConfig;
+use aws_sdk_s3::types::{BucketLocationConstraint, CreateBucketConfiguration};
 use aws_smithy_types::timeout::TimeoutConfig;
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
@@ -68,6 +69,7 @@ pub struct VerifiedFile {
 pub struct FileStore {
     pool: PgPool,
     bucket: String,
+    region: String,
     s3: aws_sdk_s3::Client,
     presign_s3: aws_sdk_s3::Client,
     policies: FilePolicyRegistry,
@@ -101,7 +103,7 @@ impl FileStore {
             .build();
 
         let shared_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .region(Region::new(settings.region))
+            .region(Region::new(settings.region.clone()))
             .http_client(http_client)
             .timeout_config(timeout_config)
             .load()
@@ -122,6 +124,7 @@ impl FileStore {
         Ok(Self {
             pool,
             bucket: settings.bucket,
+            region: settings.region,
             s3,
             presign_s3,
             policies: FilePolicyRegistry::with_defaults(),
@@ -145,21 +148,39 @@ impl FileStore {
     pub async fn ensure_bucket_exists(&self) -> Result<(), ConnectError> {
         match self.s3.head_bucket().bucket(&self.bucket).send().await {
             Ok(_) => Ok(()),
-            Err(_) => match self.s3.create_bucket().bucket(&self.bucket).send().await {
-                Ok(_) => Ok(()),
-                Err(err) => {
-                    let code = err.as_service_error().and_then(|e| e.meta().code());
-                    if matches!(
-                        code,
-                        Some("BucketAlreadyOwnedByYou" | "BucketAlreadyExists")
-                    ) {
-                        Ok(())
-                    } else {
-                        tracing::warn!(error = %err, bucket = %self.bucket, "failed to create bucket");
-                        Err(ConnectError::unavailable("storage temporarily unavailable"))
+            Err(_) => {
+                let mut req = self.s3.create_bucket().bucket(&self.bucket);
+                if self.region != "us-east-1" {
+                    req = req.create_bucket_configuration(
+                        CreateBucketConfiguration::builder()
+                            .location_constraint(BucketLocationConstraint::from(
+                                self.region.as_str(),
+                            ))
+                            .build(),
+                    );
+                }
+                match req.send().await {
+                    Ok(_) => Ok(()),
+                    Err(err) => {
+                        let code = err.as_service_error().and_then(|e| e.meta().code());
+                        if matches!(
+                            code,
+                            Some("BucketAlreadyOwnedByYou" | "BucketAlreadyExists")
+                        ) {
+                            Ok(())
+                        } else {
+                            tracing::warn!(
+                                error = %err,
+                                service_error = ?err.as_service_error(),
+                                bucket = %self.bucket,
+                                region = %self.region,
+                                "failed to create bucket"
+                            );
+                            Err(ConnectError::unavailable("storage temporarily unavailable"))
+                        }
                     }
                 }
-            },
+            }
         }
     }
 
