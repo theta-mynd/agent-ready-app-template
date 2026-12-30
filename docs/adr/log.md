@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2026-12-30
+* **Update**: Updated the `apps/api` DB pool acquire timeout in [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)) from `10s` to `8s` (`db::ACQUIRE_TIMEOUT` in `src/db.rs` / `src/main.rs`) so database outages return Connect `unavailable` before the web app's `10s` RPC timeout ([Issue #430](https://github.com/theta-mynd/agent-ready-app-template/issues/430)).
 * **Update**: Documented the configurable AWS WAF request body size limit (`waf.maxBodyBytes`, default 16 KB on Standard and Light `pay-as-you-go`, and `none` with opt-in up to 16 KB on Light `flat-rate-free`; overriding `AWSManagedRulesCommonRuleSet`'s 8 KB `SizeRestrictions_BODY` rule to `Count`, up to 64 KB via `AssociationConfig` at extra cost with pay-as-you-go pricing only, and advising direct object storage uploads for larger files) in [ADR-0003: Light Architecture Design (AWS)](0003-aws-light-architecture.md), [ADR-0004: Standard Architecture Design (AWS)](0004-aws-standard-architecture.md), and their synchronized Japanese mirrors ([Issue #426](https://github.com/theta-mynd/agent-ready-app-template/issues/426)).
 
 ## 2026-12-25
