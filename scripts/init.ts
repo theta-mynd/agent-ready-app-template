@@ -13,6 +13,16 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import {
+	ARAT_MANIFEST_FILENAME,
+	applyModuleAdd,
+	detectStandardProject,
+	loadModuleCatalog,
+	parseWithModulesArg,
+	planModuleAdd,
+	resolveModuleSelection,
+	writeAratManifest
+} from './modules.ts';
+import {
 	UPSTREAM_FEEDBACK_SKILL_NAME,
 	UPSTREAM_FEEDBACK_SKILL_PATH,
 	upsertManagedAgentsSection,
@@ -52,11 +62,14 @@ export interface InitOptions {
 	native?: NativePlatforms;
 	name?: string;
 	keepApi?: boolean;
+	withModules?: string[];
 	dryRun: boolean;
 	yes: boolean;
 	rootDir: string;
 	/** Skip refreshing `apps/web/bun.lock` (e.g. during scaffold `--dry-run` staging). */
 	skipLockfileSync?: boolean;
+	/** Optional template version override for `.arat.json` (used by `scaffold.ts` staging). */
+	templateVersion?: string;
 	/** Optional callback invoked when a non-fatal warning occurs (defaults to `console.warn`). */
 	onWarning?: (message: string) => void;
 	/** Injectable command runner for `apps/web/bun.lock` refresh (primarily for testing). */
@@ -70,6 +83,7 @@ export interface ParsedCliArgs {
 	native?: string;
 	name?: string;
 	keepApi: boolean;
+	withModules?: string;
 	dryRun: boolean;
 	yes: boolean;
 	help: boolean;
@@ -100,6 +114,7 @@ Options:
   --native <all|desktop|mobile|none>    Native shell platforms for --target=cloud (default: all)
   --name <slug>                         Optional app slug (3-18 lowercase alphanumeric/hyphen chars, e.g. my-app)
   --keep-api                            With --variant=light, keep apps/api/ and proto/ as reference examples
+  --with <m1,m2>                        With --variant=standard, install optional modules from modules/
   --dry-run                             Preview planned file changes without modifying anything
   -y, --yes                             Skip interactive confirmation prompt
   --root <path>                         Override repository root directory (primarily for testing)
@@ -159,6 +174,10 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 			parsed.name = arg.slice('--name='.length);
 		} else if (arg === '--name') {
 			parsed.name = argv[++i];
+		} else if (arg.startsWith('--with=')) {
+			parsed.withModules = arg.slice('--with='.length);
+		} else if (arg === '--with') {
+			parsed.withModules = argv[++i];
 		} else if (arg.startsWith('--root=')) {
 			parsed.rootDir = arg.slice('--root='.length);
 		} else if (arg === '--root') {
@@ -183,7 +202,7 @@ export function validateInitTarget(target: string | undefined): InitTarget {
 
 export function assertValidInitFlagCombination(
 	target: InitTarget,
-	flags: { cloud?: string; variant?: string; native?: string; keepApi?: boolean }
+	flags: { cloud?: string; variant?: string; native?: string; keepApi?: boolean; withModules?: string }
 ): void {
 	if (target !== 'desktop-local') {
 		return;
@@ -193,6 +212,7 @@ export function assertValidInitFlagCombination(
 	if (flags.variant !== undefined) invalid.push('--variant');
 	if (flags.native !== undefined) invalid.push('--native');
 	if (flags.keepApi) invalid.push('--keep-api');
+	if (flags.withModules !== undefined) invalid.push('--with');
 	if (invalid.length > 0) {
 		throw new Error(
 			`${invalid.join(', ')} cannot be combined with --target=desktop-local (standalone local desktop app has no cloud provider, architecture variant, cloud-backed native shell, or backend API).`
@@ -1386,6 +1406,7 @@ ARCHITECTURE_VARIANT=standard
 AUTH_DATABASE_URL=postgres://auth_user:local-dev-auth-password@localhost:5432/app
 API_BASE_URL=http://localhost:8080
 INTERNAL_API_JWT_SECRET=CHANGE_ME_LOCAL_DEV_INTERNAL_API_JWT_SECRET_32_BYTES_MIN
+# arat:module:web-env
 `;
 	}
 
@@ -1488,6 +1509,7 @@ ARCHITECTURE_VARIANT=standard
 AUTH_DATABASE_URL=postgres://auth_user:local-dev-auth-password@localhost:5432/app
 API_BASE_URL=http://localhost:8080
 INTERNAL_API_JWT_SECRET=CHANGE_ME_LOCAL_DEV_INTERNAL_API_JWT_SECRET_32_BYTES_MIN
+# arat:module:web-env
 `;
 	}
 
@@ -1535,6 +1557,7 @@ AUTH_DATABASE_URL=postgres://auth_user:local-dev-auth-password@localhost:5432/ap
 API_BASE_URL=http://localhost:8080
 API_AUDIENCE=
 INTERNAL_API_JWT_SECRET=CHANGE_ME_LOCAL_DEV_INTERNAL_API_JWT_SECRET_32_BYTES_MIN
+# arat:module:web-env
 `;
 	}
 
@@ -1697,6 +1720,7 @@ function standardComposeYaml(): string {
 #     -v "$PWD/docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro" \\
 #     postgres:18-alpine \\
 #     postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
+# arat:module:compose-wslc
 
 services:
   postgres:
@@ -1729,8 +1753,11 @@ services:
       timeout: 5s
       retries: 10
 
+  # arat:module:compose-services
+
 volumes:
   postgres-data:
+  # arat:module:compose-volumes
 `;
 }
 
@@ -1904,7 +1931,7 @@ jobs:
         run: |
           ${prodSynthCmd}
           bun run nag
-`;
+${variant === 'standard' ? '      # arat:module:ci-cdk-steps\n' : ''}`;
 }
 
 function singleAzureBicepCiWorkflow(
@@ -2272,6 +2299,7 @@ function buildDesktopLocalInitPlan(root: string, options: InitOptions): PlannedA
 	addDelete('proto', 'Remove Protobuf definitions');
 	addDelete('buf.yaml', 'Remove Buf workspace config');
 	addDelete('buf.gen.yaml', 'Remove Buf codegen config');
+	addDelete('modules', 'Remove Standard optional module catalog');
 
 	addDelete('.github/workflows/web-app-ci.yml', 'Remove cloud Web App CI workflow');
 	addDelete('.github/workflows/rust-api-ci.yml', 'Remove Rust API CI workflow');
@@ -4153,6 +4181,96 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 		}
 	}
 
+	const requestedModules = options.withModules ?? [];
+	if (requestedModules.length > 0 && options.variant !== 'standard') {
+		throw new Error(
+			'--with can only be used with --variant=standard (optional modules are not available for Light).'
+		);
+	}
+	const resolvedModules =
+		requestedModules.length > 0
+			? resolveModuleSelection(
+					requestedModules,
+					loadModuleCatalog(join(root, 'modules')),
+					options.cloud ?? 'gcp'
+				)
+			: [];
+
+	if (options.variant === 'standard') {
+		const rootPkgPath = join(root, 'package.json');
+		let templateVersion = options.templateVersion ?? '0.0.0';
+		if (!options.templateVersion && existsSync(rootPkgPath)) {
+			try {
+				const rootPkg = JSON.parse(readFileSync(rootPkgPath, 'utf8')) as { version?: unknown };
+				if (typeof rootPkg.version === 'string' && rootPkg.version.trim()) {
+					templateVersion = rootPkg.version.trim();
+				}
+			} catch {
+				// keep fallback version
+			}
+			addWrite(
+				'package.json',
+				'Add "add" helper script for post-scaffold optional modules',
+				() => {
+					updateJsonFile(rootPkgPath, (pkg) => {
+						const scripts = pkg.scripts as Record<string, string> | undefined;
+						if (scripts && !scripts.add) {
+							scripts.add = 'bunx github:theta-mynd/agent-ready-app-template add';
+						}
+					});
+				}
+			);
+		}
+		addWrite(
+			ARAT_MANIFEST_FILENAME,
+			`Write ${ARAT_MANIFEST_FILENAME} metadata for post-scaffold optional module management`,
+			() => {
+				writeAratManifest(root, {
+					schemaVersion: 1,
+					templateVersion,
+					variant: 'standard',
+					cloud: options.cloud ?? 'gcp',
+					...(options.name ? { name: options.name } : {}),
+					modules: []
+				});
+			}
+		);
+	}
+
+	if (resolvedModules.length > 0) {
+		const catalogDir = join(root, 'modules');
+		for (const mod of resolvedModules) {
+			addWrite(
+				`modules/${mod.id}`,
+				`Install optional module "${mod.id}" (${mod.title})`,
+				() => {
+					const project = detectStandardProject(root, {
+						cloud: options.cloud ?? 'gcp',
+						name: options.name
+					});
+					const plan = planModuleAdd({
+						module: mod,
+						moduleDir: join(catalogDir, mod.id),
+						projectRoot: root,
+						project
+					});
+					const res = applyModuleAdd(plan);
+					if (res.manualEdits.length > 0 || res.conflicts.length > 0) {
+						const details = [
+							...res.conflicts.map((c) => `conflict: ${c}`),
+							...res.manualEdits.map((e) => `${e.target}: ${e.reason}`)
+						].join('; ');
+						throw new Error(`Failed to apply optional module "${mod.id}" cleanly: ${details}`);
+					}
+				}
+			);
+		}
+	}
+
+	if (existsSync(join(root, 'modules'))) {
+		addDelete('modules', 'Remove Standard optional module catalog');
+	}
+
 	if (!options.skipLockfileSync && existsSync(appPkgPath) && existsSync(appLockPath)) {
 		const webDir = join(root, 'apps/web');
 		addWrite(
@@ -4199,6 +4317,7 @@ async function promptMissingOptions(
 	let nativeStr = parsed.native;
 	let nameStr = parsed.name;
 	let keepApi = parsed.keepApi;
+	const withModules = parseWithModulesArg(parsed.withModules);
 
 	if (targetStr !== undefined) {
 		const validatedTarget = validateInitTarget(targetStr);
@@ -4206,7 +4325,8 @@ async function promptMissingOptions(
 			cloud: cloudStr,
 			variant: variantStr,
 			native: nativeStr,
-			keepApi
+			keepApi,
+			withModules: parsed.withModules
 		});
 		if (validatedTarget === 'desktop-local') {
 			return {
@@ -4375,7 +4495,8 @@ async function promptMissingOptions(
 		cloud: cloudStr,
 		variant: variantStr,
 		native: nativeStr,
-		keepApi
+		keepApi,
+		withModules: parsed.withModules
 	});
 	const variant = validateVariant(variantStr);
 	const cloud = validateCloud(cloudStr);
@@ -4389,6 +4510,7 @@ async function promptMissingOptions(
 		native,
 		name,
 		keepApi: variant === 'light' ? keepApi : false,
+		withModules: withModules.length > 0 ? withModules : undefined,
 		dryRun: parsed.dryRun,
 		yes: parsed.yes,
 		rootDir

@@ -114,6 +114,7 @@ export interface EnvConfig {
     /** OIDC issuer host (`token.actions.githubusercontent.com` or `token.actions.<subdomain>.ghe.com`). */
     readonly oidcHost: string;
   };
+  // arat:module:cdk-config-fields
 }
 
 /** Subdomain label for Cognito Managed Login custom domains (`auth.<domain>`). */
@@ -174,6 +175,7 @@ export const configs: Record<EnvConfig['envName'], EnvConfig> = {
     logRetention: RetentionDays.ONE_MONTH,
     removalPolicy: RemovalPolicy.DESTROY,
     github: { repository: PLACEHOLDER_REPOSITORY, environment: 'dev', oidcHost: GITHUB_OIDC_HOST },
+    // arat:module:cdk-config-dev
   },
   prod: {
     envName: 'prod',
@@ -198,6 +200,7 @@ export const configs: Record<EnvConfig['envName'], EnvConfig> = {
     logRetention: RetentionDays.ONE_YEAR,
     removalPolicy: RemovalPolicy.RETAIN,
     github: { repository: PLACEHOLDER_REPOSITORY, environment: 'prod', oidcHost: GITHUB_OIDC_HOST },
+    // arat:module:cdk-config-prod
   },
 };
 
@@ -321,6 +324,7 @@ export function resolveConfig(context: (key: string) => unknown): EnvConfig {
     github: { ...base.github, repository, repositoryId, oidcHost },
     app: desiredCount === undefined ? base.app : { ...base.app, desiredCount },
     api: desiredCount === undefined ? base.api : { ...base.api, desiredCount },
+    // arat:module:cdk-config-resolve
   };
 }
 

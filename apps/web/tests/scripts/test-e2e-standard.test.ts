@@ -34,6 +34,7 @@ import {
 	readE2eTestTimes,
 	readEnvFileValue,
 	resolveComposeBaseArgs,
+	resolveComposeTargetServices,
 	resolvePlaywrightCommand,
 	resolveStandardE2eConfig,
 	runStandardE2e,
@@ -1304,5 +1305,25 @@ describe('createApiControlServer and buildPlaywrightEnv control wiring', () => {
 		} finally {
 			await server.close();
 		}
+	});
+});
+
+describe('resolveComposeTargetServices', () => {
+	it('returns only postgres for the profile-gated template compose.yaml and all services for derived Standard projects', () => {
+		const templateDir = createTempDir('compose-template-');
+		writeFileSync(
+			join(templateDir, 'compose.yaml'),
+			'services:\n  firestore-emulator:\n    image: foo\n  postgres:\n    profiles:\n      - standard\n',
+			'utf8'
+		);
+		expect(resolveComposeTargetServices(templateDir)).toEqual(['postgres']);
+
+		const derivedDir = createTempDir('compose-derived-');
+		writeFileSync(
+			join(derivedDir, 'compose.yaml'),
+			'services:\n  postgres:\n    image: postgres:18-alpine\n  s3:\n    image: versity/versitygw\n',
+			'utf8'
+		);
+		expect(resolveComposeTargetServices(derivedDir)).toEqual([]);
 	});
 });

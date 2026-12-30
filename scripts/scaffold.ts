@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
+import { runAddCli } from './add.ts';
 import {
 	type ArchitectureVariant,
 	type CloudProvider,
@@ -27,6 +28,7 @@ import {
 	validateVariant,
 	type WebLockfileCommandRunner
 } from './init.ts';
+import { ARAT_MANIFEST_FILENAME, parseWithModulesArg } from './modules.ts';
 import {
 	UPSTREAM_FEEDBACK_SKILL_NAME,
 	UPSTREAM_FEEDBACK_SKILL_PATH,
@@ -43,6 +45,7 @@ export interface ScaffoldOptions {
 	platforms?: ScaffoldPlatforms;
 	name?: string;
 	keepApi?: boolean;
+	withModules?: string[];
 	withCi: boolean;
 	withDocs: boolean;
 	force: boolean;
@@ -62,6 +65,7 @@ export interface ParsedScaffoldArgs {
 	name?: string;
 	dir?: string;
 	keepApi: boolean;
+	withModules?: string;
 	withCi: boolean;
 	withDocs: boolean;
 	force: boolean;
@@ -151,6 +155,7 @@ Options:
   --name <slug>                              Optional app slug (3-18 lowercase alphanumeric/hyphen chars, e.g. my-app)
   --dir <path>                               Destination directory (default: current working directory)
   --keep-api                                 With --variant=light, keep apps/api/ and proto/ (disallowed for desktop-local)
+  --with <m1,m2>                             With --variant=standard, install optional modules from modules/
   --with-ci                                  Also copy matching .github/workflows/*, .github/dependabot.yml, and .gitleaks.toml
   --with-docs                                Also copy full AGENTS.md, GEMINI.md, CLAUDE.md, and docs/
   --force                                    Overwrite existing files instead of skipping conflicts
@@ -221,6 +226,10 @@ export function parseScaffoldArgs(argv: string[]): ParsedScaffoldArgs {
 			parsed.dir = arg.slice('--dir='.length);
 		} else if (arg === '--dir') {
 			parsed.dir = argv[++i];
+		} else if (arg.startsWith('--with=')) {
+			parsed.withModules = arg.slice('--with='.length);
+		} else if (arg === '--with') {
+			parsed.withModules = argv[++i];
 		} else {
 			throw new Error(`Unknown option: ${arg}. Run with --help for usage.`);
 		}
@@ -251,8 +260,16 @@ export function validatePlatforms(platforms: string | undefined): ScaffoldPlatfo
 
 export function assertValidScaffoldFlagCombination(
 	target: ScaffoldTarget,
-	flags: { cloud?: string; variant?: string; platforms?: string; keepApi?: boolean }
+	flags: { cloud?: string; variant?: string; platforms?: string; keepApi?: boolean; withModules?: string }
 ): void {
+	if (flags.withModules !== undefined) {
+		if (target === 'desktop-local' || target === 'native') {
+			throw new Error(`--with cannot be combined with --target=${target}.`);
+		}
+		if (flags.variant !== undefined && flags.variant.trim().toLowerCase() !== 'standard') {
+			throw new Error('--with can only be used with --variant=standard.');
+		}
+	}
 	if (target === 'web') {
 		if (flags.platforms !== undefined) {
 			throw new Error(
@@ -384,6 +401,9 @@ function getStagingRootEntries(options: ScaffoldOptions): string[] {
 		entries.add('proto');
 		entries.add('buf.yaml');
 		entries.add('buf.gen.yaml');
+		if (options.variant === 'standard' && options.withModules && options.withModules.length > 0) {
+			entries.add('modules');
+		}
 	}
 
 	if (options.withCi) {
@@ -428,6 +448,10 @@ function getSelectedOutputEntries(options: ScaffoldOptions): string[] {
 			entries.add('proto');
 			entries.add('buf.yaml');
 			entries.add('buf.gen.yaml');
+			entries.add(ARAT_MANIFEST_FILENAME);
+			if (options.withModules && options.withModules.length > 0) {
+				entries.add('docs/modules');
+			}
 		} else if (options.keepApi) {
 			entries.add('apps/api');
 			entries.add('.dockerignore');
@@ -1020,6 +1044,17 @@ function createPreparedStagingTree(options: ScaffoldOptions): PreparedStagingTre
 				native: options.target === 'web' ? 'none' : validatePlatforms(options.platforms),
 				name: options.name,
 				keepApi: options.variant === 'light' ? Boolean(options.keepApi) : false,
+				withModules: options.variant === 'standard' ? options.withModules : undefined,
+				templateVersion: (() => {
+					const pkgPath = join(templateRoot, 'package.json');
+					if (!existsSync(pkgPath)) return undefined;
+					try {
+						const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+						return typeof pkg.version === 'string' ? pkg.version : undefined;
+					} catch {
+						return undefined;
+					}
+				})(),
 				dryRun: false,
 				yes: true,
 				rootDir: stagingDir,
@@ -1441,7 +1476,8 @@ async function promptMissingScaffoldOptions(
 			cloud: cloudStr,
 			variant: variantStr,
 			platforms: platformsStr,
-			keepApi
+			keepApi,
+			withModules: parsed.withModules
 		});
 	}
 
@@ -1610,9 +1646,11 @@ async function promptMissingScaffoldOptions(
 		cloud: cloudStr,
 		variant: variantStr,
 		platforms: platformsStr,
-		keepApi
+		keepApi,
+		withModules: parsed.withModules
 	});
 	const name = nameStr ? validateAppName(nameStr) : undefined;
+	const withModules = parseWithModulesArg(parsed.withModules);
 
 	if (target === 'desktop-local') {
 		return {
@@ -1642,6 +1680,7 @@ async function promptMissingScaffoldOptions(
 		platforms,
 		name,
 		keepApi: target !== 'native' && variant === 'light' ? keepApi : false,
+		withModules: withModules.length > 0 ? withModules : undefined,
 		withCi,
 		withDocs,
 		force: parsed.force,
@@ -1695,7 +1734,13 @@ function groupPreviewLines(actions: PlannedCopyAction[]): string[] {
 }
 
 async function main(): Promise<void> {
-	const parsed = parseScaffoldArgs(process.argv.slice(2));
+	const rawArgs = process.argv.slice(2);
+	if (rawArgs[0] === 'add') {
+		const code = await runAddCli(rawArgs.slice(1), resolve(import.meta.dir, '..'));
+		if (code !== 0) process.exit(code);
+		return;
+	}
+	const parsed = parseScaffoldArgs(rawArgs);
 	if (parsed.help) {
 		console.log(HELP_TEXT);
 		return;

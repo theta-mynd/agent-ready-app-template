@@ -29,6 +29,7 @@ tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+# arat:module:api-dependencies
 
 [build-dependencies]
 pbjson-build = "0.9"
@@ -37,3 +38,4 @@ prost-build = "0.14"
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+# arat:module:api-dev-dependencies

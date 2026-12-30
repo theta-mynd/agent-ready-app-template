@@ -125,11 +125,16 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&config.database_url)
         .await?;
 
+    // arat:module:api-server-setup
+
     let state = AppState {
         pool,
         jwt_verifier: Arc::new(JwtVerifier::new(&config.internal_api_jwt_secret)?),
         auto_create_personal_tenant: config.auto_create_personal_tenant,
+        // arat:module:api-state-init
     };
+
+    // arat:module:api-background-tasks
 
     let app = build_router(state);
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));

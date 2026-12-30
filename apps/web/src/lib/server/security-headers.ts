@@ -10,7 +10,9 @@ export function buildContentSecurityPolicy(
 	isDev: boolean,
 	formActionOrigins: string[] = []
 ): string {
-	const connectSrc = isDev ? "'self' ws: wss:" : "'self'";
+	const imgSrc = ["'self'", 'data:', 'https://*.googleusercontent.com'];
+	const connectSrc = isDev ? ["'self'", 'ws:', 'wss:'] : ["'self'"];
+	// arat:module:web-csp-origins
 	const formAction = Array.from(
 		new Set(["'self'", 'https://accounts.google.com', ...formActionOrigins])
 	).join(' ');
@@ -18,9 +20,9 @@ export function buildContentSecurityPolicy(
 		"default-src 'self'",
 		"script-src 'self' 'unsafe-inline'",
 		"style-src 'self' 'unsafe-inline'",
-		"img-src 'self' data: https://*.googleusercontent.com",
+		`img-src ${imgSrc.join(' ')}`,
 		"font-src 'self' data:",
-		`connect-src ${connectSrc}`,
+		`connect-src ${connectSrc.join(' ')}`,
 		"object-src 'none'",
 		"base-uri 'self'",
 		`form-action ${formAction}`,

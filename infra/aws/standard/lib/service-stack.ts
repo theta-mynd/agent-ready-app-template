@@ -57,6 +57,7 @@ import { type DataStack, DB } from './data-stack.ts';
 import { DB_BOOTSTRAP_SCRIPT } from './db-bootstrap-script.ts';
 import { acknowledge } from './nag.ts';
 import { appAuthStageEnvironment } from './password-login.ts';
+// arat:module:cdk-service-imports
 
 export interface ServiceStackProps extends StackProps {
   readonly config: EnvConfig;
@@ -73,6 +74,7 @@ export interface ServiceStackProps extends StackProps {
   readonly viewerCertificate?: ICertificate;
   /** Optional `us-east-1` ACM certificate for `auth.<domain>` from `EdgeStack`. */
   readonly authCertificate?: ICertificate;
+  // arat:module:cdk-service-props-type
 }
 
 /** Container ports aligned with `apps/web/Dockerfile` (`EXPOSE 8080`) and `apps/api/Dockerfile` (`EXPOSE 8080`). */
@@ -384,6 +386,7 @@ export class ServiceStack extends Stack {
         PORT: String(API_PORT),
         RUST_LOG: 'info',
         AUTO_CREATE_PERSONAL_TENANT: String(config.autoCreatePersonalTenant),
+        // arat:module:cdk-api-env
       },
       secrets: {
         DATABASE_URL: secretField(data.appUserSecret, 'url'),
@@ -391,6 +394,7 @@ export class ServiceStack extends Stack {
       },
       readonlyRootFilesystem: true,
     });
+    // arat:module:cdk-api-grants
 
     // One-off task: idempotent PostgreSQL role/schema bootstrap & Secrets Manager connection URL sync.
     const dbBootstrapTask = createTaskDefinition({

@@ -46,6 +46,7 @@ export class NetworkStack extends Stack {
           service: GatewayVpcEndpointAwsService.S3,
           subnets: [{ subnetType: SubnetType.PRIVATE_WITH_EGRESS }],
         },
+        // arat:module:cdk-vpc-gateway-endpoints
       },
     });
 

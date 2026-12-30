@@ -781,6 +781,17 @@ export function resolveComposeBaseArgs(repoRoot: string): string[] {
 	return ['docker', 'compose'];
 }
 
+/**
+ * Returns the Compose service names to manage for `repoRoot`.
+ * - Template repository (`profiles: [standard]`): manages only `['postgres']` so `firestore-emulator`
+ *   is never started alongside the Standard E2E suite.
+ * - Derived Standard project (no `standard` profile): returns `[]`, meaning every service defined
+ *   in `compose.yaml` (PostgreSQL plus any installed optional module local substitutes).
+ */
+export function resolveComposeTargetServices(repoRoot: string): string[] {
+	return resolveComposeBaseArgs(repoRoot).includes('standard') ? ['postgres'] : [];
+}
+
 interface CargoMetadata {
 	target_directory?: string;
 	packages?: Array<{
@@ -1582,6 +1593,7 @@ export async function runStandardE2e(
 	const createdShardDbs: string[] = [];
 	let parallelTmpDir: string | null = null;
 	let startedDb = false;
+	const startedServices: string[] = [];
 	let receivedSignal: NodeJS.Signals | null = null;
 	let runFailed = false;
 	let cleanedUp = false;
@@ -1800,8 +1812,11 @@ export async function runStandardE2e(
 			parallelTmpDir = null;
 		}
 		if (startedDb && !options.keepDb) {
-			console.log('[test:e2e:standard] Stopping PostgreSQL container...');
-			spawnSync(composeBaseArgs[0], [...composeBaseArgs.slice(1), 'stop', 'postgres'], {
+			const toStop = startedServices.length > 0 ? startedServices : ['postgres'];
+			console.log(
+				`[test:e2e:standard] Stopping Docker Compose service(s): ${toStop.join(', ')}...`
+			);
+			spawnSync(composeBaseArgs[0], [...composeBaseArgs.slice(1), 'stop', ...toStop], {
 				cwd: repoRoot,
 				env: composeEnv,
 				stdio: 'inherit'
@@ -1872,8 +1887,33 @@ export async function runStandardE2e(
 	};
 
 	try {
-		// 2. Start PostgreSQL via Docker Compose unless --no-db
+		// 2. Start PostgreSQL (and module substitute services in derived projects) via Docker Compose unless --no-db
 		if (!options.noDb) {
+			const configuredTargets = resolveComposeTargetServices(repoRoot);
+			let targetServices = configuredTargets;
+			if (targetServices.length === 0) {
+				const cfgResult = spawnSync(
+					composeBaseArgs[0],
+					[...composeBaseArgs.slice(1), 'config', '--services'],
+					{
+						cwd: repoRoot,
+						env: composeEnv,
+						encoding: 'utf8',
+						stdio: ['ignore', 'pipe', 'pipe']
+					}
+				);
+				targetServices =
+					cfgResult.status === 0
+						? cfgResult.stdout
+								.split(/\r?\n/)
+								.map((line) => line.trim())
+								.filter(Boolean)
+						: ['postgres'];
+				if (targetServices.length === 0) {
+					targetServices = ['postgres'];
+				}
+			}
+
 			const psResult = spawnSync(
 				composeBaseArgs[0],
 				[...composeBaseArgs.slice(1), 'ps', '--status', 'running', '--services'],
@@ -1891,8 +1931,8 @@ export async function runStandardE2e(
 							.map((line) => line.trim())
 							.filter(Boolean)
 					: [];
-			const dbAlreadyRunning = runningServices.includes('postgres');
-			if (dbAlreadyRunning) {
+			const servicesToStart = targetServices.filter((svc) => !runningServices.includes(svc));
+			if (!servicesToStart.includes('postgres')) {
 				console.log(
 					`[test:e2e:standard] PostgreSQL container already running (port ${config.postgresPort}); will leave it running after exit.`
 				);
@@ -1907,17 +1947,20 @@ export async function runStandardE2e(
 				console.log(
 					`[test:e2e:standard] Starting PostgreSQL container (port ${config.postgresPort})...`
 				);
+			}
+			if (servicesToStart.length > 0) {
 				startedDb = true;
+				startedServices.push(...servicesToStart);
 			}
 			const upRes = await runStep(
-				[...composeBaseArgs, 'up', '-d', '--wait', 'postgres'],
+				[...composeBaseArgs, 'up', '-d', '--wait', ...targetServices],
 				repoRoot,
 				composeEnv
 			);
 			if (upRes.code !== 0) {
 				runFailed = true;
 				throw new Error(
-					`Failed to start PostgreSQL with "${[...composeBaseArgs, 'up', '-d', '--wait', 'postgres'].join(' ')}" (exit ${upRes.code ?? upRes.signal}).`
+					`Failed to start Compose services with "${[...composeBaseArgs, 'up', '-d', '--wait', ...targetServices].join(' ')}" (exit ${upRes.code ?? upRes.signal}).`
 				);
 			}
 		}

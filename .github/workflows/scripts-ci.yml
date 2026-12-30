@@ -5,6 +5,7 @@ on:
     branches: ["main"]
     paths:
       - "scripts/**"
+      - "modules/**"
       - "package.json"
       - ".bun-version"
       - "apps/web/Dockerfile"
@@ -27,6 +28,7 @@ on:
   pull_request:
     paths:
       - "scripts/**"
+      - "modules/**"
       - "package.json"
       - ".bun-version"
       - "apps/web/Dockerfile"
@@ -115,6 +117,9 @@ jobs:
           if (failed) process.exit(1);
           console.log("All third-party GitHub Actions in .github/workflows/ are pinned to 40-character commit SHAs.");
           '
+
+      - name: Run Optional Modules Framework Tests
+        run: bun run test:modules
 
       - name: Run Scaffold CLI Tests
         run: bun run test:scaffold
