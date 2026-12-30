@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-31T00:45:18+09:00"
+  at: "2026-12-31T07:45:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -184,7 +184,7 @@ Because unselected modules are not part of the default build, CI must exercise t
   3. Initializes a separate temporary Standard project, installs the module via post-scaffold **`add <id>`**, re-runs **`add <id>`** to verify zero diff (idempotency), and removes one anchor to verify non-guessing manual fallback output.
   4. Runs the printed regeneration commands, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, module integration tests (against the local substitute container), the license notice and TypeScript stub checks, web checks when the module ships UI/CSP hooks, and `cdk` lint/check/test for AWS modules.
 
-The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:modules` in `Scripts CI`). The checks of real modules, including step 4, come with the first one (`#439`).
+The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:modules` in `Scripts CI`). Real-module checks, including step 4, run in `.github/workflows/optional-modules-ci.yml` (`Optional Modules CI`, introduced with `#439`).
 
 ---
 
@@ -193,7 +193,7 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
 | Order | Issue | Module ID | Store / Pattern | Cloud Scope | Lowest Monthly Cost (Tokyo) | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **0** | [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) | *(framework)* | `modules/`, anchors, `scripts/add.ts`, `--with`, `.arat.json`, CI verifier | Framework (all Standard clouds) | `$0` | Implemented |
-| **1 (Pilot 1)** | [#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) | `orchestration` | Idempotent cross-domain saga in PostgreSQL 18 (`FORCE RLS`, 2 tables)[^issue-439] | Cloud-agnostic (`gcp`, `aws`, `azure`) | `$0` fixed (existing PG) | Planned |
+| **1 (Pilot 1)** | [#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) | `orchestration` | Idempotent cross-domain saga in PostgreSQL 18 (`FORCE RLS`, 2 tables)[^issue-439] | Cloud-agnostic (`gcp`, `aws`, `azure`) | `$0` fixed (existing PG) | Implemented |
 | **2 (Pilot 2)** | [#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) | `files` | Amazon S3 presigned `PUT` (checksum + `If-None-Match`), `app.files` FK, daily GC, local `versity/versitygw`[^issue-435] | `aws` initially | `$0` fixed (`~$0.025/GB-mo` + requests) | Planned |
 | **3** | [#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) | `kvs` | Amazon DynamoDB on-demand (tenant+kind PK, TTL + read-time expiry filter, strong reads), local `amazon/dynamodb-local`[^issue-436] | `aws` initially | `$0` fixed (`~$0.72/M` W, `~$0.14/M` R) | Planned |
 | **4 (Later)** | [#438](https://github.com/theta-mynd/agent-ready-app-template/issues/438) | `cache` | ElastiCache Serverless for Valkey (cluster mode, `SET ... IFEQ` marker against stale writes after `forget`, IAM auth)[^issue-438] | `aws` initially | **`~$7/mo` fixed min** (100 MB floor) | Deferred / later priority |
@@ -228,8 +228,8 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
   - Projects created before this ADR is implemented have no anchors. For them, `add` creates the files and prints the other edits.
   - Running per-module CI verification increases CI minutes when `modules/**` or anchor files change (mitigated by path filters).
 - **Open points to finalize in the PRs of the modules:**
-  - What continues unfinished work of `orchestration` (`#439`) on GCP Standard and in Azure `dev`: only the next request with the same ID, or also a scheduled trigger, with its cost.
-  - How a job that looks across tenants (the background task of `orchestration`, the daily cleanup of `files`) finds its rows. The API connects as `app_user`, which is subject to `FORCE RLS`. One way is a `SECURITY DEFINER` function that returns only tenant IDs, like the membership helpers, with the work itself done per tenant under RLS.
+  - *(Settled in `#439`)* On scale-to-zero environments (GCP Cloud Run Standard and Azure `dev`), unfinished `orchestration` work is always guaranteed to resume on the next request with the same `request_id` at `$0` extra cost; warm instances also run the periodic recovery worker (`ORCHESTRATION_RECOVERY_INTERVAL_SECS`, default `30`). Projects requiring retry-free recovery on scale-to-zero clouds can raise `min_instance_count = 1` or call a scheduled trigger.
+  - *(Settled in `#439`)* Cross-tenant recovery scans use a minimal `SECURITY DEFINER` function (`app.list_unfinished_orchestration_tenants`) that returns only distinct `tenant_id` values with expired leases; all row reads and writes execute strictly per tenant under `FORCE RLS`. The same pattern applies to `files` (`#435`) daily cleanup.
   - Whether `files` (`#435`) should ship a reusable `shadcn-svelte` file-upload component under `apps/web/src/lib/components/` inside `modules/files/files/`.
   - Live AWS verification of S3 CORS + `If-None-Match` + `x-amz-checksum-sha256` + `ListBucket` behavior (`#435`) and DynamoDB PITR + VPC Gateway Endpoint (`#436`).
   - Re-evaluation of Aurora DSQL (`#437`) after `#434`, `#439`, `#435`, and `#436` are proven.

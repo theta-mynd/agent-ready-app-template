@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package orchestration.v1;
+
+import "google/protobuf/timestamp.proto";
+import "todo/v1/todo.proto";
+
+// Execution state of an idempotent cross-domain orchestration run.
+enum OrchestrationStatus {
+  ORCHESTRATION_STATUS_UNSPECIFIED = 0;
+  ORCHESTRATION_STATUS_RUNNING = 1;
+  ORCHESTRATION_STATUS_COMPLETED = 2;
+  ORCHESTRATION_STATUS_COMPENSATING = 3;
+  ORCHESTRATION_STATUS_REJECTED = 4;
+  ORCHESTRATION_STATUS_FAILED = 5;
+}
+
+// Summary of a single orchestration run scoped to one tenant.
+message OrchestrationRun {
+  string tenant_id = 1;
+  string request_id = 2;
+  string operation = 3;
+  OrchestrationStatus status = 4;
+  string error_code = 5;
+  string error_message = 6;
+  string error_reason = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+}
+
+// Request to inspect an orchestration run by tenant and request ID.
+message GetOrchestrationRequest {
+  string tenant_id = 1;
+  string request_id = 2;
+}
+
+// Response containing the requested orchestration run.
+message GetOrchestrationResponse {
+  OrchestrationRun run = 1;
+}
+
+// Reference orchestration RPC: creates multiple TODO items sequentially as
+// idempotent steps and deletes created items in reverse order if any step rejects.
+message CreateTodoBatchRequest {
+  string tenant_id = 1;
+  string request_id = 2;
+  repeated string titles = 3;
+}
+
+// Response containing the created TODO items in input order.
+message CreateTodoBatchResponse {
+  string request_id = 1;
+  repeated todo.v1.Todo todos = 2;
+}
+
+// OrchestrationService exposes idempotent multi-step workflow execution and inspection.
+service OrchestrationService {
+  // GetOrchestration returns the current state of an orchestration run in the active tenant.
+  rpc GetOrchestration(GetOrchestrationRequest) returns (GetOrchestrationResponse);
+  // CreateTodoBatch runs an idempotent reference workflow that creates TODO items step-by-step
+  // and undoes completed steps in reverse order if any title is rejected.
+  rpc CreateTodoBatch(CreateTodoBatchRequest) returns (CreateTodoBatchResponse);
+}

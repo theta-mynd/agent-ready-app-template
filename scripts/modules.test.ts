@@ -919,3 +919,92 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 		}
 	}, 60_000);
 });
+
+describe('real modules/ catalog end-to-end installation', () => {
+	const catalogDir = join(REPO_ROOT, 'modules');
+	const catalog = loadModuleCatalog(catalogDir);
+
+	for (const [id, manifest] of catalog) {
+		it(`installs real module "${id}" via --with, post-scaffold add, idempotent re-run, and manual fallback`, async () => {
+			const cloud = manifest.supportedClouds[0];
+			const withRoot = copyTemplateRepo();
+			const addRoot = copyTemplateRepo();
+			const fallbackRoot = copyTemplateRepo();
+			try {
+				// 1. Install via --with during init.
+				runInit({
+					variant: 'standard',
+					cloud,
+					name: 'real-mod-app',
+					withModules: [id],
+					dryRun: false,
+					yes: true,
+					rootDir: withRoot,
+					skipLockfileSync: true
+				});
+				expect(existsSync(join(withRoot, 'modules'))).toBe(false);
+				expect(readAratManifest(withRoot)?.modules).toEqual([id]);
+				expect(existsSync(join(withRoot, manifest.docsPath))).toBe(true);
+
+				// 2. Install via post-scaffold add and verify idempotent re-run.
+				runInit({
+					variant: 'standard',
+					cloud,
+					name: 'real-mod-app',
+					dryRun: false,
+					yes: true,
+					rootDir: addRoot,
+					skipLockfileSync: true
+				});
+				const firstExit = await runAddCli(
+					[id, '--dir', addRoot, '--catalog', catalogDir, '--yes'],
+					REPO_ROOT
+				);
+				expect(firstExit).toBe(0);
+				expect(readAratManifest(addRoot)?.modules).toEqual([id]);
+
+				const secondRes = applyModuleAdd(
+					planModuleAdd({
+						module: manifest,
+						moduleDir: join(catalogDir, id),
+						projectRoot: addRoot,
+						project: detectStandardProject(addRoot)
+					})
+				);
+				expect(secondRes.created).toEqual([]);
+				expect(secondRes.patched).toEqual([]);
+				expect(secondRes.conflicts).toEqual([]);
+				expect(secondRes.manualEdits).toEqual([]);
+
+				// 3. Remove one anchor (if any) and verify non-guessing manual fallback exit code 2.
+				const firstAnchor = manifest.patches.find((p) => p.kind === 'anchor');
+				if (firstAnchor) {
+					runInit({
+						variant: 'standard',
+						cloud,
+						name: 'real-mod-app',
+						dryRun: false,
+						yes: true,
+						rootDir: fallbackRoot,
+						skipLockfileSync: true
+					});
+					const targetPath = join(fallbackRoot, firstAnchor.target);
+					const stripped = readFileSync(targetPath, 'utf8')
+						.split(/\r?\n/)
+						.filter((line) => !line.includes(firstAnchor.anchor))
+						.join('\n');
+					writeFileSync(targetPath, stripped, 'utf8');
+					const fallbackExit = await runAddCli(
+						[id, '--dir', fallbackRoot, '--catalog', catalogDir, '--yes'],
+						REPO_ROOT
+					);
+					expect(fallbackExit).toBe(2);
+				}
+			} finally {
+				rmSync(withRoot, { recursive: true, force: true });
+				rmSync(addRoot, { recursive: true, force: true });
+				rmSync(fallbackRoot, { recursive: true, force: true });
+			}
+		}, 90_000);
+	}
+});

@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "id": "orchestration",
+  "title": "Idempotent Cross-Domain Orchestration",
+  "description": "PostgreSQL 18 two-table idempotent orchestration for multi-domain workflows with reverse-order undo, crash recovery, strict RLS, and <10s caller timeout.",
+  "supportedVariants": ["standard"],
+  "supportedClouds": ["gcp", "aws", "azure"],
+  "requires": [],
+  "monthlyCost": "$0 fixed (reuses existing Standard PostgreSQL 18)",
+  "docsPath": "docs/modules/orchestration.md",
+  "files": [
+    {
+      "source": "apps/api/migrations/202612310001_create_orchestration_tables.sql",
+      "target": "apps/api/migrations/202612310001_create_orchestration_tables.sql"
+    },
+    {
+      "source": "apps/api/src/orchestration/mod.rs",
+      "target": "apps/api/src/orchestration/mod.rs"
+    },
+    {
+      "source": "apps/api/src/orchestration/engine.rs",
+      "target": "apps/api/src/orchestration/engine.rs"
+    },
+    {
+      "source": "apps/api/src/orchestration/worker.rs",
+      "target": "apps/api/src/orchestration/worker.rs"
+    },
+    {
+      "source": "apps/api/src/orchestration/rpc.rs",
+      "target": "apps/api/src/orchestration/rpc.rs"
+    },
+    {
+      "source": "apps/api/tests/orchestration_integration.rs",
+      "target": "apps/api/tests/orchestration_integration.rs"
+    },
+    {
+      "source": "proto/orchestration/v1/orchestration.proto",
+      "target": "proto/orchestration/v1/orchestration.proto"
+    },
+    {
+      "source": "apps/web/src/lib/orchestration.ts",
+      "target": "apps/web/src/lib/orchestration.ts"
+    },
+    {
+      "source": "apps/web/src/lib/server/standard/orchestration.ts",
+      "target": "apps/web/src/lib/server/standard/orchestration.ts"
+    },
+    {
+      "source": "docs/modules/orchestration.md",
+      "target": "docs/modules/orchestration.md"
+    }
+  ],
+  "patches": [
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-mods",
+      "content": "pub mod orchestration;"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-state-fields",
+      "content": "pub orchestration: Arc<orchestration::OrchestrationRuntime>,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-rpc-routes",
+      "content": ".route(\n    \"/orchestration.v1.OrchestrationService/GetOrchestration\",\n    post(orchestration::rpc::get_orchestration),\n)\n.route(\n    \"/orchestration.v1.OrchestrationService/CreateTodoBatch\",\n    post(orchestration::rpc::create_todo_batch),\n)"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-fields",
+      "content": "pub orchestration_recovery_interval_secs: u64,\npub orchestration_caller_timeout_ms: u64,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-parse",
+      "content": "let orchestration_recovery_interval_secs =\n    match lookup(\"ORCHESTRATION_RECOVERY_INTERVAL_SECS\") {\n        Some(raw) if !raw.trim().is_empty() => {\n            raw.trim()\n                .parse::<u64>()\n                .map_err(|err| ConfigError::Invalid {\n                    name: \"ORCHESTRATION_RECOVERY_INTERVAL_SECS\",\n                    reason: err.to_string(),\n                })?\n        }\n        _ => crate::orchestration::DEFAULT_RECOVERY_INTERVAL_SECS,\n    };\n\nlet orchestration_caller_timeout_ms = match lookup(\"ORCHESTRATION_CALLER_TIMEOUT_MS\") {\n    Some(raw) if !raw.trim().is_empty() => {\n        let parsed = raw\n            .trim()\n            .parse::<u64>()\n            .map_err(|err| ConfigError::Invalid {\n                name: \"ORCHESTRATION_CALLER_TIMEOUT_MS\",\n                reason: err.to_string(),\n            })?;\n        if parsed == 0 || parsed > crate::orchestration::MAX_CALLER_TIMEOUT_MS {\n            return Err(ConfigError::Invalid {\n                name: \"ORCHESTRATION_CALLER_TIMEOUT_MS\",\n                reason: format!(\n                    \"must be between 1 and {} ms\",\n                    crate::orchestration::MAX_CALLER_TIMEOUT_MS\n                ),\n            });\n        }\n        parsed\n    }\n    _ => crate::orchestration::DEFAULT_CALLER_TIMEOUT_MS,\n};"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-init",
+      "content": "orchestration_recovery_interval_secs,\norchestration_caller_timeout_ms,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-server-setup",
+      "content": "let orchestration = Arc::new(\n    agent_ready_app_api::orchestration::OrchestrationRuntime::with_default_workflows(\n        pool.clone(),\n        Duration::from_millis(config.orchestration_caller_timeout_ms),\n    ),\n);"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-state-init",
+      "content": "orchestration: Arc::clone(&orchestration),"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-background-tasks",
+      "content": "if config.orchestration_recovery_interval_secs > 0 {\n    let _orchestration_recovery = agent_ready_app_api::orchestration::spawn_recovery_worker(\n        Arc::clone(&orchestration),\n        Duration::from_secs(config.orchestration_recovery_interval_secs),\n    );\n}"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/tests/common/mod.rs",
+      "anchor": "arat:module:api-test-setup",
+      "content": "let orchestration = Arc::new(\n    agent_ready_app_api::orchestration::OrchestrationRuntime::with_default_workflows(\n        pool.clone(),\n        agent_ready_app_api::orchestration::DEFAULT_CALLER_TIMEOUT,\n    ),\n);"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/tests/common/mod.rs",
+      "anchor": "arat:module:api-test-state-init",
+      "content": "orchestration,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/.env.example",
+      "anchor": "arat:module:api-env",
+      "content": "# Background recovery poll interval for unfinished orchestrations in seconds (0 disables polling).\n# ORCHESTRATION_RECOVERY_INTERVAL_SECS=30\n\n# Maximum time an orchestration RPC waits before returning unavailable for retry (1..=9500 ms).\n# ORCHESTRATION_CALLER_TIMEOUT_MS=7000"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/web/src/lib/server/standard/api-client.ts",
+      "anchor": "arat:module:web-api-client-imports",
+      "content": "import { OrchestrationService } from '#lib/gen/orchestration/v1/orchestration_pb.js';"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/web/src/lib/server/standard/api-client.ts",
+      "anchor": "arat:module:web-api-clients",
+      "ensureTrailingComma": true,
+      "content": "orchestration: createClient(OrchestrationService, transport)"
+    }
+  ],
+  "postInstallCommands": [
+    "cd apps/web && bun install",
+    "PATH=\"$PWD/apps/web/node_modules/.bin:$PATH\" bunx @bufbuild/buf generate"
+  ]
+}
