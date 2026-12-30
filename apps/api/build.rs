@@ -4,6 +4,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use prost_build::Module;
+
 #[derive(Default)]
 struct ModuleNode {
     has_package: bool,
@@ -14,7 +16,6 @@ fn collect_proto_files(
     proto_root: &Path,
     dir: &Path,
     proto_files: &mut Vec<PathBuf>,
-    packages: &mut BTreeSet<Vec<String>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed={}", dir.display());
 
@@ -31,7 +32,7 @@ fn collect_proto_files(
 
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            collect_proto_files(proto_root, &path, proto_files, packages)?;
+            collect_proto_files(proto_root, &path, proto_files)?;
             continue;
         }
 
@@ -39,18 +40,7 @@ fn collect_proto_files(
             continue;
         }
 
-        let relative = path.strip_prefix(proto_root)?;
-        let parent = relative.parent().ok_or_else(|| {
-            format!(
-                "proto file must live under a package directory (e.g. proto/<name>/<version>/): {}",
-                path.display()
-            )
-        })?;
-        let segments: Vec<String> = parent
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        if segments.is_empty() {
+        if dir == proto_root {
             return Err(format!(
                 "proto file must live under a package directory (e.g. proto/<name>/<version>/): {}",
                 path.display()
@@ -59,7 +49,6 @@ fn collect_proto_files(
         }
 
         println!("cargo:rerun-if-changed={}", path.display());
-        packages.insert(segments);
         proto_files.push(path);
     }
 
@@ -110,8 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=PROTO_DIR");
 
     let mut proto_files = Vec::new();
-    let mut packages = BTreeSet::new();
-    collect_proto_files(&proto_root, &proto_root, &mut proto_files, &mut packages)?;
+    collect_proto_files(&proto_root, &proto_root, &mut proto_files)?;
 
     if proto_files.is_empty() {
         return Err(format!("no .proto files found under {}", proto_root.display()).into());
@@ -127,25 +115,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .compile_well_known_types()
         .extern_path(".google.protobuf", "::pbjson_types");
 
-    let proto_refs: Vec<&Path> = proto_files.iter().map(PathBuf::as_path).collect();
-    prost_config.compile_protos(&proto_refs, &[&proto_root])?;
+    let descriptors = prost_config.load_fds(&proto_files, &[&proto_root])?;
 
-    let pbjson_packages: Vec<String> = packages
+    // Read the packages from the descriptors instead of the directory names: prost and pbjson write
+    // no file for a package without messages and enums (e.g. one that only declares a service).
+    let packages: BTreeSet<String> = descriptors
+        .file
         .iter()
-        .map(|segments| format!(".{}", segments.join(".")))
+        .filter(|file| !file.name().starts_with("google/protobuf/"))
+        .filter(|file| !file.message_type.is_empty() || !file.enum_type.is_empty())
+        .map(|file| file.package().to_string())
         .collect();
-    let pbjson_refs: Vec<&str> = pbjson_packages.iter().map(String::as_str).collect();
+    prost_config.compile_fds(descriptors)?;
+
+    let pbjson_packages: Vec<String> = packages.iter().map(|pkg| format!(".{pkg}")).collect();
 
     let descriptor_bytes = fs::read(&descriptor_path)?;
     pbjson_build::Builder::new()
         .register_descriptors(&descriptor_bytes)?
-        .build(&pbjson_refs)?;
+        .build(&pbjson_packages)?;
 
     let mut root = ModuleNode::default();
-    for segments in &packages {
+    for package in &packages {
         let mut cursor = &mut root;
-        for segment in segments {
-            cursor = cursor.children.entry(segment.clone()).or_default();
+        // `Module` escapes Rust keywords (`match` -> `r#match`) the same way the generated files do.
+        for part in Module::from_protobuf_package_name(package).parts() {
+            cursor = cursor.children.entry(part.to_string()).or_default();
         }
         cursor.has_package = true;
     }
