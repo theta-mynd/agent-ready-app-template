@@ -132,7 +132,8 @@ describe('todos +page.server.ts', () => {
 
 		const res = await load({
 			locals: { user: { id: 'user-1', email: 'user@example.com' } },
-			cookies: { get: () => 'tenant-1' }
+			cookies: { get: () => 'tenant-1' },
+			parent: async () => ({})
 		} as unknown as Parameters<typeof load>[0]);
 
 		expect(res).toEqual(expected);

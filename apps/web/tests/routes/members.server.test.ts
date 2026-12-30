@@ -138,7 +138,8 @@ describe('settings/members, no-tenant, and home switchTenant', () => {
 		});
 		const res = await load({
 			locals: { user: { id: 'u1', email: 'a@example.com' } },
-			cookies: { get: () => 't-1' }
+			cookies: { get: () => 't-1' },
+			parent: async () => ({})
 		} as unknown as Parameters<typeof load>[0]);
 		expect(res).toBeTruthy();
 		if (!res) throw new Error('expected load result');

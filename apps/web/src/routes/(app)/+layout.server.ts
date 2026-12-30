@@ -37,7 +37,10 @@ export const load: LayoutServerLoad = async ({ locals, cookies, request, url }) 
 		tenantShell.resolved &&
 		tenantShell.tenants.length === 0;
 
-	if (hasNoTenant && url?.pathname && !isNoTenantAllowedPath(url.pathname)) {
+	// Read the path in every case: SvelteKit runs this load again on a navigation only when it has read the
+	// URL. Another tab may have switched the tenant since, and the opened page reads the active one.
+	const pathname = url?.pathname;
+	if (hasNoTenant && pathname && !isNoTenantAllowedPath(pathname)) {
 		redirect(302, '/no-tenant');
 	}
 

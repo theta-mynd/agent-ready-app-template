@@ -51,7 +51,7 @@ function mapMemberActionError(
 	}
 }
 
-export const load: PageServerLoad = async ({ locals, cookies }) => {
+export const load: PageServerLoad = async ({ locals, cookies, parent }) => {
 	const config = getServerConfig();
 	if (config.architectureVariant !== 'standard') {
 		error(404, 'Not Found');
@@ -60,6 +60,8 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 		error(401, 'Unauthorized');
 	}
 
+	// Run again whenever the app shell does, so that both always show the same tenant.
+	await parent();
 	const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
 	const result = await loadTenantMembers(locals.user, preferredTenantId, config);
 	return {

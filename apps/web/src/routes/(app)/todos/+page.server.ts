@@ -32,7 +32,9 @@ function mapTodoActionError(
 	}
 }
 
-export const load: PageServerLoad = async ({ locals, cookies }) => {
+export const load: PageServerLoad = async ({ locals, cookies, parent }) => {
+	// Run again whenever the app shell does, so that both always show the same tenant.
+	await parent();
 	const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
 	return loadUserTodos(locals.user, preferredTenantId);
 };

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { test as baseTest, expect } from './fixtures';
 import { AppShellPage } from './pages/app-shell-page';
 import { LoginPage } from './pages/login-page';
@@ -272,6 +273,56 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			await expect(page.locator('#invite-email')).toHaveCount(0);
 		} finally {
 			await sql('DELETE FROM app.tenants WHERE id = $1 OR id = $2', [orgId, otherOrgId]);
+		}
+	});
+
+	test('shows the tenant of the opened page in the app shell after another tab switched it', async ({
+		page,
+		sql
+	}) => {
+		const runId = randomUUID().slice(0, 8);
+		const [first, second] = [`First Org ${runId}`, `Second Org ${runId}`];
+		const switcherOf = (tab: Page) => tab.getByRole('button', { name: 'Switch workspace' });
+		const switchTo = async (tab: Page, name: string) => {
+			await switcherOf(tab).click();
+			await tab.getByRole('menuitem', { name: new RegExp(name) }).click();
+			await expect(switcherOf(tab)).toContainText(name);
+		};
+
+		try {
+			await sql(
+				`WITH created AS (
+					INSERT INTO app.tenants (name, slug, is_personal)
+					VALUES ($1, $2, false), ($3, $4, false) RETURNING id
+				)
+				INSERT INTO app.tenant_invitations (tenant_id, email, role, invited_by_user_id)
+				SELECT id, $5, 'owner', NULL FROM created`,
+				[first, `first-org-${runId}`, second, `second-org-${runId}`, E2E_TEST_EMAIL.toLowerCase()]
+			);
+			await page.goto('/');
+			await switchTo(page, first);
+			const otherTab = await page.context().newPage();
+			await otherTab.goto('/');
+			await switchTo(otherTab, second);
+
+			// Follow links inside the app: a full page load would always show the active tenant.
+			await page.getByRole('link', { name: 'TODO Sample' }).click();
+			await expect(page.getByText(`${second} (@`)).toBeVisible();
+			await expect(switcherOf(page)).toContainText(second);
+
+			// A link that changes only the query must update the shell and the page together, too.
+			await switchTo(otherTab, first);
+			await page.evaluate(() => {
+				const link = document.createElement('a');
+				link.href = '/todos?view=all';
+				link.textContent = 'Query link';
+				document.querySelector('main')?.prepend(link);
+			});
+			await page.getByRole('link', { name: 'Query link' }).click();
+			await expect(switcherOf(page)).toContainText(first);
+			await expect(page.getByText(`${first} (@`)).toBeVisible();
+		} finally {
+			await sql('DELETE FROM app.tenants WHERE name IN ($1, $2)', [first, second]);
 		}
 	});
 });
