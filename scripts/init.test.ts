@@ -128,7 +128,7 @@ function expectStandardComposeHints(root: string): void {
 	expect(readFileSync(join(root, 'apps/api/README.md'), 'utf8')).toContain(
 		'docker compose up -d --wait'
 	);
-	expect(readFileSync(join(root, 'apps/api/tests/rls_integration.rs'), 'utf8')).toContain(
+	expect(readFileSync(join(root, 'apps/api/tests/common/mod.rs'), 'utf8')).toContain(
 		'docker compose up -d --wait'
 	);
 	for (const rel of [
@@ -136,6 +136,7 @@ function expectStandardComposeHints(root: string): void {
 		'apps/web/README.md',
 		'apps/api/.env.example',
 		'apps/api/README.md',
+		'apps/api/tests/common/mod.rs',
 		'apps/api/tests/rls_integration.rs'
 	]) {
 		expect(readFileSync(join(root, rel), 'utf8')).not.toContain('--profile standard');

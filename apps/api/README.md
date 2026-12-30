@@ -104,6 +104,23 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
+### Shared Integration Test Helper (`tests/common/mod.rs`)
+
+Integration tests use `common::TestApp::new().await`, which gives every parallel test its own empty, freshly migrated PostgreSQL database (`test_<slot>`) cloned from a schema-hashed template database via `CREATE DATABASE ... STRATEGY FILE_COPY`:
+
+- `app.call(path, &user, json)` / `app.call_proto(path, &user, &req)` send signed requests through the real Axum router.
+- `app.admin` connects as `migrator` to arrange or inspect rows directly; `app.pool` connects as `app_user` (`NOBYPASSRLS`) and can be closed to simulate a database outage.
+- `common::logged(work).await` captures tracing events emitted on the current thread at every level without cross-test subscriber interference.
+
+The local `compose.yaml` PostgreSQL container enables `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500` for fast parallel database copies (local development/test only — never use these flags in production).
+
+> **Tip (password hashing in debug tests):** If your derived project adds a CPU-heavy crate such as `argon2`, debug builds run it unoptimized. Add the snippet below to `apps/api/Cargo.toml` to keep integration tests fast without slowing down the whole dependency build:
+>
+> ```toml
+> [profile.dev.package.argon2]
+> opt-level = 3
+> ```
+
 For a machine-readable JUnit XML report (`test-reports/api.xml`, git-ignored, configured in [`.config/nextest.toml`](./.config/nextest.toml) with `report-skipped = "ignored"` so `#[ignore]` tests are recorded as `<skipped>`), run the same suite with optional [`cargo-nextest`](https://nexte.st/):
 
 ```bash

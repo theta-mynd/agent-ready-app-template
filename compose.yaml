@@ -47,7 +47,8 @@
 #       -e POSTGRES_USER=migrator \
 #       -e POSTGRES_PASSWORD=local-dev-migrator-password \
 #       -v "$PWD/docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro" \
-#       postgres:18-alpine
+#       postgres:18-alpine \
+#       postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
 
 services:
   firestore-emulator:
@@ -96,6 +97,17 @@ services:
     image: postgres:18-alpine
     profiles:
       - standard
+    # Local development and test speed tuning only — never use in production.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=500
     ports:
       - "${COMPOSE_HOST_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     environment:

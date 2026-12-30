@@ -1385,11 +1385,23 @@ function standardComposeYaml(): string {
 #     -e POSTGRES_USER=migrator \\
 #     -e POSTGRES_PASSWORD=local-dev-migrator-password \\
 #     -v "$PWD/docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro" \\
-#     postgres:18-alpine
+#     postgres:18-alpine \\
+#     postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
 
 services:
   postgres:
     image: postgres:18-alpine
+    # Local development and test speed tuning only — never use in production.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=500
     ports:
       - "\${COMPOSE_HOST_IP:-127.0.0.1}:\${POSTGRES_PORT:-5432}:5432"
     environment:
@@ -2386,7 +2398,11 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			});
 		}
 
-		for (const relPath of ['apps/api/README.md', 'apps/api/tests/rls_integration.rs']) {
+		for (const relPath of [
+			'apps/api/README.md',
+			'apps/api/tests/common/mod.rs',
+			'apps/api/tests/rls_integration.rs'
+		]) {
 			const fullPath = join(root, relPath);
 			if (!existsSync(fullPath)) continue;
 			addWrite(relPath, 'Point local PostgreSQL hints at "docker compose up -d --wait"', () => {
