@@ -104,8 +104,11 @@ where
 {
     let value = match inline_value {
         Some(v) => v,
+        // `--create-tenant --owner=a@example.com` lacks a name; do not take the next flag for it.
+        // A value that does start with `--` can be passed as `--flag=value`.
         None => iter
             .next()
+            .filter(|next| !next.starts_with("--"))
             .ok_or_else(|| format!("missing value for {flag} ({USAGE})"))?,
     };
     if value.trim().is_empty() {
@@ -178,6 +181,7 @@ mod tests {
             &["--slug", "acme"],
             &["--create-tenant"],
             &["--create-tenant="],
+            &["--create-tenant", "--slug=acme", "--owner=a@example.com"],
             &["--create-tenant", "   ", "--owner", "a@example.com"],
             &[
                 "--create-tenant",

@@ -634,7 +634,9 @@ export const TenantService: GenService<{
     output: typeof ListMembersResponseSchema;
   },
   /**
-   * InviteMember creates a pending email invitation for a tenant.
+   * InviteMember creates a pending email invitation for an organization tenant.
+   * Personal tenants cannot have other members, so inviting to one is refused
+   * with permission_denied and the ErrorReason "personal_tenant".
    *
    * @generated from rpc tenant.v1.TenantService.InviteMember
    */

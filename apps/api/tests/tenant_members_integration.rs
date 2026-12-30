@@ -1,5 +1,7 @@
 mod common;
 
+use std::time::Duration;
+
 use axum::http::StatusCode;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use base64::Engine as _;
@@ -559,4 +561,122 @@ async fn auto_create_personal_tenant_disabled() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list_todos["todos"].as_array().map(Vec::len).unwrap_or(0), 1);
+}
+
+#[tokio::test]
+async fn personal_tenant_refuses_invitations() {
+    let app = TestApp::new().await;
+    let alice = TestUser::new("alice", "alice@example.com").with_name("Alice");
+    let bob = TestUser::new("bob", "bob@example.com").with_name("Bob");
+
+    let (s, alice_personal) = app
+        .call(
+            "/tenant.v1.TenantService/EnsurePersonalTenant",
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let alice_tenant_id = &alice_personal["tenant"]["id"];
+
+    let (s, err) = app
+        .call(
+            "/tenant.v1.TenantService/InviteMember",
+            &alice,
+            json!({"tenantId": alice_tenant_id, "email": "bob@example.com", "role": "TENANT_ROLE_MEMBER"}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(err["code"], "permission_denied");
+    assert_error_reason(&err, "personal_tenant");
+
+    // Bob signs in for the first time and works in his own personal tenant, not in Alice's.
+    let (s, _) = app
+        .call("/tenant.v1.TenantService/ListTenants", &bob, json!({}))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, bob_personal) = app
+        .call(
+            "/tenant.v1.TenantService/EnsurePersonalTenant",
+            &bob,
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(bob_personal["created"], true);
+    assert_eq!(bob_personal["tenant"]["role"], "TENANT_ROLE_OWNER");
+    assert_ne!(&bob_personal["tenant"]["id"], alice_tenant_id);
+}
+
+#[tokio::test]
+async fn member_changes_use_the_callers_role_after_waiting_for_the_lock() {
+    let app = TestApp::new().await;
+    // With a verified email, the profile backfill would already wait for Bob's row, before his role
+    // is read, and the test would pass without the check that it is about.
+    let bob = TestUser::new("bob", "bob@example.com").with_email_verified(false);
+
+    for (concurrent_change, path, payload) in [
+        (
+            "DELETE FROM app.tenant_memberships WHERE tenant_id = $1 AND user_id = 'bob'",
+            "/tenant.v1.TenantService/UpdateMemberRole",
+            json!({"userId": "alice", "role": "TENANT_ROLE_MEMBER"}),
+        ),
+        (
+            "UPDATE app.tenant_memberships SET role = 'member' WHERE tenant_id = $1 AND user_id = 'bob'",
+            "/tenant.v1.TenantService/RemoveMember",
+            json!({"userId": "alice"}),
+        ),
+    ] {
+        let org = db::create_organization_tenant(&app.admin, "Org", "first@example.com", None)
+            .await
+            .unwrap();
+        for owner in ["alice", "bob", "carol"] {
+            sqlx::query(
+                "INSERT INTO app.tenant_memberships (tenant_id, user_id, role) VALUES ($1, $2, 'owner')",
+            )
+            .bind(org.id)
+            .bind(owner)
+            .execute(&app.admin)
+            .await
+            .unwrap();
+        }
+        let mut payload = payload;
+        payload["tenantId"] = json!(org.id.to_string());
+
+        // Bob is still an owner when his request starts, and no longer when it gets the row locks.
+        let mut tx = app.admin.begin().await.unwrap();
+        sqlx::query(concurrent_change)
+            .bind(org.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let commit_once_bob_waits = async {
+            for _ in 0..500 {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                )
+                .fetch_one(&app.admin)
+                .await
+                .unwrap();
+                if waiting {
+                    tx.commit().await.unwrap();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("{path} did not wait for the concurrent change");
+        };
+        let ((status, err), ()) = tokio::join!(app.call(path, &bob, payload), commit_once_bob_waits);
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {err}");
+        assert_eq!(err["code"], "permission_denied");
+
+        let alice_role: String = sqlx::query_scalar(
+            "SELECT role FROM app.tenant_memberships WHERE tenant_id = $1 AND user_id = 'alice'",
+        )
+        .bind(org.id)
+        .fetch_one(&app.admin)
+        .await
+        .unwrap();
+        assert_eq!(alice_role, "owner");
+    }
 }

@@ -2,6 +2,8 @@ use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
 
 use crate::auth::AuthenticatedUser;
 use crate::connect::{ConnectCodec, ConnectError};
@@ -23,6 +25,45 @@ fn require_tenant_admin(role: &str) -> Result<(), ConnectError> {
             "only tenant owners and admins can manage members",
         ))
     }
+}
+
+/// Locks the caller, `target_user_id` and every owner of the tenant, and returns the caller's role
+/// together with the locked rows. Decide on these values, not on the role that was resolved before
+/// the transaction: another request may have demoted or removed the caller in the meantime.
+async fn lock_members_for_change(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    caller_user_id: &str,
+    target_user_id: &str,
+) -> Result<(String, Vec<MemberRecord>), ConnectError> {
+    let locked = sqlx::query_as::<_, MemberRecord>(
+        r#"
+        SELECT user_id, email, display_name, role, created_at
+        FROM app.tenant_memberships
+        WHERE tenant_id = $1
+          AND (role = 'owner' OR user_id IN ($2, $3))
+        ORDER BY user_id ASC
+        FOR UPDATE
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(caller_user_id)
+    .bind(target_user_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let caller_role = locked
+        .iter()
+        .find(|m| m.user_id == caller_user_id)
+        .map(|m| m.role.clone())
+        .ok_or_else(|| {
+            ConnectError::permission_denied(
+                "caller is not authorized to access the requested tenant",
+            )
+        })?;
+    require_tenant_admin(&caller_role)?;
+
+    Ok((caller_role, locked))
 }
 
 pub async fn ensure_personal_tenant(
@@ -181,6 +222,15 @@ pub async fn invite_member(
         db::resolve_and_authorize_tenant(&state.pool, &claims, &req.tenant_id, false).await?;
     require_tenant_admin(&tenant.role)?;
 
+    // `app.ensure_personal_tenant` and `app.resolve_user_tenant` take any personal tenant that the
+    // user belongs to for the user's own, so an invited user would work in the inviter's workspace.
+    if tenant.is_personal {
+        return Err(
+            ConnectError::permission_denied("personal tenants cannot have other members")
+                .with_reason("personal_tenant"),
+        );
+    }
+
     if tenant.role != "owner" && role == "owner" {
         return Err(
             ConnectError::permission_denied("only owners can invite owners")
@@ -321,26 +371,14 @@ pub async fn update_member_role(
 
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
-    let locked = sqlx::query_as::<_, MemberRecord>(
-        r#"
-        SELECT user_id, email, display_name, role, created_at
-        FROM app.tenant_memberships
-        WHERE tenant_id = $1
-          AND (role = 'owner' OR user_id = $2)
-        ORDER BY user_id ASC
-        FOR UPDATE
-        "#,
-    )
-    .bind(tenant.id)
-    .bind(target_user_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let (caller_role, locked) =
+        lock_members_for_change(&mut tx, tenant.id, &claims.sub, target_user_id).await?;
 
     let Some(target) = locked.iter().find(|m| m.user_id == target_user_id) else {
         return Err(ConnectError::not_found("member not found"));
     };
 
-    if tenant.role != "owner" && (target.role == "owner" || new_role == "owner") {
+    if caller_role != "owner" && (target.role == "owner" || new_role == "owner") {
         return Err(
             ConnectError::permission_denied("only owners can change owner roles")
                 .with_reason("owner_role_requires_owner"),
@@ -397,26 +435,14 @@ pub async fn remove_member(
 
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
-    let locked = sqlx::query_as::<_, MemberRecord>(
-        r#"
-        SELECT user_id, email, display_name, role, created_at
-        FROM app.tenant_memberships
-        WHERE tenant_id = $1
-          AND (role = 'owner' OR user_id = $2)
-        ORDER BY user_id ASC
-        FOR UPDATE
-        "#,
-    )
-    .bind(tenant.id)
-    .bind(target_user_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let (caller_role, locked) =
+        lock_members_for_change(&mut tx, tenant.id, &claims.sub, target_user_id).await?;
 
     let Some(target) = locked.iter().find(|m| m.user_id == target_user_id) else {
         return Err(ConnectError::not_found("member not found"));
     };
 
-    if tenant.role != "owner" && target.role == "owner" {
+    if caller_role != "owner" && target.role == "owner" {
         return Err(
             ConnectError::permission_denied("only owners can remove owners")
                 .with_reason("owner_role_requires_owner"),

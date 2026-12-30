@@ -176,7 +176,9 @@ service TenantService {
   rpc GetActiveTenant(GetActiveTenantRequest) returns (GetActiveTenantResponse);
   // ListMembers returns current members and pending invitations for a tenant.
   rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
-  // InviteMember creates a pending email invitation for a tenant.
+  // InviteMember creates a pending email invitation for an organization tenant.
+  // Personal tenants cannot have other members, so inviting to one is refused
+  // with permission_denied and the ErrorReason "personal_tenant".
   rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse);
   // RevokeInvitation deletes a pending email invitation for a tenant.
   rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse);
