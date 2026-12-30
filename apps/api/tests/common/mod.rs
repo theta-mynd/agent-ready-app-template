@@ -1,3 +1,6 @@
+// Every test file compiles its own copy of this module and rarely uses all of it.
+#![allow(dead_code)]
+
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -17,7 +20,7 @@ use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use prost::Message;
 use serde_json::Value;
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use tower::ServiceExt;
 use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
@@ -31,7 +34,6 @@ use agent_ready_app_api::connect::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO};
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::{build_router, db, AppState};
 
-#[allow(dead_code)]
 pub const TEST_JWT_SECRET: &str = "integration-test-internal-api-jwt-secret-32-bytes-minimum";
 
 const MIGRATOR_CONNECT_HINT: &str = concat!(
@@ -95,7 +97,6 @@ fn listen() {
 
 /// Runs `work` and returns its output together with everything logged on the current thread at
 /// every level.
-#[allow(dead_code)]
 pub async fn logged<F: Future>(work: F) -> (F::Output, String) {
     listen();
     LOG.with(|cell| {
@@ -119,7 +120,6 @@ pub struct TestUser {
     pub tenant_id: Option<String>,
 }
 
-#[allow(dead_code)]
 impl TestUser {
     pub fn new(id: impl Into<String>, email: impl Into<String>) -> Self {
         Self {
@@ -152,7 +152,6 @@ pub struct TestApp {
     _slot_conn: PgConnection,
 }
 
-#[allow(dead_code)]
 impl TestApp {
     /// Provisions an isolated, freshly migrated database cloned from a cached template database
     /// using `CREATE DATABASE ... STRATEGY FILE_COPY`.
@@ -191,7 +190,7 @@ impl TestApp {
         .await;
 
         let drop_sql = format!(r#"DROP DATABASE IF EXISTS "{test_db}" WITH (FORCE)"#);
-        sqlx::query(&drop_sql)
+        sqlx::query(AssertSqlSafe(drop_sql))
             .execute(&mut setup_conn)
             .await
             .unwrap_or_else(|err| panic!("failed to drop old test database {test_db}: {err}"));
@@ -209,7 +208,7 @@ impl TestApp {
             }
             if trimmed.contains("ON DATABASE") || trimmed.contains("IN DATABASE") {
                 let rewritten = replace_database_identifier(trimmed, &test_db);
-                sqlx::query(&rewritten)
+                sqlx::query(AssertSqlSafe(rewritten.as_str()))
                     .execute(&mut setup_conn)
                     .await
                     .unwrap_or_else(|err| {
@@ -429,32 +428,39 @@ async fn ensure_template_db(
         .expect("acquire exclusive template lock");
 
     if !database_exists(conn, template_db).await {
-        let create_sql = format!(r#"CREATE DATABASE "{template_db}""#);
-        sqlx::query(&create_sql)
-            .execute(&mut *conn)
-            .await
-            .unwrap_or_else(|err| {
-                panic!("failed to create template database {template_db}: {err}")
-            });
+        // Build under another name and rename at the end, so that an interrupted run or a failed
+        // migration never leaves a half-made database that later runs would copy.
+        let building_db = format!("{template_db}_building");
+        for sql in [
+            format!(r#"DROP DATABASE IF EXISTS "{building_db}" WITH (FORCE)"#),
+            format!(r#"CREATE DATABASE "{building_db}""#),
+        ] {
+            sqlx::query(AssertSqlSafe(sql))
+                .execute(&mut *conn)
+                .await
+                .unwrap_or_else(|err| {
+                    panic!("failed to create template database {building_db}: {err}")
+                });
+        }
 
-        let tpl_url = replace_database_in_url(base_migrator_url, template_db);
+        let tpl_url = replace_database_in_url(base_migrator_url, &building_db);
         let tpl_pool = PgPoolOptions::new()
             .max_connections(2)
             .acquire_timeout(Duration::from_secs(10))
             .connect(&tpl_url)
             .await
-            .unwrap_or_else(|err| panic!("connect to template database {template_db}: {err}"));
+            .unwrap_or_else(|err| panic!("connect to template database {building_db}: {err}"));
 
-        let rewritten_init = replace_database_identifier(init_sql, template_db);
-        sqlx::raw_sql(&rewritten_init)
+        let rewritten_init = replace_database_identifier(init_sql, &building_db);
+        sqlx::raw_sql(AssertSqlSafe(rewritten_init))
             .execute(&tpl_pool)
             .await
             .unwrap_or_else(|err| {
-                panic!("failed to initialize template database {template_db}: {err}")
+                panic!("failed to initialize template database {building_db}: {err}")
             });
 
         db::run_migrations(&tpl_pool).await.unwrap_or_else(|err| {
-            panic!("failed to run migrations on template database {template_db}: {err}")
+            panic!("failed to run migrations on template database {building_db}: {err}")
         });
 
         tpl_pool.close().await;
@@ -467,10 +473,18 @@ async fn ensure_template_db(
               AND pid <> pg_backend_pid()
             "#,
         )
-        .bind(template_db)
+        .bind(&building_db)
         .execute(&mut *conn)
         .await
         .expect("terminate leftover connections on template database");
+
+        let rename_sql = format!(r#"ALTER DATABASE "{building_db}" RENAME TO "{template_db}""#);
+        sqlx::query(AssertSqlSafe(rename_sql))
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|err| {
+                panic!("failed to publish template database {template_db}: {err}")
+            });
     }
 
     sqlx::query("SELECT pg_advisory_unlock($1)")
@@ -488,7 +502,10 @@ async fn ensure_template_db(
 
 async fn create_database_with_retry(conn: &mut PgConnection, create_sql: &str) {
     for attempt in 1..=FILE_COPY_RETRIES {
-        match sqlx::query(create_sql).execute(&mut *conn).await {
+        match sqlx::query(AssertSqlSafe(create_sql))
+            .execute(&mut *conn)
+            .await
+        {
             Ok(_) => return,
             Err(err) if is_object_in_use(&err) && attempt < FILE_COPY_RETRIES => {
                 tokio::time::sleep(Duration::from_millis(50 * attempt as u64)).await;
@@ -504,30 +521,15 @@ fn is_object_in_use(err: &sqlx::Error) -> bool {
         .is_some_and(|code| code == "55006")
 }
 
+/// Identifies the schema by `01-init.sql` and the migrations compiled into this test binary. The
+/// files on disk can be newer than the binary, and would then name a template they are not in.
 fn compute_schema_hash(init_sql: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
-    "01-init.sql".hash(&mut hasher);
     init_sql.hash(&mut hasher);
-
-    let migrations_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    let mut files: Vec<PathBuf> = fs::read_dir(&migrations_dir)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", migrations_dir.display()))
-        .map(|entry| entry.expect("read migration directory entry").path())
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("sql"))
-        .collect();
-    files.sort();
-
-    for path in files {
-        let name = path
-            .file_name()
-            .expect("migration file name")
-            .to_string_lossy();
-        name.hash(&mut hasher);
-        let bytes = fs::read(&path)
-            .unwrap_or_else(|err| panic!("failed to read migration {}: {err}", path.display()));
-        bytes.hash(&mut hasher);
+    for migration in db::MIGRATOR.iter() {
+        migration.version.hash(&mut hasher);
+        migration.checksum.hash(&mut hasher);
     }
-
     hasher.finish()
 }
 

@@ -3,6 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `sqlx::migrate!` only watches the files it already embeds: rebuild when one is added or removed.
+    println!("cargo:rerun-if-changed=migrations");
+
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let proto_root = env::var("PROTO_DIR")
         .map(PathBuf::from)

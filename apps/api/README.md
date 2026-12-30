@@ -97,7 +97,9 @@ cargo test
 # `docker compose` does not read apps/api/.env: pass it the port in the shell or in the root .env.
 #   POSTGRES_PORT=55432 docker compose --profile standard up -d --wait postgres
 #   POSTGRES_PORT=55432 cargo test
-# (TEST_MIGRATOR_DATABASE_URL / TEST_APP_DATABASE_URL / TEST_AUTH_DATABASE_URL override the full URLs.)
+# (TEST_MIGRATOR_DATABASE_URL / TEST_APP_DATABASE_URL / TEST_AUTH_DATABASE_URL override the full URLs.
+# The tests create and drop `test_*` databases there, so the migrator role must be allowed to create
+# databases and roles.)
 
 # Formatting & lint checks
 cargo fmt --check
@@ -111,6 +113,8 @@ Integration tests use `common::TestApp::new().await`, which gives every parallel
 - `app.call(path, &user, json)` / `app.call_proto(path, &user, &req)` send signed requests through the real Axum router.
 - `app.admin` connects as `migrator` to arrange or inspect rows directly; `app.pool` connects as `app_user` (`NOBYPASSRLS`) and can be closed to simulate a database outage.
 - `common::logged(work).await` captures tracing events emitted on the current thread at every level without cross-test subscriber interference.
+
+The `test_*` databases stay on the server (about 8 MB each) so that the next run can reuse the template, and every schema change adds a new template. `docker compose --profile standard down -v` removes them together with the local `app` data.
 
 The local `compose.yaml` PostgreSQL container enables `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500` for fast parallel database copies (local development/test only — never use these flags in production).
 
