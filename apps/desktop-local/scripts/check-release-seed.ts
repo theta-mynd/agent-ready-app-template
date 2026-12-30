@@ -16,9 +16,10 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const appDir = resolve(import.meta.dir, '..');
+const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tauriDir = join(appDir, 'src-tauri');
 const confPath = join(tauriDir, 'tauri.conf.json');
 const devSeedPath = join(tauriDir, 'src', 'dev_seed.rs');
@@ -26,6 +27,7 @@ const devSeedPath = join(tauriDir, 'src', 'dev_seed.rs');
 interface CargoMetadata {
 	packages: Array<{
 		name: string;
+		default_run?: string | null;
 		targets: Array<{ name: string; kind: string[] }>;
 	}>;
 }
@@ -40,6 +42,34 @@ function readDevSeedConstants(): { email: string; password: string } {
 	return { email: emailMatch[1], password: passwordMatch[1] };
 }
 
+/**
+ * Parses `cargo metadata --no-deps --format-version 1` output and resolves the main binary target
+ * name, preferring `default_run`, then a binary matching `pkg.name`, then the first `bin` target.
+ */
+export function parseCargoBinaryName(metadataJson: string): string {
+	let metadata: CargoMetadata;
+	try {
+		metadata = JSON.parse(metadataJson) as CargoMetadata;
+	} catch (error) {
+		throw new Error(
+			`Failed to parse cargo metadata JSON: ${error instanceof Error ? error.message : String(error)}`
+		);
+	}
+	const pkg = metadata.packages?.[0];
+	if (!pkg) {
+		throw new Error('cargo metadata returned no packages for apps/desktop-local/src-tauri.');
+	}
+	const bins = pkg.targets?.filter((t) => Array.isArray(t.kind) && t.kind.includes('bin')) ?? [];
+	const binTarget =
+		(pkg.default_run ? bins.find((t) => t.name === pkg.default_run) : undefined) ??
+		bins.find((t) => t.name === pkg.name) ??
+		bins[0];
+	if (!binTarget?.name) {
+		throw new Error('Could not resolve binary target name from cargo metadata.');
+	}
+	return binTarget.name;
+}
+
 function resolveBinaryName(): string {
 	const res = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {
 		cwd: tauriDir,
@@ -48,13 +78,7 @@ function resolveBinaryName(): string {
 	if (res.error || res.status !== 0) {
 		throw new Error(`cargo metadata failed: ${res.stderr || res.error?.message}`);
 	}
-	const metadata = JSON.parse(res.stdout) as CargoMetadata;
-	const pkg = metadata.packages[0];
-	const binTarget = pkg?.targets.find((t) => t.kind.includes('bin'));
-	if (!binTarget?.name) {
-		throw new Error('Could not resolve binary target name from cargo metadata.');
-	}
-	return binTarget.name;
+	return parseCargoBinaryName(res.stdout);
 }
 
 function binaryPath(targetDir: string, profile: 'debug' | 'release', binName: string): string {
@@ -199,4 +223,6 @@ function main(): number {
 	}
 }
 
-process.exit(main());
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+	process.exit(main());
+}
