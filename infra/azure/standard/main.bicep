@@ -146,6 +146,9 @@ param auth authConfigType = {
   googleClientId: ''
 }
 
+@description('Automatically create a personal tenant workspace on first sign-in in apps/api (default true; set false for organization-only B2B deployments).')
+param autoCreatePersonalTenant bool = true
+
 @description('Replica scaling bounds for web and api Container Apps.')
 param scale containerScaleType = {
   webMinReplicas: 0
@@ -730,6 +733,10 @@ module apiApp 'br/public:avm/res/app/container-app:0.23.1' = {
             {
               name: 'RUST_LOG'
               value: 'info'
+            }
+            {
+              name: 'AUTO_CREATE_PERSONAL_TENANT'
+              value: autoCreatePersonalTenant ? 'true' : 'false'
             }
             {
               name: 'PGSSLROOTCERT'

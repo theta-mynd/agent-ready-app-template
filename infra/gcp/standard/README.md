@@ -87,6 +87,19 @@ Once the API container image is pushed to Artifact Registry and deployed to the 
 gcloud run jobs execute "$(terraform output -raw migrate_job_name)" --region=asia-northeast1 --wait
 ```
 
+### 5. Optional: Organization Tenants (`auto_create_personal_tenant`)
+
+By default (`auto_create_personal_tenant = true`), each user without a tenant gets a personal tenant workspace on first sign-in. For organization-only B2B SaaS, set `auto_create_personal_tenant = false` in `terraform.tfvars` (users without a tenant see `/no-tenant` until invited) and provision organization tenants via the `migrate` Cloud Run Job:
+
+```bash
+gcloud run jobs execute "$(terraform output -raw migrate_job_name)" \
+  --region=asia-northeast1 \
+  --args="--create-tenant,Acme Corp,--owner,alice@example.com" \
+  --wait
+```
+
+`gcloud` splits `--args` at commas. For a name that contains one, choose another delimiter: `--args="^|^--create-tenant|Acme, Inc.|--owner|alice@example.com"`.
+
 ## Keyless CI/CD (GitHub Actions + WIF)
 
 Set `github_repository = "<owner>/<repo>"` in `terraform.tfvars`, run `terraform apply`, and read:

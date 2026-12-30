@@ -22,7 +22,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini-4"
-  at: "2026-11-29T11:22:00+09:00"
+  at: "2026-12-30T19:35:00+09:00"
 stale_after: "2027-05-28T00:00:00Z"
 sources:
   - id: cloud-run-direct-vpc
@@ -207,13 +207,15 @@ Because Cloud Run IAM consumes the `Authorization: Bearer` header for the Google
 
 - **Short-lived signed JWT (`x-app-user-token`):** After validating the incoming Better Auth session cookie against `auth.session`, the SvelteKit BFF mints a short-lived (e.g., 60-second TTL) **HMAC-SHA256** JWT signed with `INTERNAL_API_JWT_SECRET` (shared via Secret Manager between `app` and `api`). Claims include:
   - `sub`: authenticated Better Auth `user.id`
-  - `email`: verified email address
+  - `email`: user email address
+  - `email_verified`: fail-closed boolean (defaults to `false` when omitted)
   - `tid` (optional): requested active `tenant_id` (UUID)
   - `iat` / `exp`: issued-at and short expiration timestamps
 - **Middleware verification in Rust (`apps/api`):**
   1. Verifies the HMAC-SHA256 signature and `exp` window; rejects missing, tampered, or expired tokens with `Unauthenticated`.
-  2. Resolves the effective tenant against PostgreSQL `app.tenant_memberships (user_id, tenant_id, role)` via a tightly scoped `SECURITY DEFINER` membership lookup helper (so the caller cannot spoof an arbitrary `tid` belonging to another tenant); rejects non-members with `PermissionDenied`.
-- **Personal tenant auto-bootstrap:** When a newly signed-in user has no existing tenant membership (or invokes `TenantService.EnsurePersonalTenant`), `apps/api` atomically creates a personal tenant row in `app.tenants` and links the user with `role = 'owner'` in `app.tenant_memberships`.
+  2. Accepts pending email invitations (`app.accept_pending_invitations`) when `email_verified` is `true`, then resolves the effective tenant against PostgreSQL `app.tenant_memberships (user_id, tenant_id, role)` via a tightly scoped `SECURITY DEFINER` membership lookup helper (so the caller cannot spoof an arbitrary `tid` belonging to another tenant); rejects non-members with `PermissionDenied`.
+- **Personal vs. organization tenants (`AUTO_CREATE_PERSONAL_TENANT`):** By default (`AUTO_CREATE_PERSONAL_TENANT=true`), a newly signed-in user with no membership receives an auto-bootstrapped personal tenant (`is_personal = true`, `role = 'owner'`). Setting `AUTO_CREATE_PERSONAL_TENANT=false` (`auto_create_personal_tenant` in Terraform, `autoCreatePersonalTenant` in AWS CDK and Azure Bicep) disables personal tenant creation and directs users without a membership to `/no-tenant` until invited. Operators provision organization tenants (`is_personal = false`) with a pending `owner` invitation via `apps/api --create-tenant "<name>" --owner <email> [--slug <slug>]` (run with the `migrator` role).
+- **Member management, invitations & stale-tab safety:** `TenantService` exposes `ListMembers`, `InviteMember`, `RevokeInvitation`, `UpdateMemberRole`, and `RemoveMember` (restricted to `owner`/`admin`; owner-role operations require `owner`). Personal tenants stay strictly single-member (`InviteMember` rejects them with `permission_denied` / `personal_tenant`). `UpdateMemberRole` and `RemoveMember` re-read the caller's role under `FOR UPDATE` row locks so concurrent removals never leave a tenant without an owner (`aborted` / `last_owner`). In `apps/web`, the app-shell sidebar provides a global tenant switcher (shown when `tenants.length > 1`), mutation forms include the displayed `tenantId` and refuse stale-tab submissions (`409`), and non-allowlisted verified users gain access only through an **organization** tenant membership or invitation (never a personal tenant), so removing them from `ALLOWED_EMAILS` does not leave personal-only access open.
 
 ### Layer 4: PostgreSQL Schema, Role & Row-Level Security (RLS) Isolation
 
@@ -227,7 +229,7 @@ The single Cloud SQL PostgreSQL database is partitioned into two strictly isolat
 
 - **Dedicated `auth` schema (`auth_user`):** Isolates Better Auth tables (`user`, `session`, `account`, `verification`) from domain data. DB-backed sessions paired with HttpOnly cookies resolve the Light-mode stateless revocation trade-off by allowing immediate per-device logout and session invalidation.[^better-auth-postgres]
 - **Tenant-scoped `app` schema (`app_user` + `FORCE ROW LEVEL SECURITY`):**
-  - Every tenant-scoped table (e.g., `app.todos`, `app.tenants`, `app.tenant_memberships`) enables both `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` and `ALTER TABLE ... FORCE ROW LEVEL SECURITY`.[^postgres-rls]
+  - Every tenant-scoped table (e.g., `app.todos`, `app.tenants`, `app.tenant_memberships`, `app.tenant_invitations`) enables both `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` and `ALTER TABLE ... FORCE ROW LEVEL SECURITY`.[^postgres-rls]
   - Policies enforce tenant isolation using a fail-closed expression:
     ```sql
     USING (tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)

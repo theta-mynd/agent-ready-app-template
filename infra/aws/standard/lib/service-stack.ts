@@ -383,6 +383,7 @@ export class ServiceStack extends Stack {
       environment: {
         PORT: String(API_PORT),
         RUST_LOG: 'info',
+        AUTO_CREATE_PERSONAL_TENANT: String(config.autoCreatePersonalTenant),
       },
       secrets: {
         DATABASE_URL: secretField(data.appUserSecret, 'url'),

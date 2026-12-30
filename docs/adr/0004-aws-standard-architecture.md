@@ -27,7 +27,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "claude-code/claude-opus-5-6"
-  at: "2026-12-30T12:12:00+09:00"
+  at: "2026-12-30T19:35:00+09:00"
 verified:
   - by: "human:theta"
     at: "2026-11-29T20:41:00+09:00"
@@ -210,7 +210,7 @@ Browser / Tauri
 
 ### Layer 3: Signed User Assertion & Tenant Membership Verification
 
-Identical to [ADR-0002](./0002-standard-architecture.md): `apps/web` mints a 60-second HMAC-SHA256 JWT (`x-app-user-token` with `sub`, `email`, optional `tid`) using `INTERNAL_API_JWT_SECRET` from Secrets Manager. `apps/api` verifies the signature/expiry and validates tenant membership against `app.tenant_memberships` before binding the tenant context.
+Identical to [ADR-0002](./0002-standard-architecture.md): `apps/web` mints a 60-second HMAC-SHA256 JWT (`x-app-user-token` with `sub`, `email`, fail-closed `email_verified`, optional `tid`) using `INTERNAL_API_JWT_SECRET` from Secrets Manager. `apps/api` verifies the signature/expiry, accepts pending email invitations when `email_verified` is `true`, and validates tenant membership against `app.tenant_memberships` before binding the tenant context. Organization tenants (`--create-tenant` via the `api-migrate` task), member/invitation management RPCs, and the `autoCreatePersonalTenant` CDK setting (`AUTO_CREATE_PERSONAL_TENANT`, default `true`) follow [ADR-0002](./0002-standard-architecture.md).
 
 ### Layer 4: PostgreSQL Schema, Role & Row-Level Security (RLS) Isolation
 

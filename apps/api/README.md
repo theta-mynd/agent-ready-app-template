@@ -12,6 +12,11 @@ Implements **Connect RPC** (`application/json` and `application/proto`) over **A
 | `POST /tenant.v1.TenantService/EnsurePersonalTenant` | `x-app-user-token` | Idempotently provisions and returns the caller's personal tenant |
 | `POST /tenant.v1.TenantService/ListTenants` | `x-app-user-token` | Lists tenants the caller belongs to |
 | `POST /tenant.v1.TenantService/GetActiveTenant` | `x-app-user-token` | Resolves and validates the caller's active tenant |
+| `POST /tenant.v1.TenantService/ListMembers` | `x-app-user-token` | Lists current members and pending email invitations for a tenant (`owner`/`admin` only) |
+| `POST /tenant.v1.TenantService/InviteMember` | `x-app-user-token` | Creates a pending email invitation for an organization tenant (`owner`/`admin` only; rejects personal tenants with `personal_tenant`, owner invites require `owner`) |
+| `POST /tenant.v1.TenantService/RevokeInvitation` | `x-app-user-token` | Revokes a pending invitation (`owner`/`admin` only; owner invitations require `owner`) |
+| `POST /tenant.v1.TenantService/UpdateMemberRole` | `x-app-user-token` | Changes a member's role (`owner`/`admin` only; owner changes require `owner`, protects last owner with `last_owner`) |
+| `POST /tenant.v1.TenantService/RemoveMember` | `x-app-user-token` | Removes a member (`owner`/`admin` only; owner removals require `owner`, protects last owner with `last_owner`) |
 | `POST /todo.v1.TodoService/ListTodos` | `x-app-user-token` | Lists tasks in the caller's authorized tenant (newest-first) |
 | `POST /todo.v1.TodoService/CreateTodo` | `x-app-user-token` | Creates a new task in the caller's authorized tenant |
 | `POST /todo.v1.TodoService/UpdateTodo` | `x-app-user-token` | Updates a task title within the caller's authorized tenant |
@@ -22,13 +27,13 @@ Protobuf definitions live in [`../../proto/`](../../proto/) and are compiled by 
 
 ## Security & Tenant RLS Model
 
-1. **Signed User Assertion (`x-app-user-token`):** Every RPC endpoint validates a short-lived HS256 JWT (`iss = "agent-ready-app-bff"`, `aud = "agent-ready-app-api"`, non-empty `sub`, 10s `exp` leeway) signed with `INTERNAL_API_JWT_SECRET`.
-2. **Membership Verification (`SECURITY DEFINER` helpers):** Tenant lookup and personal tenant provisioning run via `app.resolve_user_tenant`, `app.list_user_tenants`, and `app.ensure_personal_tenant`. Requesting an unauthorized `tenant_id` fails with Connect `permission_denied` (`403`).
-3. **Transaction-Local RLS Binding (`app_user`, `NOBYPASSRLS`):** Every `TodoService` query runs inside a `sqlx` transaction after executing:
+1. **Signed User Assertion (`x-app-user-token`):** Every RPC endpoint validates a short-lived HS256 JWT (`iss = "agent-ready-app-bff"`, `aud = "agent-ready-app-api"`, non-empty `sub`, fail-closed `email_verified` boolean defaulting to `false`, 10s `exp` leeway) signed with `INTERNAL_API_JWT_SECRET`.
+2. **Membership Verification & Pending Invitations (`SECURITY DEFINER` helpers):** Tenant lookup, personal tenant provisioning, and verified invitation acceptance run via `app.resolve_user_tenant`, `app.list_user_tenants`, `app.ensure_personal_tenant`, and `app.accept_pending_invitations` (invoked only when `email_verified = true`). Requesting an unauthorized `tenant_id` fails with Connect `permission_denied` (`403`). Set `AUTO_CREATE_PERSONAL_TENANT=false` (default `true`) for organization-only B2B deployments where users without a membership receive `not_found` (`no_tenant`) and `EnsurePersonalTenant` fails with `permission_denied` (`personal_tenant_disabled`).
+3. **Transaction-Local RLS Binding (`app_user`, `NOBYPASSRLS`):** Every `TodoService` and member-management query runs inside a `sqlx` transaction after executing:
    ```sql
    SELECT set_config('app.current_tenant_id', $1, true);
    ```
-   All tenant tables (`app.tenants`, `app.tenant_memberships`, `app.todos`) enforce both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` with fail-closed policies bound to `nullif(current_setting('app.current_tenant_id', true), '')::uuid`.
+   Every tenant-scoped table (for example `app.tenants`, `app.tenant_memberships`, `app.tenant_invitations`, and `app.todos`) enforces both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` with fail-closed policies bound to `nullif(current_setting('app.current_tenant_id', true), '')::uuid`. `UpdateMemberRole` and `RemoveMember` re-read the caller's role under `FOR UPDATE` row locks so concurrent removals or demotions always preserve at least one `owner` (`aborted` / `last_owner`).
 
 ## Errors
 
@@ -75,6 +80,19 @@ cd apps/api
 DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app" \
   cargo run -- --migrate-only
 ```
+
+### 2b. Provision an Organization Tenant (`--create-tenant`)
+
+Create a non-personal organization tenant (`is_personal = false`) with a pending `owner` invitation for the first owner's email address (also uses the schema-owner `migrator` role and does **not** require `INTERNAL_API_JWT_SECRET`):
+
+```bash
+cd apps/api
+DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app" \
+  cargo run -- --create-tenant "Acme Corp" --owner alice@example.com
+# Optional custom slug: --slug acme-corp
+```
+
+The invitation converts into an `owner` membership automatically on the user's first verified sign-in.
 
 ### 3. Run the API Server (`app_user`, `NOBYPASSRLS`)
 
@@ -199,4 +217,4 @@ Build from the **repository root** so `proto/` and `apps/api/` are both availabl
 docker build -f apps/api/Dockerfile -t agent-ready-app-api .
 ```
 
-The resulting `gcr.io/distroless/cc-debian12:nonroot` image serves HTTP on `PORT=8080` by default and accepts `--migrate-only` as a container argument for Cloud Run Jobs.
+The resulting `gcr.io/distroless/cc-debian12:nonroot` image serves HTTP on `PORT=8080` by default and accepts `--migrate-only` and `--create-tenant "<name>" --owner <email> [--slug <slug>]` as container arguments for one-off jobs.

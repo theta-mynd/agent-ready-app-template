@@ -93,6 +93,11 @@ export interface EnvConfig {
   readonly authAccessMode: AuthAccessMode;
   readonly allowedEmails: string;
   readonly allowedDomains: string;
+  /**
+   * Controls `AUTO_CREATE_PERSONAL_TENANT` on `apps/api` (default: `true`).
+   * Set `false` for organization-only B2B deployments where tenants are provisioned via `--create-tenant`.
+   */
+  readonly autoCreatePersonalTenant: boolean;
   /** Monthly AWS Budgets limit in USD (`100` dev / `350` prod). */
   readonly budgetAmountUsd: number;
   /** Optional email address receiving AWS Budgets alerts at 50% / 75% / 100%. */
@@ -164,6 +169,7 @@ export const configs: Record<EnvConfig['envName'], EnvConfig> = {
     authAccessMode: 'allowlist',
     allowedEmails: '',
     allowedDomains: '',
+    autoCreatePersonalTenant: true,
     budgetAmountUsd: 100,
     logRetention: RetentionDays.ONE_MONTH,
     removalPolicy: RemovalPolicy.DESTROY,
@@ -187,6 +193,7 @@ export const configs: Record<EnvConfig['envName'], EnvConfig> = {
     authAccessMode: 'allowlist',
     allowedEmails: '',
     allowedDomains: '',
+    autoCreatePersonalTenant: true,
     budgetAmountUsd: 350,
     logRetention: RetentionDays.ONE_YEAR,
     removalPolicy: RemovalPolicy.RETAIN,
@@ -268,6 +275,11 @@ export function resolveConfig(context: (key: string) => unknown): EnvConfig {
   }
   const allowedEmails = (context('allowedEmails') as string | undefined) ?? base.allowedEmails;
   const allowedDomains = (context('allowedDomains') as string | undefined) ?? base.allowedDomains;
+  const autoCreatePersonalTenant = resolveBooleanContext(
+    context('autoCreatePersonalTenant'),
+    base.autoCreatePersonalTenant,
+    'autoCreatePersonalTenant',
+  );
 
   const maxBodyBytes = resolveWafMaxBodyBytes(context('wafMaxBodyBytes'), base.waf.maxBodyBytes);
   if (flatRatePlanRaw !== 'none' && maxBodyBytes !== undefined && maxBodyBytes > DEFAULT_WAF_MAX_BODY_BYTES) {
@@ -303,6 +315,7 @@ export function resolveConfig(context: (key: string) => unknown): EnvConfig {
     authAccessMode: authAccessModeRaw,
     allowedEmails,
     allowedDomains,
+    autoCreatePersonalTenant,
     budgetAmountUsd,
     budgetNotificationEmail,
     github: { ...base.github, repository, repositoryId, oidcHost },
@@ -323,6 +336,15 @@ export function resolveDomain(context: (key: string) => unknown, base?: DomainCo
     throw new Error(`domainName ${name} must be within hosted zone ${zoneName}`);
   }
   return { name, hostedZoneId, zoneName };
+}
+
+function resolveBooleanContext(raw: unknown, fallback: boolean, name: string): boolean {
+  if (raw === undefined || raw === '') return fallback;
+  if (typeof raw === 'boolean') return raw;
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1') return true;
+  if (normalized === 'false' || normalized === '0') return false;
+  throw new Error(`${name} must be true, false, 1, or 0 (got ${String(raw)})`);
 }
 
 function resolveWafMaxBodyBytes(raw: unknown, fallback?: number): number | undefined {

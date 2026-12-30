@@ -133,11 +133,12 @@ Browser / Tauri
 
 `Authorization: Bearer` ヘッダは Cloud Run のサービス間 IAM 認証（Google OIDC ID Token）に専有されるため、エンドユーザー識別情報は独立した署名ヘッダで伝搬する。
 
-- **短命署名付き JWT（`x-app-user-token`）:** SvelteKit BFF は `auth.session` でセッション検証後、Secret Manager で `app` と `api` に共有した `INTERNAL_API_JWT_SECRET` を用いて短命（例: TTL 60 秒）の **HMAC-SHA256** JWT を署名し、`x-app-user-token` へ付与する。クレームには `sub`（Better Auth の `user.id`）、`email`、任意の `tid`（要求アクティブ `tenant_id`）、`iat` / `exp` を含める。
+- **短命署名付き JWT（`x-app-user-token`）:** SvelteKit BFF は `auth.session` でセッション検証後、Secret Manager で `app` と `api` に共有した `INTERNAL_API_JWT_SECRET` を用いて短命（例: TTL 60 秒）の **HMAC-SHA256** JWT を署名し、`x-app-user-token` へ付与する。クレームには `sub`（Better Auth の `user.id`）、`email`、`email_verified`（未指定時は `false` の fail-closed boolean）、任意の `tid`（要求アクティブ `tenant_id`）、`iat` / `exp` を含める。
 - **Rust API（`apps/api`）ミドルウェア検証:**
   1. HMAC-SHA256 署名と有効期限（`exp`）を検証し、欠落・改ざん・期限切れは `Unauthenticated` で拒否する。
-  2. PostgreSQL の `app.tenant_memberships (user_id, tenant_id, role)` に対して（最小スコープの `SECURITY DEFINER` ヘルパー等を介して）`(user_id, tenant_id)` の所属を実 DB で照合し、未所属テナントの `tid` なりすましを `PermissionDenied` で遮断する。
-- **個人テナントの自動ブートストラップ:** 初回ログイン時など所属テナントがまだ存在しない場合（または `TenantService.EnsurePersonalTenant` 呼び出し時）、`apps/api` が `app.tenants` に個人用テナントを作成し、`app.tenant_memberships` へ `role = 'owner'` を原子的に登録する。
+  2. `email_verified` が `true` の場合に保留中メール招待を受諾（`app.accept_pending_invitations`）したうえで、PostgreSQL の `app.tenant_memberships (user_id, tenant_id, role)` に対して（最小スコープの `SECURITY DEFINER` ヘルパー等を介して）`(user_id, tenant_id)` の所属を実 DB で照合し、未所属テナントの `tid` なりすましを `PermissionDenied` で遮断する。
+- **個人テナントと組織テナント（`AUTO_CREATE_PERSONAL_TENANT`）:** 既定（`AUTO_CREATE_PERSONAL_TENANT=true`）では、初回サインイン等で所属テナントがまだないユーザーに個人用テナント（`is_personal = true`, `role = 'owner'`）を自動作成する。`AUTO_CREATE_PERSONAL_TENANT=false`（Terraform `auto_create_personal_tenant`、AWS CDK / Azure Bicep `autoCreatePersonalTenant`）を設定すると自動作成を無効化し、未所属ユーザーを `/no-tenant` 画面へ誘導する。組織テナント（`is_personal = false`）は運用者が `migrator` ロールで `apps/api --create-tenant "<name>" --owner <email> [--slug <slug>]` を実行し、初回オーナーの保留招待付きで作成する。
+- **メンバー管理・招待・古いタブ誤操作防止:** `TenantService` は `ListMembers`、`InviteMember`、`RevokeInvitation`、`UpdateMemberRole`、`RemoveMember` を提供する（`owner`/`admin` のみ、オーナーロール操作は `owner` のみ）。個人テナントは単一メンバー専用（`InviteMember` は `permission_denied` / `personal_tenant` で拒否）。`UpdateMemberRole` と `RemoveMember` は `FOR UPDATE` 行ロック取得後に呼び出し元ロールを再検証し、最後のオーナー削除・降格を `aborted` / `last_owner` で防ぐ。`apps/web` では複数テナント所属ユーザー向けにアプリシェルへグローバル切替 UI を配置し、更新フォームに表示中 `tenantId` を同梱して別タブ切替後の古い操作を `409` で拒否する。許可リスト外の認証済みユーザーは**組織テナント**への所属／招待がある場合のみサインインを許可する（個人テナントのみでは許可されない）。
 
 ### Layer 4: PostgreSQL スキーマ・ロール分離と Row-Level Security（RLS）
 
@@ -151,7 +152,7 @@ Browser / Tauri
 
 - **専用 `auth` スキーマ（`auth_user`）:** Better Auth テーブル（`user`, `session`, `account`, `verification`）を業務データから完全隔離する。DB セッション＋HttpOnly Cookie により、Light 構成の課題だった端末単位の即時ログアウト・セッション失効を実現する。
 - **テナント分離 `app` スキーマ（`app_user` + `FORCE ROW LEVEL SECURITY`）:**
-  - テナントに紐づくすべてのテーブル（`app.todos`, `app.tenants`, `app.tenant_memberships` 等）に対し、`ENABLE ROW LEVEL SECURITY` と `FORCE ROW LEVEL SECURITY` の両方を有効化する。
+  - テナントに紐づくすべてのテーブル（`app.todos`, `app.tenants`, `app.tenant_memberships`, `app.tenant_invitations` 等）に対し、`ENABLE ROW LEVEL SECURITY` と `FORCE ROW LEVEL SECURITY` の両方を有効化する。
   - RLS ポリシーはフェイルクローズ式で記述する。
     ```sql
     USING (tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)

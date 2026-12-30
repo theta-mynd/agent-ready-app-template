@@ -120,6 +120,16 @@ bun run synth -- -c env=prod -c domainName=app.example.com -c hostedZoneId=Z0000
      1. `db-bootstrap`: idempotently creates PostgreSQL roles (`migrator`, `auth_user`, `app_user`), isolated schemas (`auth`, `app`), and syncs `url` into `db/migrator` & `db/app_user` secrets.
      2. `api-migrate`: runs `apps/api` with `--migrate-only` (`sqlx::migrate!`) to create Better Auth tables (`auth.*`) and tenant RLS tables (`app.*`).
    - Rolls out `app` and `api` ECS Fargate services (`scripts/deploy-service.sh rollout`).
+   - **Organization tenants (`autoCreatePersonalTenant`):** Defaults to `true` (`AUTO_CREATE_PERSONAL_TENANT=true` on the `api` task definition). Set it to `false` in `lib/config.ts` for organization-only B2B deployments where users without a tenant see `/no-tenant` until invited. `-c autoCreatePersonalTenant=false` applies to that one `cdk` command only: `deploy-aws-standard.yml` does not pass it, so its next run would turn personal tenants back on. Create an organization tenant by running the `api-migrate` task definition with command overrides (the `<Prefix>Service` stack outputs `ClusterName`, `ApiMigrateTaskFamily`, `JobSubnetIds`, and `JobSecurityGroupId` hold the values):
+     ```bash
+     aws ecs run-task \
+       --cluster <cluster-name> \
+       --launch-type FARGATE \
+       --task-definition <prefix>-api-migrate \
+       --network-configuration "awsvpcConfiguration={subnets=[<private-subnet-ids>],securityGroups=[<job-sg-id>],assignPublicIp=DISABLED}" \
+       --overrides '{"containerOverrides":[{"name":"api-migrate","command":["--create-tenant","Acme Corp","--owner","alice@example.com"]}]}'
+     ```
+     `run-task` does not wait for the result: check the task's exit code or its log (`/ecs/<prefix>/api-migrate`).
 3. **Post-first-deploy ALB Security Group hardening (recommended):**
    After the CloudFront VPC Origin creates `CloudFront-VPCOrigins-Service-SG` in your VPC, look up its SG ID and set `AWS_STANDARD_CF_ORIGIN_SG_ID` (or `-c cloudFrontOriginSecurityGroupId=sg-...`) so the Internal ALB restricts ingress exclusively to the VPC Origin service security group instead of the regional CloudFront prefix list (`pl-58a04531`).
 

@@ -62,6 +62,11 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.project_id
       }
 
+      env {
+        name  = "AUTO_CREATE_PERSONAL_TENANT"
+        value = tostring(var.auto_create_personal_tenant)
+      }
+
       dynamic "env" {
         for_each = local.api_secret_env_map
 

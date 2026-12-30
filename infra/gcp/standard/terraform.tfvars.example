@@ -19,6 +19,9 @@ auth_access_mode = "allowlist"
 allowed_emails   = ""
 allowed_domains  = ""
 
+# Automatically create a personal tenant workspace on first sign-in (set false for organization-only SaaS)
+auto_create_personal_tenant = true
+
 # Public Cloud Run URL (set to `terraform output -raw app_cloud_run_url` in Step 3)
 app_url = ""
 
