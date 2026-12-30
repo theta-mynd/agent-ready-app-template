@@ -78,7 +78,7 @@ const handleSwitchTenant: SubmitFunction = ({ formData, cancel }) => {
 	switchingTenantId = nextId;
 	return async ({ update }) => {
 		try {
-			await update({ invalidateAll: true });
+			await update({ refreshAll: true, navigate: false, reset: false });
 		} finally {
 			switchingTenantId = null;
 		}

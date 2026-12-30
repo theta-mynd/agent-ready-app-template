@@ -216,10 +216,11 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			const userARow = page.locator('tr', { hasText: E2E_TEST_EMAIL.toLowerCase() });
 			await expect(userARow.getByRole('button', { name: /Remove/ })).toBeDisabled();
 
-			// Personal workspace hides the invite form.
+			// Personal workspace stays on /settings/members and hides the invite form.
 			await switcherA.click();
 			await page.getByRole('menuitem', { name: /Personal/ }).click();
 			await expect(switcherA).not.toContainText(orgName);
+			await expect(page).toHaveURL(/\/settings\/members$/);
 			await expect(page.getByText('Personal workspace', { exact: true })).toBeVisible();
 			await expect(page.locator('#invite-email')).toHaveCount(0);
 		} finally {
