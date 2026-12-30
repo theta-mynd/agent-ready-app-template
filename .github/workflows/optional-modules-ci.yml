@@ -1,0 +1,166 @@
+name: Optional Modules CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "modules/**"
+      - "scripts/modules.ts"
+      - "scripts/add.ts"
+      - "scripts/init.ts"
+      - "scripts/scaffold.ts"
+      - "apps/api/**"
+      - "proto/**"
+      - "buf.yaml"
+      - "buf.gen.yaml"
+      # What the web files of the modules build on.
+      - "apps/web/src/env.ts"
+      - "apps/web/src/lib/server/**"
+      - "apps/web/biome.json"
+      - "apps/web/package.json"
+      - "apps/web/bun.lock"
+      - "docker/postgres/initdb.d/**"
+      - ".bun-version"
+      - ".github/workflows/optional-modules-ci.yml"
+  pull_request:
+    paths:
+      - "modules/**"
+      - "scripts/modules.ts"
+      - "scripts/add.ts"
+      - "scripts/init.ts"
+      - "scripts/scaffold.ts"
+      - "apps/api/**"
+      - "proto/**"
+      - "buf.yaml"
+      - "buf.gen.yaml"
+      # What the web files of the modules build on.
+      - "apps/web/src/env.ts"
+      - "apps/web/src/lib/server/**"
+      - "apps/web/biome.json"
+      - "apps/web/package.json"
+      - "apps/web/bun.lock"
+      - "docker/postgres/initdb.d/**"
+      - ".bun-version"
+      - ".github/workflows/optional-modules-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: optional-modules-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-module:
+    name: Verify Module (${{ matrix.id }} / ${{ matrix.cloud }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: orchestration
+            cloud: gcp
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          # Local CI dummy credentials only — never use in production.
+          POSTGRES_DB: app
+          POSTGRES_USER: migrator
+          POSTGRES_PASSWORD: local-dev-migrator-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U migrator -d app"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install Protobuf Compiler & PostgreSQL Client
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler postgresql-client
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "apps/api -> target"
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-about@0.9.2
+
+      - name: Initialize Temporary Standard Project with Module
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/mod-${{ matrix.id }}"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          tar --exclude='.git' --exclude='target' --exclude='node_modules' --exclude='.svelte-kit' -cf - . | tar -xf - -C "$dest"
+          bun "$dest/scripts/init.ts" \
+            --variant=standard \
+            --cloud=${{ matrix.cloud }} \
+            --name=mod-ci \
+            --with=${{ matrix.id }} \
+            --root="$dest" \
+            --yes
+          echo "PROJECT_DIR=$dest" >> "$GITHUB_ENV"
+
+      - name: Install Web Dependencies & Regenerate Protobuf Stubs
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          (cd apps/web && bun install --frozen-lockfile)
+          PATH="$PWD/apps/web/node_modules/.bin:$PATH" bunx @bufbuild/buf lint
+          PATH="$PWD/apps/web/node_modules/.bin:$PATH" bunx @bufbuild/buf generate
+
+      - name: Initialize PostgreSQL Schemas and Least-Privilege Roles
+        env:
+          PGPASSWORD: local-dev-migrator-password
+        run: |
+          for f in "$PROJECT_DIR"/docker/postgres/initdb.d/*.sql; do
+            [ -f "$f" ] || continue
+            psql -h 127.0.0.1 -p 5432 -U migrator -d app -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Check Rust API Formatting, Clippy, Licenses, Migrations & Tests
+        env:
+          INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
+          # Build where rust-cache looks: the temporary project is outside its workspace.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/apps/api/target
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR/apps/api"
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          tmp="$(mktemp)"
+          trap 'rm -f "$tmp"' EXIT
+          cargo about generate --locked --fail -o "$tmp" about.hbs
+          diff -u THIRD_PARTY_LICENSES.txt "$tmp"
+          DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app" \
+            cargo run -- --migrate-only
+          DATABASE_URL="postgres://app_user:local-dev-app-password@127.0.0.1:5432/app" \
+            MIGRATOR_DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app" \
+            cargo test --all-targets
+
+      - name: Check Web App (Lint, Typecheck & Unit Tests)
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR/apps/web"
+          bun run lint
+          bun run check
+          bun run test:unit

@@ -125,7 +125,7 @@ modules/<id>/
   3. 別の一時 Standard プロジェクトへ後付け **`add <id>`** を実行し、再実行で差分ゼロ（冪等性）になること、アンカー削除時に推測せず手動適用案内を出力することを確認。
   4. 表示された再生成コマンドを実行してから、`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・ローカル代替コンテナに対する結合テスト、ライセンス表記と TypeScript スタブの検査、Web フックを持つモジュールの検証、AWS モジュールの `cdk` lint/check/test を実行。
 
-基盤の PR（`#434`）は、手順 1〜3 をテスト用モジュールで検証します（`Scripts CI` の `bun run test:modules`）。手順 4 を含む実際のモジュールの検証は、最初のモジュール（`#439`）で追加します。
+基盤の PR（`#434`）は、手順 1〜3 をテスト用モジュールで検証します（`Scripts CI` の `bun run test:modules`）。手順 4 を含む実際のモジュールの検証は、`.github/workflows/optional-modules-ci.yml`（`Optional Modules CI`、`#439` で追加）で実行します。
 
 ---
 
@@ -134,7 +134,7 @@ modules/<id>/
 | 順序 | Issue | モジュール ID | ストア / パターン | クラウド範囲 | 最低月額コスト（東京） | ステータス |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **0** | [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) | *(フレームワーク)* | `modules/`・アンカー・`scripts/add.ts`・`--with`・`.arat.json`・検証 CI | 基盤（全 Standard クラウド） | `$0` | 実装済み |
-| **1 (Pilot 1)** | [#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) | `orchestration` | PostgreSQL 18 上の冪等クロスドメイン Saga（`FORCE RLS`、2 テーブル） | クラウド非依存（`gcp` / `aws` / `azure`） | 固定費 `$0`（既存 PG） | 計画済み |
+| **1 (Pilot 1)** | [#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) | `orchestration` | PostgreSQL 18 上の冪等クロスドメイン Saga（`FORCE RLS`、2 テーブル） | クラウド非依存（`gcp` / `aws` / `azure`） | 固定費 `$0`（既存 PG） | 実装済み |
 | **2 (Pilot 2)** | [#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) | `files` | Amazon S3 署名付き `PUT`（チェックサム＋`If-None-Match`）・`app.files` FK・日次 GC・ローカル `versity/versitygw` | 初期は `aws` | 固定費 `$0`（`~$0.025/GB・月`＋リクエスト） | 計画済み |
 | **3** | [#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) | `kvs` | Amazon DynamoDB オンデマンド（tenant+kind PK・TTL＋読取時期限検査・強整合読取）・ローカル `amazon/dynamodb-local` | 初期は `aws` | 固定費 `$0`（`~$0.72/M` 書込、`~$0.14/M` 読取） | 計画済み |
 | **4 (後順位)** | [#438](https://github.com/theta-mynd/agent-ready-app-template/issues/438) | `cache` | ElastiCache Serverless for Valkey（クラスターモード、`forget` 後の古い書込を防ぐ `SET ... IFEQ` マーカー、IAM 認証） | 初期は `aws` | **固定最低 `~$7/月`**（100 MB 下限） | 後順位・保留 |
@@ -169,8 +169,8 @@ modules/<id>/
   - 本 ADR の実装前に生成したプロジェクトにはアンカーがない。`add` はファイルを作成し、それ以外の編集内容を表示する。
   - `modules/**` やアンカーファイル変更時のモジュール検証 CI 実行時間が増える（パスフィルターで限定）。
 - **各モジュールの PR で確定する論点:**
-  - `orchestration`（`#439`）の未完了処理を、GCP Standard と Azure の `dev` で何が再開するか。同じ ID の次のリクエストだけにするか、定期実行のトリガー（とその費用）も加えるか。
-  - テナントを横断するジョブ（`orchestration` のバックグラウンド処理、`files` の日次クリーンアップ）が対象行を見つける方法。API は `FORCE RLS` の対象である `app_user` で接続する。案の 1 つは、メンバーシップ用ヘルパーと同様にテナント ID だけを返す `SECURITY DEFINER` 関数を用意し、処理自体はテナントごとに RLS の下で行う方法。
+  - *（`#439` で確定）* スケールトゥゼロ環境（GCP Cloud Run Standard / Azure `dev`）における `orchestration` の未完了処理は、追加費用 `$0` で同じ `request_id` の次回リクエストにより必ず再開する。リクエストの合間にも CPU が割り当てられるインスタンスでは、定期リカバリワーカー（`ORCHESTRATION_RECOVERY_INTERVAL_SECS`、既定 `30`）も併用する。GCP で再試行なしの自動復旧が必要な場合のみ、`min_instance_count = 1` と `cpu_idle = false` の両方を設定する（最小インスタンスだけでは、リクエストの合間に CPU が割り当てられない）か、定期トリガーを追加する。
+  - *（`#439` で確定）* テナント横断スキャンは、期限切れリースを持つ `tenant_id` のみを返す最小権限の `SECURITY DEFINER` 関数（`app.list_unfinished_orchestration_tenants`）を使用し、実データの読取・更新はすべてテナントごとの `FORCE RLS` トランザクション内で行う。`files`（`#435`）の日次クリーンアップも同じ方針とする。
   - `files`（`#435`）に再利用可能な `shadcn-svelte` ファイルアップロードコンポーネント（`apps/web/src/lib/components/`）を同梱するか。
   - S3 の CORS＋`If-None-Match`＋`x-amz-checksum-sha256`＋`ListBucket` 挙動（`#435`）および DynamoDB PITR＋VPC Gateway Endpoint（`#436`）の実 AWS 検証。
   - `#434`・`#439`・`#435`・`#436` の実績を踏まえた Aurora DSQL（`#437`）の再評価。
