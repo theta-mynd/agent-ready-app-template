@@ -19,6 +19,8 @@ pub struct UserClaims {
     pub aud: String,
     pub sub: String,
     pub email: String,
+    #[serde(default)]
+    pub email_verified: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,6 +121,7 @@ mod tests {
             aud: EXPECTED_AUDIENCE.to_string(),
             sub: "user-123".to_string(),
             email: "alice@example.com".to_string(),
+            email_verified: true,
             name: Some("Alice".to_string()),
             tid: None,
             iat: now,
@@ -205,5 +208,28 @@ mod tests {
     #[test]
     fn rejects_empty_secret() {
         assert!(JwtVerifier::new("").is_err());
+    }
+
+    #[test]
+    fn omitted_email_verified_defaults_to_false() {
+        let verifier = JwtVerifier::new(TEST_SECRET).expect("valid test verifier");
+        let now = Utc::now().timestamp();
+        let legacy_claims = serde_json::json!({
+            "iss": EXPECTED_ISSUER,
+            "aud": EXPECTED_AUDIENCE,
+            "sub": "user-legacy",
+            "email": "legacy@example.com",
+            "iat": now,
+            "exp": now + 60,
+        });
+        let token = encode(
+            &Header::new(Algorithm::HS256),
+            &legacy_claims,
+            &EncodingKey::from_secret(TEST_SECRET.as_bytes()).expect("valid HMAC encoding key"),
+        )
+        .expect("encode legacy JWT");
+
+        let verified = verifier.verify(&token).expect("legacy token verifies");
+        assert!(!verified.email_verified);
     }
 }

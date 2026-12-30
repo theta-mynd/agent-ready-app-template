@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tenant/v1/tenant.proto.
  */
 export const file_tenant_v1_tenant: GenFile = /*@__PURE__*/
-  fileDesc("ChZ0ZW5hbnQvdjEvdGVuYW50LnByb3RvEgl0ZW5hbnQudjEimgEKBlRlbmFudBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBHNsdWcYAyABKAkSIwoEcm9sZRgEIAEoDjIVLnRlbmFudC52MS5UZW5hbnRSb2xlEhMKC2lzX3BlcnNvbmFsGAUgASgIEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjMKG0Vuc3VyZVBlcnNvbmFsVGVuYW50UmVxdWVzdBIUCgxkaXNwbGF5X25hbWUYASABKAkiUgocRW5zdXJlUGVyc29uYWxUZW5hbnRSZXNwb25zZRIhCgZ0ZW5hbnQYASABKAsyES50ZW5hbnQudjEuVGVuYW50Eg8KB2NyZWF0ZWQYAiABKAgiFAoSTGlzdFRlbmFudHNSZXF1ZXN0IjkKE0xpc3RUZW5hbnRzUmVzcG9uc2USIgoHdGVuYW50cxgBIAMoCzIRLnRlbmFudC52MS5UZW5hbnQiKwoWR2V0QWN0aXZlVGVuYW50UmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkiPAoXR2V0QWN0aXZlVGVuYW50UmVzcG9uc2USIQoGdGVuYW50GAEgASgLMhEudGVuYW50LnYxLlRlbmFudCpvCgpUZW5hbnRSb2xlEhsKF1RFTkFOVF9ST0xFX1VOU1BFQ0lGSUVEEAASFQoRVEVOQU5UX1JPTEVfT1dORVIQARIVChFURU5BTlRfUk9MRV9BRE1JThACEhYKElRFTkFOVF9ST0xFX01FTUJFUhADMqACCg1UZW5hbnRTZXJ2aWNlEmcKFEVuc3VyZVBlcnNvbmFsVGVuYW50EiYudGVuYW50LnYxLkVuc3VyZVBlcnNvbmFsVGVuYW50UmVxdWVzdBonLnRlbmFudC52MS5FbnN1cmVQZXJzb25hbFRlbmFudFJlc3BvbnNlEkwKC0xpc3RUZW5hbnRzEh0udGVuYW50LnYxLkxpc3RUZW5hbnRzUmVxdWVzdBoeLnRlbmFudC52MS5MaXN0VGVuYW50c1Jlc3BvbnNlElgKD0dldEFjdGl2ZVRlbmFudBIhLnRlbmFudC52MS5HZXRBY3RpdmVUZW5hbnRSZXF1ZXN0GiIudGVuYW50LnYxLkdldEFjdGl2ZVRlbmFudFJlc3BvbnNlYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("ChZ0ZW5hbnQvdjEvdGVuYW50LnByb3RvEgl0ZW5hbnQudjEimgEKBlRlbmFudBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBHNsdWcYAyABKAkSIwoEcm9sZRgEIAEoDjIVLnRlbmFudC52MS5UZW5hbnRSb2xlEhMKC2lzX3BlcnNvbmFsGAUgASgIEi4KCmNyZWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjMKG0Vuc3VyZVBlcnNvbmFsVGVuYW50UmVxdWVzdBIUCgxkaXNwbGF5X25hbWUYASABKAkiUgocRW5zdXJlUGVyc29uYWxUZW5hbnRSZXNwb25zZRIhCgZ0ZW5hbnQYASABKAsyES50ZW5hbnQudjEuVGVuYW50Eg8KB2NyZWF0ZWQYAiABKAgiFAoSTGlzdFRlbmFudHNSZXF1ZXN0IjkKE0xpc3RUZW5hbnRzUmVzcG9uc2USIgoHdGVuYW50cxgBIAMoCzIRLnRlbmFudC52MS5UZW5hbnQiKwoWR2V0QWN0aXZlVGVuYW50UmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkiPAoXR2V0QWN0aXZlVGVuYW50UmVzcG9uc2USIQoGdGVuYW50GAEgASgLMhEudGVuYW50LnYxLlRlbmFudCKZAQoMVGVuYW50TWVtYmVyEg8KB3VzZXJfaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEiMKBHJvbGUYBCABKA4yFS50ZW5hbnQudjEuVGVuYW50Um9sZRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKxAQoQVGVuYW50SW52aXRhdGlvbhIKCgJpZBgBIAEoCRIRCgl0ZW5hbnRfaWQYAiABKAkSDQoFZW1haWwYAyABKAkSIwoEcm9sZRgEIAEoDjIVLnRlbmFudC52MS5UZW5hbnRSb2xlEhoKEmludml0ZWRfYnlfdXNlcl9pZBgFIAEoCRIuCgpjcmVhdGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCInChJMaXN0TWVtYmVyc1JlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJInEKE0xpc3RNZW1iZXJzUmVzcG9uc2USKAoHbWVtYmVycxgBIAMoCzIXLnRlbmFudC52MS5UZW5hbnRNZW1iZXISMAoLaW52aXRhdGlvbnMYAiADKAsyGy50ZW5hbnQudjEuVGVuYW50SW52aXRhdGlvbiJcChNJbnZpdGVNZW1iZXJSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIjCgRyb2xlGAMgASgOMhUudGVuYW50LnYxLlRlbmFudFJvbGUiRwoUSW52aXRlTWVtYmVyUmVzcG9uc2USLwoKaW52aXRhdGlvbhgBIAEoCzIbLnRlbmFudC52MS5UZW5hbnRJbnZpdGF0aW9uIkMKF1Jldm9rZUludml0YXRpb25SZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCRIVCg1pbnZpdGF0aW9uX2lkGAIgASgJIhoKGFJldm9rZUludml0YXRpb25SZXNwb25zZSJiChdVcGRhdGVNZW1iZXJSb2xlUmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIjCgRyb2xlGAMgASgOMhUudGVuYW50LnYxLlRlbmFudFJvbGUiQwoYVXBkYXRlTWVtYmVyUm9sZVJlc3BvbnNlEicKBm1lbWJlchgBIAEoCzIXLnRlbmFudC52MS5UZW5hbnRNZW1iZXIiOQoTUmVtb3ZlTWVtYmVyUmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCSIWChRSZW1vdmVNZW1iZXJSZXNwb25zZSpvCgpUZW5hbnRSb2xlEhsKF1RFTkFOVF9ST0xFX1VOU1BFQ0lGSUVEEAASFQoRVEVOQU5UX1JPTEVfT1dORVIQARIVChFURU5BTlRfUk9MRV9BRE1JThACEhYKElRFTkFOVF9ST0xFX01FTUJFUhADMsoFCg1UZW5hbnRTZXJ2aWNlEmcKFEVuc3VyZVBlcnNvbmFsVGVuYW50EiYudGVuYW50LnYxLkVuc3VyZVBlcnNvbmFsVGVuYW50UmVxdWVzdBonLnRlbmFudC52MS5FbnN1cmVQZXJzb25hbFRlbmFudFJlc3BvbnNlEkwKC0xpc3RUZW5hbnRzEh0udGVuYW50LnYxLkxpc3RUZW5hbnRzUmVxdWVzdBoeLnRlbmFudC52MS5MaXN0VGVuYW50c1Jlc3BvbnNlElgKD0dldEFjdGl2ZVRlbmFudBIhLnRlbmFudC52MS5HZXRBY3RpdmVUZW5hbnRSZXF1ZXN0GiIudGVuYW50LnYxLkdldEFjdGl2ZVRlbmFudFJlc3BvbnNlEkwKC0xpc3RNZW1iZXJzEh0udGVuYW50LnYxLkxpc3RNZW1iZXJzUmVxdWVzdBoeLnRlbmFudC52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlEk8KDEludml0ZU1lbWJlchIeLnRlbmFudC52MS5JbnZpdGVNZW1iZXJSZXF1ZXN0Gh8udGVuYW50LnYxLkludml0ZU1lbWJlclJlc3BvbnNlElsKEFJldm9rZUludml0YXRpb24SIi50ZW5hbnQudjEuUmV2b2tlSW52aXRhdGlvblJlcXVlc3QaIy50ZW5hbnQudjEuUmV2b2tlSW52aXRhdGlvblJlc3BvbnNlElsKEFVwZGF0ZU1lbWJlclJvbGUSIi50ZW5hbnQudjEuVXBkYXRlTWVtYmVyUm9sZVJlcXVlc3QaIy50ZW5hbnQudjEuVXBkYXRlTWVtYmVyUm9sZVJlc3BvbnNlEk8KDFJlbW92ZU1lbWJlchIeLnRlbmFudC52MS5SZW1vdmVNZW1iZXJSZXF1ZXN0Gh8udGVuYW50LnYxLlJlbW92ZU1lbWJlclJlc3BvbnNlYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * Tenant represents an isolated multi-tenant workspace boundary enforced by
@@ -200,6 +200,358 @@ export const GetActiveTenantResponseSchema: GenMessage<GetActiveTenantResponse> 
   messageDesc(file_tenant_v1_tenant, 6);
 
 /**
+ * TenantMember represents a user who currently belongs to a tenant.
+ *
+ * @generated from message tenant.v1.TenantMember
+ */
+export type TenantMember = Message<"tenant.v1.TenantMember"> & {
+  /**
+   * Stable user identifier (Better Auth user ID).
+   *
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * User's email address captured on personal tenant creation or sign-in.
+   *
+   * @generated from field: string email = 2;
+   */
+  email: string;
+
+  /**
+   * User's display name captured on personal tenant creation or sign-in.
+   *
+   * @generated from field: string display_name = 3;
+   */
+  displayName: string;
+
+  /**
+   * Role held by the user inside this tenant.
+   *
+   * @generated from field: tenant.v1.TenantRole role = 4;
+   */
+  role: TenantRole;
+
+  /**
+   * Timestamp when the membership was created.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message tenant.v1.TenantMember.
+ * Use `create(TenantMemberSchema)` to create a new message.
+ */
+export const TenantMemberSchema: GenMessage<TenantMember> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 7);
+
+/**
+ * TenantInvitation represents a pending email-based invitation to join a tenant.
+ *
+ * @generated from message tenant.v1.TenantInvitation
+ */
+export type TenantInvitation = Message<"tenant.v1.TenantInvitation"> & {
+  /**
+   * Stable invitation identifier (UUID string).
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Target tenant identifier (UUID string).
+   *
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId: string;
+
+  /**
+   * Normalized lowercase email address of the invited user.
+   *
+   * @generated from field: string email = 3;
+   */
+  email: string;
+
+  /**
+   * Role that will be granted when the invitation is accepted.
+   *
+   * @generated from field: tenant.v1.TenantRole role = 4;
+   */
+  role: TenantRole;
+
+  /**
+   * User ID that created the invitation, or empty when created by the operator CLI.
+   *
+   * @generated from field: string invited_by_user_id = 5;
+   */
+  invitedByUserId: string;
+
+  /**
+   * Timestamp when the invitation was created.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 6;
+   */
+  createdAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message tenant.v1.TenantInvitation.
+ * Use `create(TenantInvitationSchema)` to create a new message.
+ */
+export const TenantInvitationSchema: GenMessage<TenantInvitation> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 8);
+
+/**
+ * Request to list all members and pending invitations of a tenant.
+ *
+ * @generated from message tenant.v1.ListMembersRequest
+ */
+export type ListMembersRequest = Message<"tenant.v1.ListMembersRequest"> & {
+  /**
+   * Target tenant identifier (UUID string).
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * Describes the message tenant.v1.ListMembersRequest.
+ * Use `create(ListMembersRequestSchema)` to create a new message.
+ */
+export const ListMembersRequestSchema: GenMessage<ListMembersRequest> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 9);
+
+/**
+ * Response containing current members and pending invitations of a tenant.
+ *
+ * @generated from message tenant.v1.ListMembersResponse
+ */
+export type ListMembersResponse = Message<"tenant.v1.ListMembersResponse"> & {
+  /**
+   * Current tenant members ordered by role privilege and join time.
+   *
+   * @generated from field: repeated tenant.v1.TenantMember members = 1;
+   */
+  members: TenantMember[];
+
+  /**
+   * Pending email invitations ordered by creation time.
+   *
+   * @generated from field: repeated tenant.v1.TenantInvitation invitations = 2;
+   */
+  invitations: TenantInvitation[];
+};
+
+/**
+ * Describes the message tenant.v1.ListMembersResponse.
+ * Use `create(ListMembersResponseSchema)` to create a new message.
+ */
+export const ListMembersResponseSchema: GenMessage<ListMembersResponse> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 10);
+
+/**
+ * Request to invite a user by email to join a tenant.
+ *
+ * @generated from message tenant.v1.InviteMemberRequest
+ */
+export type InviteMemberRequest = Message<"tenant.v1.InviteMemberRequest"> & {
+  /**
+   * Target tenant identifier (UUID string).
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * Email address of the person to invite.
+   *
+   * @generated from field: string email = 2;
+   */
+  email: string;
+
+  /**
+   * Role to grant once the invited user signs in with a verified email.
+   *
+   * @generated from field: tenant.v1.TenantRole role = 3;
+   */
+  role: TenantRole;
+};
+
+/**
+ * Describes the message tenant.v1.InviteMemberRequest.
+ * Use `create(InviteMemberRequestSchema)` to create a new message.
+ */
+export const InviteMemberRequestSchema: GenMessage<InviteMemberRequest> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 11);
+
+/**
+ * Response containing the created tenant invitation.
+ *
+ * @generated from message tenant.v1.InviteMemberResponse
+ */
+export type InviteMemberResponse = Message<"tenant.v1.InviteMemberResponse"> & {
+  /**
+   * Pending invitation created for the invited email address.
+   *
+   * @generated from field: tenant.v1.TenantInvitation invitation = 1;
+   */
+  invitation?: TenantInvitation | undefined;
+};
+
+/**
+ * Describes the message tenant.v1.InviteMemberResponse.
+ * Use `create(InviteMemberResponseSchema)` to create a new message.
+ */
+export const InviteMemberResponseSchema: GenMessage<InviteMemberResponse> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 12);
+
+/**
+ * Request to revoke a pending tenant invitation.
+ *
+ * @generated from message tenant.v1.RevokeInvitationRequest
+ */
+export type RevokeInvitationRequest = Message<"tenant.v1.RevokeInvitationRequest"> & {
+  /**
+   * Target tenant identifier (UUID string).
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * Identifier of the pending invitation to revoke (UUID string).
+   *
+   * @generated from field: string invitation_id = 2;
+   */
+  invitationId: string;
+};
+
+/**
+ * Describes the message tenant.v1.RevokeInvitationRequest.
+ * Use `create(RevokeInvitationRequestSchema)` to create a new message.
+ */
+export const RevokeInvitationRequestSchema: GenMessage<RevokeInvitationRequest> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 13);
+
+/**
+ * Response returned after revoking a pending tenant invitation.
+ *
+ * @generated from message tenant.v1.RevokeInvitationResponse
+ */
+export type RevokeInvitationResponse = Message<"tenant.v1.RevokeInvitationResponse"> & {
+};
+
+/**
+ * Describes the message tenant.v1.RevokeInvitationResponse.
+ * Use `create(RevokeInvitationResponseSchema)` to create a new message.
+ */
+export const RevokeInvitationResponseSchema: GenMessage<RevokeInvitationResponse> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 14);
+
+/**
+ * Request to change an existing tenant member's role.
+ *
+ * @generated from message tenant.v1.UpdateMemberRoleRequest
+ */
+export type UpdateMemberRoleRequest = Message<"tenant.v1.UpdateMemberRoleRequest"> & {
+  /**
+   * Target tenant identifier (UUID string).
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * User identifier of the member to update.
+   *
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * New role to assign to the member.
+   *
+   * @generated from field: tenant.v1.TenantRole role = 3;
+   */
+  role: TenantRole;
+};
+
+/**
+ * Describes the message tenant.v1.UpdateMemberRoleRequest.
+ * Use `create(UpdateMemberRoleRequestSchema)` to create a new message.
+ */
+export const UpdateMemberRoleRequestSchema: GenMessage<UpdateMemberRoleRequest> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 15);
+
+/**
+ * Response containing the updated tenant member.
+ *
+ * @generated from message tenant.v1.UpdateMemberRoleResponse
+ */
+export type UpdateMemberRoleResponse = Message<"tenant.v1.UpdateMemberRoleResponse"> & {
+  /**
+   * Updated member record.
+   *
+   * @generated from field: tenant.v1.TenantMember member = 1;
+   */
+  member?: TenantMember | undefined;
+};
+
+/**
+ * Describes the message tenant.v1.UpdateMemberRoleResponse.
+ * Use `create(UpdateMemberRoleResponseSchema)` to create a new message.
+ */
+export const UpdateMemberRoleResponseSchema: GenMessage<UpdateMemberRoleResponse> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 16);
+
+/**
+ * Request to remove a member from a tenant.
+ *
+ * @generated from message tenant.v1.RemoveMemberRequest
+ */
+export type RemoveMemberRequest = Message<"tenant.v1.RemoveMemberRequest"> & {
+  /**
+   * Target tenant identifier (UUID string).
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * User identifier of the member to remove.
+   *
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+};
+
+/**
+ * Describes the message tenant.v1.RemoveMemberRequest.
+ * Use `create(RemoveMemberRequestSchema)` to create a new message.
+ */
+export const RemoveMemberRequestSchema: GenMessage<RemoveMemberRequest> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 17);
+
+/**
+ * Response returned after removing a member from a tenant.
+ *
+ * @generated from message tenant.v1.RemoveMemberResponse
+ */
+export type RemoveMemberResponse = Message<"tenant.v1.RemoveMemberResponse"> & {
+};
+
+/**
+ * Describes the message tenant.v1.RemoveMemberResponse.
+ * Use `create(RemoveMemberResponseSchema)` to create a new message.
+ */
+export const RemoveMemberResponseSchema: GenMessage<RemoveMemberResponse> = /*@__PURE__*/
+  messageDesc(file_tenant_v1_tenant, 18);
+
+/**
  * Role of an authenticated user within a tenant workspace.
  *
  * @generated from enum tenant.v1.TenantRole
@@ -233,8 +585,9 @@ export const TenantRoleSchema: GenEnum<TenantRole> = /*@__PURE__*/
   enumDesc(file_tenant_v1_tenant, 0);
 
 /**
- * TenantService manages multi-tenant workspace discovery and personal tenant
- * provisioning for the Standard architecture backend.
+ * TenantService manages multi-tenant workspace discovery, personal tenant
+ * provisioning, and organization member administration for the Standard
+ * architecture backend.
  *
  * @generated from service tenant.v1.TenantService
  */
@@ -269,6 +622,56 @@ export const TenantService: GenService<{
     methodKind: "unary";
     input: typeof GetActiveTenantRequestSchema;
     output: typeof GetActiveTenantResponseSchema;
+  },
+  /**
+   * ListMembers returns current members and pending invitations for a tenant.
+   *
+   * @generated from rpc tenant.v1.TenantService.ListMembers
+   */
+  listMembers: {
+    methodKind: "unary";
+    input: typeof ListMembersRequestSchema;
+    output: typeof ListMembersResponseSchema;
+  },
+  /**
+   * InviteMember creates a pending email invitation for a tenant.
+   *
+   * @generated from rpc tenant.v1.TenantService.InviteMember
+   */
+  inviteMember: {
+    methodKind: "unary";
+    input: typeof InviteMemberRequestSchema;
+    output: typeof InviteMemberResponseSchema;
+  },
+  /**
+   * RevokeInvitation deletes a pending email invitation for a tenant.
+   *
+   * @generated from rpc tenant.v1.TenantService.RevokeInvitation
+   */
+  revokeInvitation: {
+    methodKind: "unary";
+    input: typeof RevokeInvitationRequestSchema;
+    output: typeof RevokeInvitationResponseSchema;
+  },
+  /**
+   * UpdateMemberRole updates the role of an existing tenant member.
+   *
+   * @generated from rpc tenant.v1.TenantService.UpdateMemberRole
+   */
+  updateMemberRole: {
+    methodKind: "unary";
+    input: typeof UpdateMemberRoleRequestSchema;
+    output: typeof UpdateMemberRoleResponseSchema;
+  },
+  /**
+   * RemoveMember removes an existing member from a tenant.
+   *
+   * @generated from rpc tenant.v1.TenantService.RemoveMember
+   */
+  removeMember: {
+    methodKind: "unary";
+    input: typeof RemoveMemberRequestSchema;
+    output: typeof RemoveMemberResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tenant_v1_tenant, 0);

@@ -9,29 +9,9 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 use agent_ready_app_api::auth::JwtVerifier;
+use agent_ready_app_api::cli::{parse_cli_args, CliMode, CreateTenantArgs};
 use agent_ready_app_api::config::AppConfig;
 use agent_ready_app_api::{build_router, db, env_file, AppState, SERVICE_NAME};
-
-enum CliMode {
-    Serve,
-    MigrateOnly,
-}
-
-fn parse_cli_mode() -> Result<CliMode, String> {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref() {
-        None => Ok(CliMode::Serve),
-        Some("--migrate-only") => {
-            if let Some(extra) = args.next() {
-                return Err(format!("unexpected argument: {extra}"));
-            }
-            Ok(CliMode::MigrateOnly)
-        }
-        Some(flag) => Err(format!(
-            "unknown argument: {flag} (supported: --migrate-only)"
-        )),
-    }
-}
 
 fn init_tracing() {
     let filter = env_file::env_or_dotenv("RUST_LOG")
@@ -50,7 +30,7 @@ fn init_tracing() {
 async fn main() -> ExitCode {
     init_tracing();
 
-    let mode = match parse_cli_mode() {
+    let mode = match parse_cli_args(env::args().skip(1)) {
         Ok(mode) => mode,
         Err(message) => {
             tracing::error!(error = %message, "invalid CLI arguments");
@@ -63,6 +43,13 @@ async fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 tracing::error!(error = %err, "database migration failed");
+                ExitCode::FAILURE
+            }
+        },
+        CliMode::CreateTenant(args) => match run_create_tenant(args).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                tracing::error!(error = %err, "failed to create organization tenant");
                 ExitCode::FAILURE
             }
         },
@@ -99,6 +86,36 @@ async fn run_migrate_only() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+async fn run_create_tenant(args: CreateTenantArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let database_url = AppConfig::database_url_from_env()?;
+    tracing::info!(
+        service = SERVICE_NAME,
+        "connecting to PostgreSQL to create organization tenant"
+    );
+
+    let pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(30))
+        .connect(&database_url)
+        .await?;
+
+    let created =
+        db::create_organization_tenant(&pool, &args.name, &args.owner_email, args.slug.as_deref())
+            .await?;
+    pool.close().await;
+
+    tracing::info!(
+        service = SERVICE_NAME,
+        tenant_id = %created.id,
+        name = %created.name,
+        slug = %created.slug,
+        owner_email = %created.owner_email,
+        invitation_id = %created.invitation_id,
+        "created organization tenant with pending owner invitation"
+    );
+    Ok(())
+}
+
 async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env()?;
 
@@ -111,6 +128,7 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState {
         pool,
         jwt_verifier: Arc::new(JwtVerifier::new(&config.internal_api_jwt_secret)?),
+        auto_create_personal_tenant: config.auto_create_personal_tenant,
     };
 
     let app = build_router(state);

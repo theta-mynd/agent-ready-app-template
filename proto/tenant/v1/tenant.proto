@@ -65,8 +65,107 @@ message GetActiveTenantResponse {
   Tenant tenant = 1;
 }
 
-// TenantService manages multi-tenant workspace discovery and personal tenant
-// provisioning for the Standard architecture backend.
+// TenantMember represents a user who currently belongs to a tenant.
+message TenantMember {
+  // Stable user identifier (Better Auth user ID).
+  string user_id = 1;
+  // User's email address captured on personal tenant creation or sign-in.
+  string email = 2;
+  // User's display name captured on personal tenant creation or sign-in.
+  string display_name = 3;
+  // Role held by the user inside this tenant.
+  TenantRole role = 4;
+  // Timestamp when the membership was created.
+  google.protobuf.Timestamp created_at = 5;
+}
+
+// TenantInvitation represents a pending email-based invitation to join a tenant.
+message TenantInvitation {
+  // Stable invitation identifier (UUID string).
+  string id = 1;
+  // Target tenant identifier (UUID string).
+  string tenant_id = 2;
+  // Normalized lowercase email address of the invited user.
+  string email = 3;
+  // Role that will be granted when the invitation is accepted.
+  TenantRole role = 4;
+  // User ID that created the invitation, or empty when created by the operator CLI.
+  string invited_by_user_id = 5;
+  // Timestamp when the invitation was created.
+  google.protobuf.Timestamp created_at = 6;
+}
+
+// Request to list all members and pending invitations of a tenant.
+message ListMembersRequest {
+  // Target tenant identifier (UUID string).
+  string tenant_id = 1;
+}
+
+// Response containing current members and pending invitations of a tenant.
+message ListMembersResponse {
+  // Current tenant members ordered by role privilege and join time.
+  repeated TenantMember members = 1;
+  // Pending email invitations ordered by creation time.
+  repeated TenantInvitation invitations = 2;
+}
+
+// Request to invite a user by email to join a tenant.
+message InviteMemberRequest {
+  // Target tenant identifier (UUID string).
+  string tenant_id = 1;
+  // Email address of the person to invite.
+  string email = 2;
+  // Role to grant once the invited user signs in with a verified email.
+  TenantRole role = 3;
+}
+
+// Response containing the created tenant invitation.
+message InviteMemberResponse {
+  // Pending invitation created for the invited email address.
+  TenantInvitation invitation = 1;
+}
+
+// Request to revoke a pending tenant invitation.
+message RevokeInvitationRequest {
+  // Target tenant identifier (UUID string).
+  string tenant_id = 1;
+  // Identifier of the pending invitation to revoke (UUID string).
+  string invitation_id = 2;
+}
+
+// Response returned after revoking a pending tenant invitation.
+message RevokeInvitationResponse {}
+
+// Request to change an existing tenant member's role.
+message UpdateMemberRoleRequest {
+  // Target tenant identifier (UUID string).
+  string tenant_id = 1;
+  // User identifier of the member to update.
+  string user_id = 2;
+  // New role to assign to the member.
+  TenantRole role = 3;
+}
+
+// Response containing the updated tenant member.
+message UpdateMemberRoleResponse {
+  // Updated member record.
+  TenantMember member = 1;
+}
+
+// Request to remove a member from a tenant.
+message RemoveMemberRequest {
+  // Target tenant identifier (UUID string).
+  string tenant_id = 1;
+  // User identifier of the member to remove.
+  string user_id = 2;
+}
+
+// Response returned after removing a member from a tenant.
+message RemoveMemberResponse {}
+
+// TenantService manages multi-tenant workspace discovery, personal tenant
+// provisioning, and organization member administration for the Standard
+// architecture backend.
 service TenantService {
   // EnsurePersonalTenant idempotently creates and returns the calling user's
   // personal workspace.
@@ -75,4 +174,14 @@ service TenantService {
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);
   // GetActiveTenant resolves and validates the caller's active tenant.
   rpc GetActiveTenant(GetActiveTenantRequest) returns (GetActiveTenantResponse);
+  // ListMembers returns current members and pending invitations for a tenant.
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
+  // InviteMember creates a pending email invitation for a tenant.
+  rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse);
+  // RevokeInvitation deletes a pending email invitation for a tenant.
+  rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse);
+  // UpdateMemberRole updates the role of an existing tenant member.
+  rpc UpdateMemberRole(UpdateMemberRoleRequest) returns (UpdateMemberRoleResponse);
+  // RemoveMember removes an existing member from a tenant.
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
 }

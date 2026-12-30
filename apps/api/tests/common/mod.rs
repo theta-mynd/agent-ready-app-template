@@ -116,6 +116,7 @@ pub async fn logged<F: Future>(work: F) -> (F::Output, String) {
 pub struct TestUser {
     pub id: String,
     pub email: String,
+    pub email_verified: bool,
     pub name: Option<String>,
     pub tenant_id: Option<String>,
 }
@@ -125,9 +126,15 @@ impl TestUser {
         Self {
             id: id.into(),
             email: email.into(),
+            email_verified: true,
             name: None,
             tenant_id: None,
         }
+    }
+
+    pub fn with_email_verified(mut self, verified: bool) -> Self {
+        self.email_verified = verified;
+        self
     }
 
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
@@ -156,6 +163,11 @@ impl TestApp {
     /// Provisions an isolated, freshly migrated database cloned from a cached template database
     /// using `CREATE DATABASE ... STRATEGY FILE_COPY`.
     pub async fn new() -> Self {
+        Self::new_with_auto_create_personal_tenant(true).await
+    }
+
+    /// Provisions an isolated test app with an explicit `auto_create_personal_tenant` setting.
+    pub async fn new_with_auto_create_personal_tenant(auto_create_personal_tenant: bool) -> Self {
         listen();
 
         let init_sql_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -241,6 +253,7 @@ impl TestApp {
             jwt_verifier: Arc::new(
                 JwtVerifier::new(TEST_JWT_SECRET).expect("valid test JWT verifier"),
             ),
+            auto_create_personal_tenant,
         });
 
         Self {
@@ -270,6 +283,7 @@ impl TestApp {
             aud: EXPECTED_AUDIENCE.to_string(),
             sub: user.id.clone(),
             email: user.email.clone(),
+            email_verified: user.email_verified,
             name: user.name.clone(),
             tid: user.tenant_id.clone(),
             iat: now,
