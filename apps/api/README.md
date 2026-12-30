@@ -138,6 +138,7 @@ cargo clippy --all-targets -- -D warnings
 Integration tests use `common::TestApp::new().await`, which gives every parallel test its own empty, freshly migrated PostgreSQL database (`test_<slot>`) cloned from a schema-hashed template database via `CREATE DATABASE ... STRATEGY FILE_COPY`:
 
 - `app.call(path, &user, json)` / `app.call_proto(path, &user, &req)` send signed requests through the real Axum router.
+- `common::error_reason(&body)` returns the reason of a refusal (`.with_reason(..)`), or `None`. Check it together with the status: several refusals share one code.
 - `app.admin` connects as `migrator` to arrange or inspect rows directly; `app.pool` connects as `app_user` (`NOBYPASSRLS`) and can be closed to simulate a database outage.
 - `common::logged(work).await` captures tracing events emitted on the current thread at every level without cross-test subscriber interference.
 
