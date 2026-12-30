@@ -154,14 +154,24 @@ az deployment group create \
     apiContainerImage="${ACR_LOGIN_SERVER}/api:${TAG}"
 ```
 
-**Optional — Organization tenants (`autoCreatePersonalTenant`):** Defaults to `true` (`AUTO_CREATE_PERSONAL_TENANT=true` on the `api` Container App). Set `autoCreatePersonalTenant = false` in your `.bicepparam` for organization-only B2B deployments where users without a tenant see `/no-tenant` until invited. Create an organization tenant by triggering the `api-migrate` Container Apps Job with overridden args:
+**Optional — Organization tenants (`autoCreatePersonalTenant`):** Defaults to `true` (`AUTO_CREATE_PERSONAL_TENANT=true` on the `api` Container App). Set `autoCreatePersonalTenant = false` in your `.bicepparam` for organization-only B2B deployments where users without a tenant see `/no-tenant` until invited. Create an organization tenant by starting the `api-migrate` Container Apps Job with a copy of its template that has different args:
 
 ```bash
-az containerapp job start \
-  --resource-group "$RG" \
-  --name "$API_MIGRATE_JOB" \
-  --args "--create-tenant" "Acme Corp" "--owner" "alice@example.com"
+CREATE_TENANT_TEMPLATE="$(mktemp)"
+az containerapp job show --resource-group "$RG" --name "$API_MIGRATE_JOB" \
+  --query properties.template --output json \
+  | jq '.containers[0].args = ["--create-tenant", "Acme Corp", "--owner", "alice@example.com"]' \
+  > "$CREATE_TENANT_TEMPLATE"
+
+EXECUTION="$(az containerapp job start --resource-group "$RG" --name "$API_MIGRATE_JOB" \
+  --yaml "$CREATE_TENANT_TEMPLATE" --query name --output tsv)"
+
+# `job start` does not wait for the result: repeat until the status is Succeeded (or Failed)
+az containerapp job execution show --resource-group "$RG" --name "$API_MIGRATE_JOB" \
+  --job-execution-name "$EXECUTION" --query properties.status --output tsv
 ```
+
+Do not use `az containerapp job start --args` here: `az` rejects values that start with `--`, and an override replaces the whole template of the execution, so the image and `DATABASE_URL` would be missing.
 
 Verify the public `/api/health` endpoint:
 

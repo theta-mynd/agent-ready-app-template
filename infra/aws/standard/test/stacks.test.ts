@@ -163,7 +163,8 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
   });
 
   it('matches real apps/web and apps/api env var contracts, Service Connect, and security group isolation', () => {
-    const { stacks } = synth({ env: 'dev', imageTag: 'abc1234' });
+    // Passed explicitly so that a project can set `autoCreatePersonalTenant: false` in `lib/config.ts` or `cdk.json`.
+    const { stacks } = synth({ env: 'dev', imageTag: 'abc1234', autoCreatePersonalTenant: 'true' });
     const service = stacks.AgentReadyAppDevService;
 
     // Internal ALB accepts ingress exclusively from CloudFront managed prefix list by default

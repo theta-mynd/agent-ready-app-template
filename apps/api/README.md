@@ -33,7 +33,7 @@ Protobuf definitions live in [`../../proto/`](../../proto/) and are compiled by 
    ```sql
    SELECT set_config('app.current_tenant_id', $1, true);
    ```
-   All tenant tables (`app.tenants`, `app.tenant_memberships`, `app.tenant_invitations`, `app.todos`) enforce both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` with fail-closed policies bound to `nullif(current_setting('app.current_tenant_id', true), '')::uuid`. `UpdateMemberRole` and `RemoveMember` re-read the caller's role under `FOR UPDATE` row locks so concurrent removals or demotions always preserve at least one `owner` (`aborted` / `last_owner`).
+   Every tenant-scoped table (for example `app.tenants`, `app.tenant_memberships`, `app.tenant_invitations`, and `app.todos`) enforces both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` with fail-closed policies bound to `nullif(current_setting('app.current_tenant_id', true), '')::uuid`. `UpdateMemberRole` and `RemoveMember` re-read the caller's role under `FOR UPDATE` row locks so concurrent removals or demotions always preserve at least one `owner` (`aborted` / `last_owner`).
 
 ## Errors
 
