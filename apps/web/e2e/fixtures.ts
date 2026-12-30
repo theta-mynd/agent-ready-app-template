@@ -46,7 +46,7 @@ function writeCoverageEntries(entries: RawScriptCoverage[]): void {
  * raw entries to `E2E_COVERAGE_DIR`. Regular `bun run test:e2e` and `bun run test:mock` runs are
  * a no-op.
  */
-export const test = base.extend<Record<string, never>, { _screenCoverage: undefined }>({
+export const test = base.extend<object, { _screenCoverage: undefined }>({
 	_screenCoverage: [
 		async ({ browser, browserName }, use) => {
 			if (!COVERAGE_ENABLED || !COVERAGE_DIR || browserName !== 'chromium') {
