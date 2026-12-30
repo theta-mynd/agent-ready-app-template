@@ -46,6 +46,11 @@ pub fn validate_request_id(raw: &str) -> Result<String, ConnectError> {
             "request_id must be at most {MAX_REQUEST_ID_CHARS} characters"
         )));
     }
+    if trimmed.chars().any(char::is_control) {
+        return Err(ConnectError::invalid_argument(
+            "request_id must not contain control characters",
+        ));
+    }
     Ok(trimmed.to_string())
 }
 
@@ -92,6 +97,10 @@ mod tests {
         assert_eq!(validate_request_id("  req-1  ").unwrap(), "req-1");
         assert_eq!(
             validate_request_id("   ").unwrap_err().code,
+            ConnectCode::InvalidArgument
+        );
+        assert_eq!(
+            validate_request_id("a\u{0}b").unwrap_err().code,
             ConnectCode::InvalidArgument
         );
         assert_eq!(

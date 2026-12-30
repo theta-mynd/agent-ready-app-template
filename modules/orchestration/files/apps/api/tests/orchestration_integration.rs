@@ -2,7 +2,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -13,12 +13,12 @@ use uuid::Uuid;
 use agent_ready_app_api::connect::{ConnectCode, ConnectError};
 use agent_ready_app_api::db;
 use agent_ready_app_api::orchestration::{
-    run_recovery_pass, DomainRejection, OrchestrationRuntime, OrchestrationStep,
-    OrchestrationWorkflow, StepError, StepFuture, ERROR_REASON_IN_PROGRESS,
+    run_idempotent_step, run_recovery_pass, DomainRejection, OrchestrationRuntime,
+    OrchestrationStep, OrchestrationWorkflow, StepError, StepFuture, ERROR_REASON_IN_PROGRESS,
     ERROR_REASON_REQUEST_CONFLICT,
 };
 
-use common::{error_reason, TestApp, TestUser};
+use common::{error_reason, logged, TestApp, TestUser};
 
 const TEST_OPERATION: &str = "test.v1.three_step";
 
@@ -28,6 +28,8 @@ struct StepTracker {
     undo_order: Mutex<Vec<String>>,
     /// Number of remaining transient `Unavailable` failures to inject per step name.
     fail_unavailable: Mutex<HashMap<String, usize>>,
+    /// Number of remaining rejections to inject per step name into its undo.
+    reject_undo: Mutex<HashMap<String, usize>>,
     /// Optional domain rejection for a named forward step.
     reject_step: Mutex<Option<(String, DomainRejection)>>,
     /// Optional delay before completing a named forward step.
@@ -43,6 +45,7 @@ impl StepTracker {
             undo_counts: Mutex::new(HashMap::new()),
             undo_order: Mutex::new(Vec::new()),
             fail_unavailable: Mutex::new(HashMap::new()),
+            reject_undo: Mutex::new(HashMap::new()),
             reject_step: Mutex::new(None),
             step_delay: Mutex::new(None),
             step_started: Mutex::new(None),
@@ -54,6 +57,13 @@ impl StepTracker {
             .lock()
             .unwrap()
             .insert(key.to_string(), count);
+    }
+
+    fn set_reject_undo(&self, step: &str, count: usize) {
+        self.reject_undo
+            .lock()
+            .unwrap()
+            .insert(step.to_string(), count);
     }
 
     fn set_reject(&self, step: &str, rej: DomainRejection) {
@@ -81,15 +91,23 @@ impl StepTracker {
     }
 
     fn take_unavailable(&self, key: &str) -> bool {
-        let mut map = self.fail_unavailable.lock().unwrap();
-        if let Some(remaining) = map.get_mut(key) {
-            if *remaining > 0 {
-                *remaining -= 1;
-                return true;
-            }
-        }
-        false
+        take_one(&self.fail_unavailable, key)
     }
+
+    fn take_undo_rejection(&self, step: &str) -> bool {
+        take_one(&self.reject_undo, step)
+    }
+}
+
+fn take_one(counts: &Mutex<HashMap<String, usize>>, key: &str) -> bool {
+    let mut map = counts.lock().unwrap();
+    if let Some(remaining) = map.get_mut(key) {
+        if *remaining > 0 {
+            *remaining -= 1;
+            return true;
+        }
+    }
+    false
 }
 
 struct TrackedStep {
@@ -185,6 +203,10 @@ impl OrchestrationStep for TrackedStep {
                 )));
             }
 
+            if self.tracker.take_undo_rejection(&self.name) {
+                return Err(ConnectError::aborted("undo refused").into());
+            }
+
             let todo_id = result["todo_id"]
                 .as_str()
                 .and_then(|s| Uuid::parse_str(s).ok())
@@ -217,9 +239,16 @@ impl OrchestrationWorkflow for TrackedWorkflow {
     fn build_steps(
         &self,
         _caller_user_id: &str,
-        _request_payload: &Value,
+        request_payload: &Value,
     ) -> Result<Vec<Box<dyn OrchestrationStep>>, ConnectError> {
-        Ok(["step_0", "step_1", "step_2"]
+        if request_payload.get("invalid").is_some() {
+            return Err(ConnectError::invalid_argument("invalid request"));
+        }
+        let names = match request_payload.get("steps").and_then(Value::as_array) {
+            Some(names) => names.iter().filter_map(Value::as_str).collect(),
+            None => vec!["step_0", "step_1", "step_2"],
+        };
+        Ok(names
             .into_iter()
             .map(|name| {
                 Box::new(TrackedStep {
@@ -326,6 +355,24 @@ async fn happy_path_replays_idempotently_and_rejects_payload_conflict() {
         error_reason(&body).as_deref(),
         Some(ERROR_REASON_REQUEST_CONFLICT)
     );
+
+    // The run belongs to the user who started it: another member gets a conflict, not its result.
+    let err = runtime
+        .execute(
+            tenant_id,
+            "user-orch-other",
+            "req-happy-1",
+            TEST_OPERATION,
+            &payload_a,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ConnectCode::Aborted);
+    let body = json!({ "details": err.details });
+    assert_eq!(
+        error_reason(&body).as_deref(),
+        Some(ERROR_REASON_REQUEST_CONFLICT)
+    );
 }
 
 #[tokio::test]
@@ -346,6 +393,10 @@ async fn domain_rejection_undoes_completed_steps_in_reverse_order_and_replays() 
         .unwrap_err();
     assert_eq!(err.code, ConnectCode::Aborted);
     assert_eq!(err.message, "quota exceeded");
+    assert_eq!(
+        error_reason(&json!({ "details": err.details })).as_deref(),
+        Some("quota_exceeded")
+    );
     assert_eq!(tracker.undo_order(), vec!["step_1", "step_0"]);
     assert_eq!(count_todos(&app, tenant_id).await, 0);
 
@@ -356,6 +407,10 @@ async fn domain_rejection_undoes_completed_steps_in_reverse_order_and_replays() 
         .unwrap_err();
     assert_eq!(replay_err.code, ConnectCode::Aborted);
     assert_eq!(replay_err.message, "quota exceeded");
+    assert_eq!(
+        error_reason(&json!({ "details": replay_err.details })).as_deref(),
+        Some("quota_exceeded")
+    );
     assert_eq!(tracker.run_count("step_0"), 1);
     assert_eq!(tracker.run_count("step_1"), 1);
     assert_eq!(tracker.run_count("step_2"), 1);
@@ -472,6 +527,189 @@ async fn undo_failure_retries_without_rerunning_completed_undos() {
 }
 
 #[tokio::test]
+async fn undo_rejection_is_not_stored_and_the_undo_is_tried_again() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-undo-rej", "undo-rej@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let tracker = StepTracker::new();
+    tracker.set_reject(
+        "step_2",
+        DomainRejection::new(ConnectCode::Aborted, "bad final step"),
+    );
+    tracker.set_reject_undo("step_1", 1);
+    let runtime = make_runtime(&app, Arc::clone(&tracker), Duration::from_secs(7));
+
+    let first = runtime
+        .execute(
+            tenant_id,
+            &user.id,
+            "req-undo-rej",
+            TEST_OPERATION,
+            &json!({}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(first.code, ConnectCode::Unavailable);
+    assert_eq!(count_todos(&app, tenant_id).await, 2);
+
+    let second = runtime
+        .execute(
+            tenant_id,
+            &user.id,
+            "req-undo-rej",
+            TEST_OPERATION,
+            &json!({}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(second.message, "bad final step");
+    assert_eq!(tracker.undo_order(), vec!["step_1", "step_0"]);
+    assert_eq!(count_todos(&app, tenant_id).await, 0);
+}
+
+#[tokio::test]
+async fn requests_that_can_never_run_are_not_stored() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-invalid", "invalid@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let tracker = StepTracker::new();
+    let runtime = make_runtime(&app, Arc::clone(&tracker), Duration::from_secs(7));
+
+    // A second step with the same name would get the stored result of the first one and never run.
+    // `undo:` and the length are reserved for the results of the undo operations.
+    for (payload, code) in [
+        (json!({ "invalid": true }), ConnectCode::InvalidArgument),
+        (json!({ "steps": ["same", "same"] }), ConnectCode::Internal),
+        (json!({ "steps": ["undo:step_0"] }), ConnectCode::Internal),
+        (json!({ "steps": ["a".repeat(124)] }), ConnectCode::Internal),
+    ] {
+        let err = runtime
+            .execute(tenant_id, &user.id, "req-invalid", TEST_OPERATION, &payload)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, code, "unexpected code for {payload}");
+        assert!(runtime
+            .get_run(tenant_id, "req-invalid")
+            .await
+            .unwrap()
+            .is_none());
+    }
+    assert_eq!(count_todos(&app, tenant_id).await, 0);
+}
+
+#[tokio::test]
+async fn runs_that_cannot_continue_do_not_hold_up_the_recovery_of_others() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-stuck", "stuck@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let runtime = make_runtime(&app, StepTracker::new(), Duration::from_secs(7));
+
+    // More runs than one pass takes, of an operation that no longer has a handler.
+    sqlx::query(
+        r#"
+        INSERT INTO app.orchestrations
+            (tenant_id, request_id, operation, request_payload, status, caller_user_id, lease_expires_at)
+        SELECT $1, 'stuck-' || n, 'removed.v1.operation', '{}', 'running', $2, now() - interval '1 hour'
+        FROM generate_series(1, 25) AS n
+        UNION ALL
+        SELECT $1, 'req-good', $3, '{}', 'running', $2, now()
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(&user.id)
+    .bind(TEST_OPERATION)
+    .execute(&app.admin)
+    .await
+    .unwrap();
+
+    for _ in 0..2 {
+        run_recovery_pass(&runtime, 50).await.unwrap();
+    }
+    let run = runtime
+        .get_run(tenant_id, "req-good")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.status, "completed");
+}
+
+#[tokio::test]
+async fn failure_text_is_logged_and_not_returned_to_the_caller() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-log", "log@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let tracker = StepTracker::new();
+    tracker.set_fail_unavailable("step_1", 1);
+    let runtime = make_runtime(&app, Arc::clone(&tracker), Duration::from_secs(7));
+
+    let (result, log) =
+        logged(runtime.execute(tenant_id, &user.id, "req-log", TEST_OPERATION, &json!({}))).await;
+    let err = result.unwrap_err();
+    assert_eq!(err.code, ConnectCode::Unavailable);
+    assert!(!err.message.contains("injected outage"), "{}", err.message);
+    assert!(log.contains("injected outage at step_1"), "{log}");
+    assert!(log.contains("req-log"), "{log}");
+}
+
+#[tokio::test]
+async fn database_outage_returns_unavailable_within_the_caller_timeout() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-outage", "outage@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let runtime = make_runtime(&app, StepTracker::new(), Duration::from_millis(500));
+
+    // No connection is free: the time to store the request counts, too.
+    let mut held = Vec::new();
+    for _ in 0..app.pool.options().get_max_connections() {
+        held.push(app.pool.acquire().await.unwrap());
+    }
+    let started = Instant::now();
+    let err = runtime
+        .execute(tenant_id, &user.id, "req-out", TEST_OPERATION, &json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ConnectCode::Unavailable);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(held);
+
+    app.pool.close().await;
+    let err = runtime
+        .execute(tenant_id, &user.id, "req-out", TEST_OPERATION, &json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ConnectCode::Unavailable);
+}
+
+#[tokio::test]
+async fn step_transaction_does_not_keep_its_locks_while_idle() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-idle", "idle@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let runtime = make_runtime(&app, StepTracker::new(), Duration::from_secs(7));
+    runtime
+        .execute(tenant_id, &user.id, "req-idle", TEST_OPERATION, &json!({}))
+        .await
+        .unwrap();
+
+    let timeout: String = run_idempotent_step(
+        &app.pool,
+        tenant_id,
+        "req-idle",
+        "read_timeout",
+        async |conn| {
+            Ok(
+                sqlx::query_scalar("SHOW idle_in_transaction_session_timeout")
+                    .fetch_one(conn)
+                    .await?,
+            )
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(timeout, "15s");
+}
+
+#[tokio::test]
 async fn concurrent_duplicate_requests_run_each_step_once() {
     let app = TestApp::new().await;
     let user = TestUser::new("user-orch-conc", "conc@example.com");
@@ -514,8 +752,8 @@ async fn caller_timeout_returns_unavailable_while_background_task_finishes() {
     let user = TestUser::new("user-orch-timeout", "timeout@example.com");
     let tenant_id = ensure_tenant(&app, &user).await;
     let tracker = StepTracker::new();
-    tracker.set_delay("step_1", Duration::from_millis(350));
-    let runtime = make_runtime(&app, Arc::clone(&tracker), Duration::from_millis(120));
+    tracker.set_delay("step_1", Duration::from_secs(2));
+    let runtime = make_runtime(&app, Arc::clone(&tracker), Duration::from_secs(1));
 
     let err = runtime
         .execute(
@@ -534,13 +772,19 @@ async fn caller_timeout_returns_unavailable_while_background_task_finishes() {
         Some(ERROR_REASON_IN_PROGRESS)
     );
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let run = runtime
-        .get_run(tenant_id, "req-slow-1")
-        .await
-        .unwrap()
-        .expect("run persisted");
-    assert_eq!(run.status, "completed");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let run = runtime
+            .get_run(tenant_id, "req-slow-1")
+            .await
+            .unwrap()
+            .expect("run persisted");
+        if run.status == "completed" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "run stayed {}", run.status);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(count_todos(&app, tenant_id).await, 3);
 }
 
@@ -691,4 +935,21 @@ async fn rls_isolates_tables_and_connect_rpc_create_todo_batch_works() {
         get_rej_body["run"]["status"],
         "ORCHESTRATION_STATUS_REJECTED"
     );
+
+    // PostgreSQL refuses this title on every retry, so it ends the run instead of leaving the first
+    // TODO behind in a run that is tried again forever.
+    let (refused_status, refused_body) = app
+        .call(
+            "/orchestration.v1.OrchestrationService/CreateTodoBatch",
+            &bob,
+            json!({
+                "tenantId": tenant_b,
+                "requestId": "rpc-batch-refused",
+                "titles": ["Will be undone", "NUL \u{0} character"]
+            }),
+        )
+        .await;
+    assert_eq!(refused_status, StatusCode::BAD_REQUEST, "{refused_body}");
+    assert!(!refused_body.to_string().contains("UTF8"), "{refused_body}");
+    assert_eq!(count_todos(&app, tenant_b).await, 0);
 }

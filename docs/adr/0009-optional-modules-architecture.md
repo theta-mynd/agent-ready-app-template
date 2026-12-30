@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-31T07:45:00+09:00"
+  at: "2026-12-31T08:10:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -228,7 +228,7 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
   - Projects created before this ADR is implemented have no anchors. For them, `add` creates the files and prints the other edits.
   - Running per-module CI verification increases CI minutes when `modules/**` or anchor files change (mitigated by path filters).
 - **Open points to finalize in the PRs of the modules:**
-  - *(Settled in `#439`)* On scale-to-zero environments (GCP Cloud Run Standard and Azure `dev`), unfinished `orchestration` work is always guaranteed to resume on the next request with the same `request_id` at `$0` extra cost; warm instances also run the periodic recovery worker (`ORCHESTRATION_RECOVERY_INTERVAL_SECS`, default `30`). Projects requiring retry-free recovery on scale-to-zero clouds can raise `min_instance_count = 1` or call a scheduled trigger.
+  - *(Settled in `#439`)* On scale-to-zero environments (GCP Cloud Run Standard and Azure `dev`), unfinished `orchestration` work is always guaranteed to resume on the next request with the same `request_id` at `$0` extra cost; instances that get CPU between requests also run the periodic recovery worker (`ORCHESTRATION_RECOVERY_INTERVAL_SECS`, default `30`). Projects that need recovery without a repeated request on GCP set `min_instance_count = 1` and `cpu_idle = false` (a minimum instance alone gets no CPU between requests[^cloud-run-billing]) or add a scheduled trigger.
   - *(Settled in `#439`)* Cross-tenant recovery scans use a minimal `SECURITY DEFINER` function (`app.list_unfinished_orchestration_tenants`) that returns only distinct `tenant_id` values with expired leases; all row reads and writes execute strictly per tenant under `FORCE RLS`. The same pattern applies to `files` (`#435`) daily cleanup.
   - Whether `files` (`#435`) should ship a reusable `shadcn-svelte` file-upload component under `apps/web/src/lib/components/` inside `modules/files/files/`.
   - Live AWS verification of S3 CORS + `If-None-Match` + `x-amz-checksum-sha256` + `ListBucket` behavior (`#435`) and DynamoDB PITR + VPC Gateway Endpoint (`#436`).

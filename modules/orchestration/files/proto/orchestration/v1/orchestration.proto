@@ -12,6 +12,7 @@ enum OrchestrationStatus {
   ORCHESTRATION_STATUS_COMPLETED = 2;
   ORCHESTRATION_STATUS_COMPENSATING = 3;
   ORCHESTRATION_STATUS_REJECTED = 4;
+  // Set by an operator to end a run that can never finish.
   ORCHESTRATION_STATUS_FAILED = 5;
 }
 

@@ -19,8 +19,8 @@ use crate::proto::todo::v1::Todo;
 use crate::AppState;
 
 use super::{
-    validate_request_id, DomainRejection, OrchestrationRecord, OrchestrationStep,
-    OrchestrationWorkflow, StepError, StepFuture,
+    validate_request_id, OrchestrationRecord, OrchestrationStep, OrchestrationWorkflow, StepError,
+    StepFuture,
 };
 
 pub const CREATE_TODO_BATCH_OPERATION: &str = "todo.v1.create_batch";
@@ -54,15 +54,7 @@ impl OrchestrationStep for CreateTodoStep {
         caller_user_id: &'a str,
     ) -> StepFuture<'a, Result<Value, StepError>> {
         Box::pin(async move {
-            let title = match db::validate_todo_title(&self.title) {
-                Ok(t) => t,
-                Err(err) => {
-                    return Err(StepError::Rejected(DomainRejection::new(
-                        err.code,
-                        err.message,
-                    )));
-                }
-            };
+            let title = db::validate_todo_title(&self.title)?;
 
             let row = sqlx::query_as::<_, TodoRecord>(
                 r#"

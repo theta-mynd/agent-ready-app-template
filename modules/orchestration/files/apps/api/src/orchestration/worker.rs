@@ -69,9 +69,9 @@ pub async fn run_recovery_pass(
 
 /// Spawns a periodic background task that resumes expired-lease orchestrations.
 ///
-/// On scale-to-zero deployments (GCP Cloud Run Standard / Azure `dev`), idle instances do not
-/// run this loop; callers can always resume unfinished work by retrying with the same
-/// `request_id`.
+/// It is only an optimization: a repeated request with the same `request_id` always resumes
+/// unfinished work. On GCP Standard (`cpu_idle = true`) the loop gets CPU only while the instance
+/// handles a request, and in Azure `dev` it stops when the service scales to zero.
 pub fn spawn_recovery_worker(
     runtime: Arc<OrchestrationRuntime>,
     interval: Duration,

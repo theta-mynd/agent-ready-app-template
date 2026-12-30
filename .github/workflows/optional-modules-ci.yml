@@ -13,6 +13,12 @@ on:
       - "proto/**"
       - "buf.yaml"
       - "buf.gen.yaml"
+      # What the web files of the modules build on.
+      - "apps/web/src/env.ts"
+      - "apps/web/src/lib/server/**"
+      - "apps/web/biome.json"
+      - "apps/web/package.json"
+      - "apps/web/bun.lock"
       - "docker/postgres/initdb.d/**"
       - ".bun-version"
       - ".github/workflows/optional-modules-ci.yml"
@@ -27,6 +33,12 @@ on:
       - "proto/**"
       - "buf.yaml"
       - "buf.gen.yaml"
+      # What the web files of the modules build on.
+      - "apps/web/src/env.ts"
+      - "apps/web/src/lib/server/**"
+      - "apps/web/biome.json"
+      - "apps/web/package.json"
+      - "apps/web/bun.lock"
       - "docker/postgres/initdb.d/**"
       - ".bun-version"
       - ".github/workflows/optional-modules-ci.yml"
@@ -128,6 +140,8 @@ jobs:
       - name: Check Rust API Formatting, Clippy, Licenses, Migrations & Tests
         env:
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
+          # Build where rust-cache looks: the temporary project is outside its workspace.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/apps/api/target
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/apps/api"

@@ -1,6 +1,7 @@
 -- Idempotent cross-domain orchestration tables with strict tenant Row-Level Security (RLS)
 -- and a minimal SECURITY DEFINER helper that returns only tenant IDs with unfinished work.
 
+-- Only an operator sets the status 'failed', to end a run that can never finish.
 CREATE TABLE IF NOT EXISTS app.orchestrations (
   tenant_id uuid NOT NULL REFERENCES app.tenants(id) ON DELETE CASCADE,
   request_id text NOT NULL CHECK (char_length(btrim(request_id)) BETWEEN 1 AND 128),

@@ -3,22 +3,37 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine as _;
 use chrono::{DateTime, Utc};
+use prost::Message;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use std::future::Future;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::connect::{ConnectCode, ConnectError};
+use crate::connect::{ConnectCode, ConnectError, ERROR_REASON_TYPE};
 use crate::db;
+use crate::proto::common::v1::ErrorReason;
 
 use super::{
     canonical_json, rpc::CreateTodoBatchWorkflow, validate_request_id, DEFAULT_LEASE_DURATION,
     ERROR_REASON_IN_PROGRESS, ERROR_REASON_REQUEST_CONFLICT, MAX_OPERATION_CHARS,
 };
+
+/// Prefix of the step names under which the results of undo operations are stored.
+const UNDO_PREFIX: &str = "undo:";
+/// `app.orchestration_step_results.step_name` holds 128 characters, including `UNDO_PREFIX`.
+const MAX_STEP_NAME_CHARS: usize = 128 - UNDO_PREFIX.len();
+
+/// PostgreSQL ends the transaction of a step that sends nothing for this long, which frees its locks.
+/// Without it, an instance that gets no CPU after its response (Cloud Run with `cpu_idle = true`) or
+/// that lost its network would block the same step on every other instance.
+const STEP_IDLE_TIMEOUT: &str = "15s";
 
 pub type StepFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -46,19 +61,6 @@ impl DomainRejection {
         self
     }
 
-    pub fn from_connect_error(err: ConnectError) -> Result<Self, StepError> {
-        match err.code {
-            ConnectCode::Unavailable | ConnectCode::Internal => {
-                Err(StepError::Unavailable(err.message))
-            }
-            code => Ok(Self {
-                code,
-                message: err.message,
-                reason: None,
-            }),
-        }
-    }
-
     pub fn into_connect_error(self) -> ConnectError {
         let err = ConnectError::new(self.code, self.message);
         match self.reason {
@@ -74,6 +76,8 @@ impl DomainRejection {
             Some("already_exists") => ConnectCode::AlreadyExists,
             Some("permission_denied") => ConnectCode::PermissionDenied,
             Some("unauthenticated") => ConnectCode::Unauthenticated,
+            Some("unavailable") => ConnectCode::Unavailable,
+            Some("internal") => ConnectCode::Internal,
             _ => ConnectCode::Aborted,
         };
         Self {
@@ -86,13 +90,31 @@ impl DomainRejection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepError {
+    /// The domain refuses the step: the finished steps are undone and the caller gets the rejection.
     Rejected(DomainRejection),
+    /// The step could not run now and is tried again. The text is logged, not sent to the caller.
     Unavailable(String),
 }
 
+/// For the statements of a step. Data that PostgreSQL refuses (SQLSTATE class 22, "data exception",
+/// and 23, "integrity constraint violation") is refused again on every retry, so it is a rejection.
+/// Everything else counts as an outage.
 impl From<sqlx::Error> for StepError {
     fn from(err: sqlx::Error) -> Self {
-        Self::Unavailable(err.to_string())
+        let sqlstate = err.as_database_error().and_then(|db_err| db_err.code());
+        let rejection = match sqlstate.as_deref().and_then(|code| code.get(..2)) {
+            Some("22") => DomainRejection::new(
+                ConnectCode::InvalidArgument,
+                "the request contains a value that the database does not accept",
+            ),
+            Some("23") => DomainRejection::new(
+                ConnectCode::Aborted,
+                "the request conflicts with the current data",
+            ),
+            _ => return Self::Unavailable(err.to_string()),
+        };
+        tracing::warn!(error = %err, "database refused the data of an orchestration step");
+        Self::Rejected(rejection)
     }
 }
 
@@ -100,9 +122,32 @@ impl From<ConnectError> for StepError {
     fn from(err: ConnectError) -> Self {
         match err.code {
             ConnectCode::Unavailable | ConnectCode::Internal => Self::Unavailable(err.message),
-            code => Self::Rejected(DomainRejection::new(code, err.message)),
+            code => {
+                let reason = connect_error_reason(&err);
+                Self::Rejected(DomainRejection {
+                    code,
+                    message: err.message,
+                    reason,
+                })
+            }
         }
     }
+}
+
+/// The reason that `ConnectError::with_reason` attached to `err`.
+fn connect_error_reason(err: &ConnectError) -> Option<String> {
+    err.details
+        .iter()
+        .filter(|detail| detail.type_name == ERROR_REASON_TYPE)
+        .filter_map(|detail| STANDARD_NO_PAD.decode(&detail.value).ok())
+        .filter_map(|raw| ErrorReason::decode(raw.as_slice()).ok())
+        .map(|detail| detail.reason)
+        .find(|reason| !reason.trim().is_empty())
+}
+
+/// For the statements of `run_idempotent_step` itself: their failure is never a domain rejection.
+fn bookkeeping_error(err: sqlx::Error) -> StepError {
+    StepError::Unavailable(err.to_string())
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -132,8 +177,11 @@ struct StepResultRow {
 }
 
 pub trait OrchestrationStep: Send + Sync {
+    /// Unique within the workflow, 1 to 123 characters, and not starting with `undo:`. Results are
+    /// stored under this name, so keep it stable while runs are unfinished.
     fn name(&self) -> &str;
 
+    /// Changes the data of one domain through `conn`, the transaction that also stores the result.
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -141,6 +189,8 @@ pub trait OrchestrationStep: Send + Sync {
         caller_user_id: &'a str,
     ) -> StepFuture<'a, Result<Value, StepError>>;
 
+    /// Undoes `run`, given its stored result. There is no way back from here: every error, also a
+    /// rejection, leaves the run unfinished, and the undo is tried again.
     fn undo<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -153,6 +203,8 @@ pub trait OrchestrationStep: Send + Sync {
 pub trait OrchestrationWorkflow: Send + Sync {
     fn operation(&self) -> &str;
 
+    /// Checks the request and lists its steps. An error refuses the request before anything is
+    /// stored. A retry calls this again, so the same request must give the same steps.
     fn build_steps(
         &self,
         caller_user_id: &str,
@@ -162,7 +214,8 @@ pub trait OrchestrationWorkflow: Send + Sync {
     fn build_response(&self, step_outputs: &[Value]) -> Result<Value, ConnectError>;
 }
 
-/// Runs a single domain operation exactly once per `(tenant_id, request_id, step_name)`.
+/// Runs a single domain operation exactly once per `(tenant_id, request_id, step_name)`. The run
+/// `(tenant_id, request_id)` must exist in `app.orchestrations`.
 ///
 /// The domain mutation and its stored result in `app.orchestration_step_results` commit in the
 /// same tenant-scoped RLS transaction. Domain rejections roll back only the `SAVEPOINT` so the
@@ -180,11 +233,17 @@ where
     F: AsyncFnOnce(&mut PgConnection) -> Result<T, StepError>,
 {
     let mut tx = db::begin_tenant_tx(pool, tenant_id).await?;
+    sqlx::query("SELECT set_config('idle_in_transaction_session_timeout', $1, true)")
+        .bind(STEP_IDLE_TIMEOUT)
+        .execute(&mut *tx)
+        .await
+        .map_err(bookkeeping_error)?;
     let lock_key = format!("{tenant_id}:{request_id}:{step_name}");
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
         .bind(&lock_key)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(bookkeeping_error)?;
 
     if let Some(existing) = sqlx::query_as::<_, StepResultRow>(
         r#"
@@ -197,9 +256,10 @@ where
     .bind(request_id)
     .bind(step_name)
     .fetch_optional(&mut *tx)
-    .await?
+    .await
+    .map_err(bookkeeping_error)?
     {
-        tx.commit().await?;
+        tx.commit().await.map_err(bookkeeping_error)?;
         return match existing.status.as_str() {
             "succeeded" => {
                 let raw = existing
@@ -222,13 +282,15 @@ where
 
     sqlx::query("SAVEPOINT orchestration_step")
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(bookkeeping_error)?;
 
     match work(&mut tx).await {
         Ok(value) => {
             sqlx::query("RELEASE SAVEPOINT orchestration_step")
                 .execute(&mut *tx)
-                .await?;
+                .await
+                .map_err(bookkeeping_error)?;
             let serialized = serde_json::to_string(&value)
                 .map_err(|err| StepError::Unavailable(format!("serialize step result: {err}")))?;
             sqlx::query(
@@ -243,17 +305,20 @@ where
             .bind(step_name)
             .bind(serialized)
             .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
+            .await
+            .map_err(bookkeeping_error)?;
+            tx.commit().await.map_err(bookkeeping_error)?;
             Ok(value)
         }
         Err(StepError::Rejected(rej)) => {
             sqlx::query("ROLLBACK TO SAVEPOINT orchestration_step")
                 .execute(&mut *tx)
-                .await?;
+                .await
+                .map_err(bookkeeping_error)?;
             sqlx::query("RELEASE SAVEPOINT orchestration_step")
                 .execute(&mut *tx)
-                .await?;
+                .await
+                .map_err(bookkeeping_error)?;
             sqlx::query(
                 r#"
                 INSERT INTO app.orchestration_step_results
@@ -268,8 +333,9 @@ where
             .bind(&rej.message)
             .bind(rej.reason.as_deref())
             .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
+            .await
+            .map_err(bookkeeping_error)?;
+            tx.commit().await.map_err(bookkeeping_error)?;
             Err(StepError::Rejected(rej))
         }
         Err(StepError::Unavailable(msg)) => {
@@ -380,24 +446,42 @@ impl OrchestrationRuntime {
                 "operation must be between 1 and 128 characters",
             ));
         }
-        if !self.workflows.contains_key(operation) {
+        let Some(workflow) = self.workflows.get(operation) else {
             return Err(ConnectError::invalid_argument(format!(
                 "unknown orchestration operation '{operation}'"
             )));
-        }
+        };
 
+        let deadline = Instant::now() + self.caller_timeout;
         let canonical_payload = canonical_json(request_payload);
-        let record = self
-            .insert_or_load_run(
-                tenant_id,
-                &request_id,
-                operation,
-                &canonical_payload,
-                caller_user_id,
-            )
-            .await?;
+        let accept = async {
+            match build_checked_steps(workflow.as_ref(), caller_user_id, request_payload) {
+                Ok(_) => {
+                    self.insert_or_load_run(
+                        tenant_id,
+                        &request_id,
+                        operation,
+                        &canonical_payload,
+                        caller_user_id,
+                    )
+                    .await
+                }
+                // Do not store a request that can never run. An ID that is in use still gets its
+                // conflict or its stored outcome.
+                Err(invalid) => self.get_run(tenant_id, &request_id).await?.ok_or(invalid),
+            }
+        };
+        let record = tokio::time::timeout_at(deadline, accept)
+            .await
+            .map_err(|_| {
+                tracing::warn!("timed out while storing an orchestration request");
+                ConnectError::unavailable("service temporarily unavailable")
+            })??;
 
-        if record.operation != operation || record.request_payload != canonical_payload {
+        if record.operation != operation
+            || record.request_payload != canonical_payload
+            || record.caller_user_id != caller_user_id
+        {
             return Err(
                 ConnectError::aborted("request_id already used for a different request")
                     .with_reason(ERROR_REASON_REQUEST_CONFLICT),
@@ -409,7 +493,7 @@ impl OrchestrationRuntime {
         }
 
         let rx = self.spawn_or_attach(tenant_id, request_id);
-        await_in_flight(rx, self.caller_timeout).await
+        await_in_flight(rx, deadline).await
     }
 
     /// Resumes an existing orchestration run strictly inside `tenant_id` (used by recovery).
@@ -426,7 +510,7 @@ impl OrchestrationRuntime {
             return terminal;
         }
         let rx = self.spawn_or_attach(tenant_id, request_id);
-        await_in_flight(rx, self.caller_timeout).await
+        await_in_flight(rx, Instant::now() + self.caller_timeout).await
     }
 
     fn spawn_or_attach(
@@ -679,7 +763,17 @@ impl OrchestrationRuntime {
             return terminal;
         }
 
+        // Before anything that can fail for good: recovery takes the oldest leases first, so a run
+        // that cannot continue must move behind the others.
+        self.renew_lease(tenant_id, request_id).await?;
+
         let Some(workflow) = self.workflows.get(&record.operation).cloned() else {
+            tracing::error!(
+                %tenant_id,
+                request_id,
+                operation = %record.operation,
+                "no handler registered for the operation of a stored orchestration"
+            );
             return Err(ConnectError::internal(format!(
                 "no handler registered for orchestration operation '{}'",
                 record.operation
@@ -689,9 +783,17 @@ impl OrchestrationRuntime {
             tracing::error!(error = %err, "corrupt orchestration request payload");
             ConnectError::internal("corrupt orchestration request payload")
         })?;
-        let steps = workflow.build_steps(&record.caller_user_id, &payload)?;
-
-        self.renew_lease(tenant_id, request_id).await?;
+        let steps = build_checked_steps(workflow.as_ref(), &record.caller_user_id, &payload)
+            .map_err(|err| {
+                tracing::error!(
+                    %tenant_id,
+                    request_id,
+                    operation = %record.operation,
+                    error = %err.message,
+                    "a stored orchestration request no longer gives its steps"
+                );
+                ConnectError::internal("internal server error")
+            })?;
 
         if record.status == "running" {
             let mut outputs = Vec::with_capacity(steps.len());
@@ -718,10 +820,9 @@ impl OrchestrationRuntime {
                         break;
                     }
                     Err(StepError::Unavailable(msg)) => {
-                        self.expire_lease(tenant_id, request_id).await;
-                        return Err(ConnectError::unavailable(format!(
-                            "orchestration step '{step_name}' temporarily unavailable: {msg}"
-                        )));
+                        return Err(self
+                            .leave_unfinished(tenant_id, request_id, step_name, &msg)
+                            .await);
                     }
                 }
             }
@@ -760,14 +861,12 @@ impl OrchestrationRuntime {
         rejection: DomainRejection,
     ) -> Result<Value, ConnectError> {
         let succeeded = self.load_succeeded_steps(tenant_id, request_id).await?;
-        let step_names: HashSet<&str> = steps.iter().map(|s| s.name()).collect();
-        debug_assert_eq!(step_names.len(), steps.len(), "step names must be unique");
 
         for step in steps.iter().rev() {
             let Some(step_result) = succeeded.get(step.name()) else {
                 continue;
             };
-            let undo_name = format!("undo:{}", step.name());
+            let undo_name = format!("{UNDO_PREFIX}{}", step.name());
             match run_idempotent_step(
                 &self.pool,
                 tenant_id,
@@ -776,6 +875,14 @@ impl OrchestrationRuntime {
                 async |conn| {
                     step.undo(conn, tenant_id, caller_user_id, step_result)
                         .await
+                        .map_err(|err| match err {
+                            // A stored rejection would answer every later attempt, too, and the run
+                            // could never finish. Leave no result, so that the undo is tried again.
+                            StepError::Rejected(rej) => {
+                                StepError::Unavailable(format!("undo rejected: {}", rej.message))
+                            }
+                            unavailable => unavailable,
+                        })
                 },
             )
             .await
@@ -784,19 +891,14 @@ impl OrchestrationRuntime {
                     let _ = self.renew_lease(tenant_id, request_id).await;
                 }
                 Err(StepError::Unavailable(msg)) => {
-                    self.expire_lease(tenant_id, request_id).await;
-                    return Err(ConnectError::unavailable(format!(
-                        "compensation step '{undo_name}' temporarily unavailable: {msg}"
-                    )));
+                    return Err(self
+                        .leave_unfinished(tenant_id, request_id, &undo_name, &msg)
+                        .await);
                 }
-                Err(StepError::Rejected(undo_rej)) => {
-                    // Undo rejection is unexpected; expire lease and surface as unavailable so an
-                    // operator can inspect and retry cleanly.
-                    self.expire_lease(tenant_id, request_id).await;
-                    return Err(ConnectError::unavailable(format!(
-                        "compensation step '{undo_name}' rejected: {}",
-                        undo_rej.message
-                    )));
+                Err(StepError::Rejected(rej)) => {
+                    return Err(self
+                        .leave_unfinished(tenant_id, request_id, &undo_name, &rej.message)
+                        .await);
                 }
             }
         }
@@ -805,13 +907,62 @@ impl OrchestrationRuntime {
             .await?;
         Err(rejection.into_connect_error())
     }
+
+    /// Logs why `step_name` failed, lets anyone continue the run at once, and returns the answer for
+    /// the caller, which does not contain the text of the failure.
+    async fn leave_unfinished(
+        &self,
+        tenant_id: Uuid,
+        request_id: &str,
+        step_name: &str,
+        cause: &str,
+    ) -> ConnectError {
+        tracing::warn!(
+            %tenant_id,
+            request_id,
+            step = step_name,
+            error = cause,
+            "orchestration step failed; the run stays unfinished"
+        );
+        self.expire_lease(tenant_id, request_id).await;
+        ConnectError::unavailable(format!(
+            "orchestration step '{step_name}' is temporarily unavailable; retry with the same request_id"
+        ))
+    }
+}
+
+/// Builds the steps of a request and checks their names. Two steps with one name would share one
+/// stored result, so the second one would never run.
+fn build_checked_steps(
+    workflow: &dyn OrchestrationWorkflow,
+    caller_user_id: &str,
+    request_payload: &Value,
+) -> Result<Vec<Box<dyn OrchestrationStep>>, ConnectError> {
+    let steps = workflow.build_steps(caller_user_id, request_payload)?;
+    let mut names = HashSet::with_capacity(steps.len());
+    for step in &steps {
+        let name = step.name();
+        let valid = !name.trim().is_empty()
+            && name.chars().count() <= MAX_STEP_NAME_CHARS
+            && !name.starts_with(UNDO_PREFIX)
+            && names.insert(name);
+        if !valid {
+            tracing::error!(
+                operation = workflow.operation(),
+                step = name,
+                "invalid or duplicate orchestration step name"
+            );
+            return Err(ConnectError::internal("internal server error"));
+        }
+    }
+    Ok(steps)
 }
 
 async fn await_in_flight(
     mut rx: watch::Receiver<Option<InFlightResult>>,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Value, ConnectError> {
-    let waited = tokio::time::timeout(timeout, rx.wait_for(Option::is_some)).await;
+    let waited = tokio::time::timeout_at(deadline, rx.wait_for(Option::is_some)).await;
     match waited {
         Ok(Ok(guard)) => guard.clone().unwrap_or_else(|| {
             Err(
@@ -853,5 +1004,43 @@ fn terminal_result(record: &OrchestrationRecord) -> Option<Result<Value, Connect
                 .unwrap_or_else(|| "orchestration failed".to_string()),
         ))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_error_keeps_the_code_message_and_reason_of_a_domain_error() {
+        let err = ConnectError::already_exists("already a member").with_reason("already_member");
+        assert_eq!(
+            StepError::from(err),
+            StepError::Rejected(
+                DomainRejection::new(ConnectCode::AlreadyExists, "already a member")
+                    .with_reason("already_member")
+            )
+        );
+        assert_eq!(
+            StepError::from(ConnectError::internal("internal server error")),
+            StepError::Unavailable("internal server error".to_string())
+        );
+    }
+
+    #[test]
+    fn stored_rejection_keeps_every_code() {
+        for code in [
+            ConnectCode::InvalidArgument,
+            ConnectCode::Unauthenticated,
+            ConnectCode::PermissionDenied,
+            ConnectCode::NotFound,
+            ConnectCode::AlreadyExists,
+            ConnectCode::Aborted,
+            ConnectCode::Unavailable,
+            ConnectCode::Internal,
+        ] {
+            let stored = DomainRejection::from_stored(Some(code.as_str().to_string()), None, None);
+            assert_eq!(stored.code, code);
+        }
     }
 }

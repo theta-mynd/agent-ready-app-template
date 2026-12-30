@@ -169,7 +169,7 @@ modules/<id>/
   - 本 ADR の実装前に生成したプロジェクトにはアンカーがない。`add` はファイルを作成し、それ以外の編集内容を表示する。
   - `modules/**` やアンカーファイル変更時のモジュール検証 CI 実行時間が増える（パスフィルターで限定）。
 - **各モジュールの PR で確定する論点:**
-  - *（`#439` で確定）* スケールトゥゼロ環境（GCP Cloud Run Standard / Azure `dev`）における `orchestration` の未完了処理は、追加費用 `$0` で同じ `request_id` の次回リクエストにより必ず再開する。常時稼働インスタンスでは定期リカバリワーカー（`ORCHESTRATION_RECOVERY_INTERVAL_SECS`、既定 `30`）も併用し、再試行なしの自動復旧が必要な場合のみ `min_instance_count = 1` または定期トリガーを採用する。
+  - *（`#439` で確定）* スケールトゥゼロ環境（GCP Cloud Run Standard / Azure `dev`）における `orchestration` の未完了処理は、追加費用 `$0` で同じ `request_id` の次回リクエストにより必ず再開する。リクエストの合間にも CPU が割り当てられるインスタンスでは、定期リカバリワーカー（`ORCHESTRATION_RECOVERY_INTERVAL_SECS`、既定 `30`）も併用する。GCP で再試行なしの自動復旧が必要な場合のみ、`min_instance_count = 1` と `cpu_idle = false` の両方を設定する（最小インスタンスだけでは、リクエストの合間に CPU が割り当てられない）か、定期トリガーを追加する。
   - *（`#439` で確定）* テナント横断スキャンは、期限切れリースを持つ `tenant_id` のみを返す最小権限の `SECURITY DEFINER` 関数（`app.list_unfinished_orchestration_tenants`）を使用し、実データの読取・更新はすべてテナントごとの `FORCE RLS` トランザクション内で行う。`files`（`#435`）の日次クリーンアップも同じ方針とする。
   - `files`（`#435`）に再利用可能な `shadcn-svelte` ファイルアップロードコンポーネント（`apps/web/src/lib/components/`）を同梱するか。
   - S3 の CORS＋`If-None-Match`＋`x-amz-checksum-sha256`＋`ListBucket` 挙動（`#435`）および DynamoDB PITR＋VPC Gateway Endpoint（`#436`）の実 AWS 検証。
