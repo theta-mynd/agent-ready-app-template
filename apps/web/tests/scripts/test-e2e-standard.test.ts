@@ -1020,7 +1020,12 @@ describe('time-balanced parallel grouping', () => {
 	function makeReport(
 		files: Array<{
 			file: string;
-			specs: Array<{ title: string; results?: Array<{ status: string; duration?: number }> }>;
+			specs: Array<{
+				title: string;
+				expectedStatus?: string;
+				status?: string;
+				results?: Array<{ status: string; duration?: number }>;
+			}>;
 		}>
 	) {
 		return {
@@ -1033,6 +1038,8 @@ describe('time-balanced parallel grouping', () => {
 					tests: [
 						{
 							projectName: 'chromium',
+							expectedStatus: spec.expectedStatus ?? 'passed',
+							status: spec.status,
 							results: spec.results ?? []
 						}
 					]
@@ -1083,6 +1090,67 @@ describe('time-balanced parallel grouping', () => {
 			[JSON.stringify(['a.spec.ts', 'chromium', 'fast'])]: 1200,
 			[JSON.stringify(['b.spec.ts', 'chromium', 'slow'])]: 8000
 		});
+	});
+
+	it('keeps the previous duration of a test that failed', () => {
+		const timesPath = join(createTempDir(), 'test-reports/e2e-times.json');
+		const reportWith = (status: string, result: { status: string; duration: number }) =>
+			makeReport([{ file: 'a.spec.ts', specs: [{ title: 'flow', status, results: [result] }] }]);
+
+		// A crash before the test starts (e.g. a missing browser) reports 0 ms.
+		writeE2eTestTimes(timesPath, reportWith('unexpected', { status: 'failed', duration: 0 }));
+		expect(readE2eTestTimes(timesPath)).toEqual({});
+
+		writeE2eTestTimes(timesPath, reportWith('expected', { status: 'passed', duration: 700 }));
+		writeE2eTestTimes(
+			timesPath,
+			reportWith('unexpected', { status: 'timedOut', duration: 30_000 })
+		);
+		expect(readE2eTestTimes(timesPath)).toEqual({
+			[JSON.stringify(['a.spec.ts', 'chromium', 'flow'])]: 700
+		});
+	});
+
+	it('gives no weight to tests that are skipped while listing', () => {
+		const report = makeReport([
+			{
+				file: 'mock.spec.ts',
+				specs: [
+					{ title: 'off', expectedStatus: 'skipped' },
+					{ title: 'off too', expectedStatus: 'skipped' },
+					{ title: 'off as well', expectedStatus: 'skipped' }
+				]
+			},
+			{ file: 'a.spec.ts', specs: [{ title: 'a1' }, { title: 'a2' }] },
+			{ file: 'b.spec.ts', specs: [{ title: 'b1' }] },
+			{ file: 'c.spec.ts', specs: [{ title: 'c1' }] }
+		]);
+		const recordedTimes = { [JSON.stringify(['a.spec.ts', 'chromium', 'a1'])]: 900 };
+
+		for (const times of [undefined, recordedTimes]) {
+			const groups = planParallelSpecGroups({
+				expectedReport: report,
+				groupCount: 2,
+				recordedTimes: times
+			});
+			expect(groups.map((g) => g.specFiles)).toEqual([
+				['a.spec.ts', 'mock.spec.ts'],
+				['b.spec.ts', 'c.spec.ts']
+			]);
+			expect(groups[0].estimatedWeight).toBe(groups[1].estimatedWeight);
+		}
+	});
+
+	it('never returns an empty group, even when spec files weigh nothing', () => {
+		const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts'];
+		const groups = planParallelSpecGroups({
+			expectedReport: makeReport(files.map((file) => ({ file, specs: [{ title: 't' }] }))),
+			groupCount: 4,
+			recordedTimes: Object.fromEntries(
+				files.map((file) => [JSON.stringify([file, 'chromium', 't']), 0])
+			)
+		});
+		expect(groups.map((g) => g.specFiles)).toEqual(files.map((file) => [file]));
 	});
 
 	it('falls back to test count before the first run and balances by duration afterwards', () => {

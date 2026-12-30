@@ -826,6 +826,8 @@ interface PlaywrightJsonResult {
 
 interface PlaywrightJsonTest {
 	projectName?: string;
+	/** `skipped` when `test.skip(condition)` or `test.fixme()` already applied while loading the file. */
+	expectedStatus?: string;
 	status?: string;
 	results?: PlaywrightJsonResult[];
 }
@@ -870,19 +872,25 @@ function normalizeSpecFilePath(file: string | undefined): string {
 	return (file ?? '').replace(/\\/g, '/');
 }
 
+function isValidDuration(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
 export interface ParallelSpecGroup {
 	specFiles: string[];
 	estimatedWeight: number;
 }
 
 /**
- * Extracts per-test execution durations (ms) keyed by the same canonical key used by
- * `extractPlaywrightTestInventory`. Skipped results are ignored; non-skipped results are summed.
+ * Calls `visit` for every test in a Playwright JSON report (`playwright test --list --reporter=json`
+ * or merged `test-reports/e2e.json`) with a key that is the same in both kinds of report.
  */
-export function extractPlaywrightTestDurations(report: unknown): Record<string, number> {
-	const durations: Record<string, number> = {};
+function forEachPlaywrightTest(
+	report: unknown,
+	visit: (entry: { key: string; specFile: string; test: PlaywrightJsonTest }) => void
+): void {
 	if (!report || typeof report !== 'object') {
-		return durations;
+		return;
 	}
 
 	const walkSuites = (
@@ -905,25 +913,10 @@ export function extractPlaywrightTestDurations(report: unknown): Record<string, 
 					const specFile = normalizeSpecFilePath(spec.file) || suiteFile;
 					const specTitle = spec.title ?? '';
 					const tests = Array.isArray(spec.tests) ? spec.tests : [];
-					for (const testEntry of tests) {
-						const results = Array.isArray(testEntry.results) ? testEntry.results : [];
-						let ranDuration = 0;
-						let ranAny = false;
-						for (const result of results) {
-							if (result.status === 'skipped') continue;
-							if (
-								typeof result.duration === 'number' &&
-								Number.isFinite(result.duration) &&
-								result.duration >= 0
-							) {
-								ranDuration += result.duration;
-								ranAny = true;
-							}
-						}
-						if (!ranAny) continue;
-						const projectName = testEntry.projectName ?? '';
+					for (const test of tests) {
+						const projectName = test.projectName ?? '';
 						const key = JSON.stringify([specFile, projectName, ...nextTitlePath, specTitle]);
-						durations[key] = ranDuration;
+						visit({ key, specFile, test });
 					}
 				}
 			}
@@ -933,6 +926,25 @@ export function extractPlaywrightTestDurations(report: unknown): Record<string, 
 	};
 
 	walkSuites((report as PlaywrightJsonReport).suites, '', []);
+}
+
+/**
+ * Extracts per-test execution durations (ms) keyed by the same canonical key used by
+ * `extractPlaywrightTestInventory`. Skipped results are ignored; non-skipped results are summed.
+ * Failed tests are left out: a crash (0 ms) or a timeout does not tell how long the test takes.
+ */
+export function extractPlaywrightTestDurations(report: unknown): Record<string, number> {
+	const durations: Record<string, number> = {};
+	forEachPlaywrightTest(report, ({ key, test }) => {
+		if (test.status === 'unexpected') return;
+		const measured = (Array.isArray(test.results) ? test.results : [])
+			.filter((result) => result.status !== 'skipped')
+			.map((result) => result.duration)
+			.filter(isValidDuration);
+		if (measured.length > 0) {
+			durations[key] = measured.reduce((sum, duration) => sum + duration, 0);
+		}
+	});
 	return durations;
 }
 
@@ -950,7 +962,7 @@ export function readE2eTestTimes(timesPath: string): Record<string, number> {
 		}
 		const times: Record<string, number> = {};
 		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+			if (isValidDuration(value)) {
 				times[key] = value;
 			}
 		}
@@ -993,7 +1005,8 @@ export function formatPlaywrightTestList(specFiles: readonly string[]): string {
  * Distributes spec files across up to `groupCount` groups using longest-processing-time-first
  * (LPT) greedy balancing. Uses recorded durations when any test in `expectedReport` has a saved
  * time (scoring unmeasured tests as the average of known ones); otherwise balances by test count.
- * Spec files are never split, and every returned group is non-empty.
+ * Tests that `--list` already reports as skipped weigh nothing. Spec files are never split, and
+ * every returned group is non-empty.
  */
 export function planParallelSpecGroups(options: {
 	expectedReport: unknown;
@@ -1001,53 +1014,38 @@ export function planParallelSpecGroups(options: {
 	recordedTimes?: Readonly<Record<string, number>>;
 }): ParallelSpecGroup[] {
 	const { expectedReport, groupCount, recordedTimes = {} } = options;
-	const inventory = extractPlaywrightTestInventory(expectedReport);
-	const testsByFile = new Map<string, string[]>();
-
-	for (const [key, count] of inventory.testCounts.entries()) {
-		const parsed = JSON.parse(key) as [string, ...string[]];
-		const specFile = normalizeSpecFilePath(parsed[0]);
-		if (!specFile) continue;
-		const list = testsByFile.get(specFile) ?? [];
-		for (let i = 0; i < count; i += 1) {
-			list.push(key);
+	const runnableByFile = new Map<string, string[]>();
+	forEachPlaywrightTest(expectedReport, ({ key, specFile, test }) => {
+		if (!specFile) return;
+		const keys = runnableByFile.get(specFile) ?? [];
+		if (test.expectedStatus !== 'skipped') {
+			keys.push(key);
 		}
-		testsByFile.set(specFile, list);
-	}
+		runnableByFile.set(specFile, keys);
+	});
 
-	if (testsByFile.size === 0 || groupCount <= 0) {
+	if (runnableByFile.size === 0 || groupCount <= 0) {
 		return [];
 	}
 
-	let knownSum = 0;
-	let knownCount = 0;
-	for (const keys of testsByFile.values()) {
-		for (const key of keys) {
-			const time = recordedTimes[key];
-			if (typeof time === 'number' && Number.isFinite(time) && time >= 0) {
-				knownSum += time;
-				knownCount += 1;
-			}
-		}
-	}
+	const knownTimes = [...runnableByFile.values()]
+		.flat()
+		.map((key) => recordedTimes[key])
+		.filter(isValidDuration);
+	// Without any recorded time every test weighs 1, which balances the groups by test count.
+	const defaultWeight =
+		knownTimes.length > 0
+			? Math.max(knownTimes.reduce((sum, time) => sum + time, 0) / knownTimes.length, 1)
+			: 1;
 
-	const useTimes = knownCount > 0;
-	const averageTime = useTimes ? Math.max(knownSum / knownCount, 1) : 1;
-
-	const weightedFiles = [...testsByFile.entries()]
-		.map(([specFile, keys]) => {
-			let weight = 0;
-			if (useTimes) {
-				for (const key of keys) {
-					const time = recordedTimes[key];
-					weight +=
-						typeof time === 'number' && Number.isFinite(time) && time >= 0 ? time : averageTime;
-				}
-			} else {
-				weight = keys.length;
-			}
-			return { specFile, weight };
-		})
+	const weightedFiles = [...runnableByFile.entries()]
+		.map(([specFile, keys]) => ({
+			specFile,
+			weight: keys.reduce((sum, key) => {
+				const time = recordedTimes[key];
+				return sum + (isValidDuration(time) ? time : defaultWeight);
+			}, 0)
+		}))
 		.sort((a, b) => b.weight - a.weight || a.specFile.localeCompare(b.specFile));
 
 	const effectiveGroups = Math.min(groupCount, weightedFiles.length);
@@ -1057,14 +1055,16 @@ export function planParallelSpecGroups(options: {
 	}));
 
 	for (const entry of weightedFiles) {
-		let bestIdx = 0;
-		for (let i = 1; i < groups.length; i += 1) {
-			if (groups[i].estimatedWeight < groups[bestIdx].estimatedWeight) {
-				bestIdx = i;
-			}
-		}
-		groups[bestIdx].specFiles.push(entry.specFile);
-		groups[bestIdx].estimatedWeight += entry.weight;
+		// Equal weights go to the group with fewer files, so files that weigh 0 still fill empty groups.
+		const target = groups.reduce((best, group) =>
+			group.estimatedWeight < best.estimatedWeight ||
+			(group.estimatedWeight === best.estimatedWeight &&
+				group.specFiles.length < best.specFiles.length)
+				? group
+				: best
+		);
+		target.specFiles.push(entry.specFile);
+		target.estimatedWeight += entry.weight;
 	}
 
 	return groups;
@@ -1080,51 +1080,16 @@ export function extractPlaywrightTestInventory(report: unknown): PlaywrightTestI
 	const unexecuted: string[] = [];
 	let total = 0;
 
-	if (!report || typeof report !== 'object') {
-		return { testCounts, specFiles, total, unexecuted };
-	}
-
-	const walkSuites = (
-		suites: PlaywrightJsonSuite[] | undefined,
-		inheritedFile: string,
-		titlePath: string[]
-	) => {
-		if (!Array.isArray(suites)) return;
-		for (const suite of suites) {
-			const suiteFile = normalizeSpecFilePath(suite.file) || inheritedFile;
-			const rawTitle = suite.title ?? '';
-			const normalizedTitle = normalizeSpecFilePath(rawTitle);
-			const nextTitlePath =
-				rawTitle && rawTitle !== suite.file && normalizedTitle !== suiteFile
-					? [...titlePath, rawTitle]
-					: titlePath;
-
-			if (Array.isArray(suite.specs)) {
-				for (const spec of suite.specs) {
-					const specFile = normalizeSpecFilePath(spec.file) || suiteFile;
-					if (specFile) {
-						specFiles.add(specFile);
-					}
-					const specTitle = spec.title ?? '';
-					const tests = Array.isArray(spec.tests) ? spec.tests : [];
-					for (const testEntry of tests) {
-						const projectName = testEntry.projectName ?? '';
-						const key = JSON.stringify([specFile, projectName, ...nextTitlePath, specTitle]);
-						total += 1;
-						testCounts.set(key, (testCounts.get(key) ?? 0) + 1);
-						const results = Array.isArray(testEntry.results) ? testEntry.results : [];
-						if (results.length === 0) {
-							unexecuted.push(key);
-						}
-					}
-				}
-			}
-
-			walkSuites(suite.suites, suiteFile, nextTitlePath);
+	forEachPlaywrightTest(report, ({ key, specFile, test }) => {
+		if (specFile) {
+			specFiles.add(specFile);
 		}
-	};
-
-	walkSuites((report as PlaywrightJsonReport).suites, '', []);
+		total += 1;
+		testCounts.set(key, (testCounts.get(key) ?? 0) + 1);
+		if (!Array.isArray(test.results) || test.results.length === 0) {
+			unexecuted.push(key);
+		}
+	});
 	return { testCounts, specFiles, total, unexecuted };
 }
 
@@ -2057,7 +2022,9 @@ export async function runStandardE2e(
 		);
 
 		// 10. Run every shard in parallel
-		const hasRecordedTimes = Object.keys(recordedTimes).length > 0;
+		const hasRecordedTimes = [...expectedInventory.testCounts.keys()].some((key) =>
+			Object.hasOwn(recordedTimes, key)
+		);
 		console.log(
 			`[test:e2e:standard] Running ${effectiveParallel} parallel Playwright group(s) (${
 				hasRecordedTimes ? 'time-balanced from e2e-times.json' : 'balanced by test count'
