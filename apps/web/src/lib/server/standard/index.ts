@@ -1,8 +1,14 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import type { ServerConfig } from '../env.js';
 import {
+	type ActiveTenantResolution,
 	type ApiCaller,
 	type BackendAdapter,
+	type InvitedAccessCheckResult,
+	type TenantInvitation,
+	type TenantMember,
+	type TenantMembersLoadResult,
+	type TenantRoleName,
 	type TenantSummary,
 	type TodoItem,
 	type TodosLoadResult,
@@ -15,10 +21,17 @@ import {
 	createApiTodo,
 	createRequestDeadline,
 	deleteApiTodo,
+	findApiErrorReason,
 	getActiveTenant,
+	inviteApiMember,
+	listApiMembers,
 	listApiTodos,
+	listTenants,
+	removeApiMember,
 	resolveActiveTenantContext,
+	revokeApiInvitation,
 	toggleApiTodo,
+	updateApiMemberRole,
 	updateApiTodo
 } from './api-client.js';
 import { createStandardAuthSessionStore } from './auth-db.js';
@@ -39,6 +52,9 @@ async function resolveMutationTenantId(
 		config,
 		options
 	);
+	if (!activeTenant) {
+		throw new ConnectError('You do not belong to any tenant.', Code.NotFound);
+	}
 	return activeTenant.id;
 }
 
@@ -73,29 +89,177 @@ export const standardBackend: BackendAdapter = {
 		return UNCONFIGURED_LIGHT_DATASTORE;
 	},
 
-	async resolveOptionalActiveTenant(
+	async resolveTenantShellContext(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
-		config: ServerConfig
-	): Promise<TenantSummary | null> {
+		config: ServerConfig,
+		prefetchedTenants?: TenantSummary[]
+	): Promise<ActiveTenantResolution> {
 		if (!config.apiConfigured) {
-			return null;
+			return { activeTenant: null, tenants: [], resolved: false };
 		}
 		try {
-			const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+			const callOptions: ApiCallOptions = {
+				deadlineMs: createRequestDeadline(),
+				...(prefetchedTenants ? { prefetchedTenants } : {})
+			};
 			const context = await resolveActiveTenantContext(
 				user,
 				preferredTenantId,
 				config,
 				callOptions
 			);
-			return context.activeTenant;
+			return {
+				activeTenant: context.activeTenant,
+				tenants: context.tenants,
+				resolved: true
+			};
 		} catch (err) {
 			// Allow shell layout to render even if the backend API is temporarily unavailable. Pages
 			// that load no other API data show no error, so this log is the only trace of a stall.
 			console.error('[api] active tenant unavailable:', err);
-			return null;
+			return {
+				activeTenant: null,
+				tenants: [],
+				resolved: false,
+				error: standardBackend.formatError(err, config)
+			};
 		}
+	},
+
+	async checkInvitedUserAccess(
+		user: ApiCaller,
+		config: ServerConfig
+	): Promise<InvitedAccessCheckResult> {
+		if (!config.apiConfigured || user.emailVerified !== true) {
+			return { allowed: false, tenants: [] };
+		}
+		const tenants = await listTenants(user, config, { deadlineMs: createRequestDeadline() });
+		return { allowed: tenants.length > 0, tenants };
+	},
+
+	async loadTenantMembers(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		config: ServerConfig
+	): Promise<TenantMembersLoadResult> {
+		if (!config.apiConfigured) {
+			return {
+				activeTenant: null,
+				members: [],
+				invitations: [],
+				forbidden: false,
+				connectionError: null
+			};
+		}
+
+		try {
+			const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+			const { activeTenant } = await resolveActiveTenantContext(
+				user,
+				preferredTenantId,
+				config,
+				callOptions
+			);
+			if (!activeTenant) {
+				return {
+					activeTenant: null,
+					members: [],
+					invitations: [],
+					forbidden: false,
+					connectionError: null
+				};
+			}
+			if (activeTenant.role !== 'owner' && activeTenant.role !== 'admin') {
+				return {
+					activeTenant,
+					members: [],
+					invitations: [],
+					forbidden: true,
+					connectionError: null
+				};
+			}
+			const { members, invitations } = await listApiMembers(
+				user,
+				activeTenant.id,
+				config,
+				callOptions
+			);
+			return {
+				activeTenant,
+				members,
+				invitations,
+				forbidden: false,
+				connectionError: null
+			};
+		} catch (err) {
+			if (err instanceof ConnectError && err.code === Code.PermissionDenied) {
+				return {
+					activeTenant: null,
+					members: [],
+					invitations: [],
+					forbidden: true,
+					connectionError: null
+				};
+			}
+			return {
+				activeTenant: null,
+				members: [],
+				invitations: [],
+				forbidden: false,
+				connectionError: standardBackend.formatError(err, config)
+			};
+		}
+	},
+
+	async inviteTenantMember(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		email: string,
+		role: TenantRoleName,
+		config: ServerConfig
+	): Promise<TenantInvitation> {
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		return inviteApiMember(user, tenantId, email, role, config, callOptions);
+	},
+
+	async revokeTenantInvitation(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		invitationId: string,
+		config: ServerConfig
+	): Promise<void> {
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		await revokeApiInvitation(user, tenantId, invitationId, config, callOptions);
+	},
+
+	async updateTenantMemberRole(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		targetUserId: string,
+		role: TenantRoleName,
+		config: ServerConfig
+	): Promise<TenantMember> {
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		return updateApiMemberRole(user, tenantId, targetUserId, role, config, callOptions);
+	},
+
+	async removeTenantMember(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		targetUserId: string,
+		config: ServerConfig
+	): Promise<void> {
+		const callOptions: ApiCallOptions = { deadlineMs: createRequestDeadline() };
+		const tenantId = await resolveMutationTenantId(user, preferredTenantId, config, callOptions);
+		await removeApiMember(user, tenantId, targetUserId, config, callOptions);
+	},
+
+	findErrorReason(err: unknown): string | undefined {
+		return findApiErrorReason(err);
 	},
 
 	async loadTodos(
@@ -123,6 +287,17 @@ export const standardBackend: BackendAdapter = {
 				config,
 				callOptions
 			);
+			if (!activeTenant) {
+				return {
+					architecture: 'standard',
+					firestore: UNCONFIGURED_LIGHT_DATASTORE,
+					apiConfigured: true,
+					activeTenant: null,
+					tenants: [],
+					todos: [],
+					connectionError: null
+				};
+			}
 			const todos = await listApiTodos(user, activeTenant.id, 50, config, callOptions);
 			return {
 				architecture: 'standard',

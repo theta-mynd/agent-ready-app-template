@@ -4,6 +4,8 @@ import type { ServerConfig } from '#lib/server/env.js';
 
 const apiClientMocks = vi.hoisted(() => ({
 	resolveActiveTenantContext: vi.fn(),
+	listTenants: vi.fn(),
+	listApiMembers: vi.fn(),
 	listApiTodos: vi.fn(),
 	createApiTodo: vi.fn(),
 	toggleApiTodo: vi.fn(),
@@ -19,6 +21,8 @@ vi.mock('#lib/server/standard/api-client.js', async () => {
 	return {
 		...actual,
 		resolveActiveTenantContext: apiClientMocks.resolveActiveTenantContext,
+		listTenants: apiClientMocks.listTenants,
+		listApiMembers: apiClientMocks.listApiMembers,
 		listApiTodos: apiClientMocks.listApiTodos,
 		createApiTodo: apiClientMocks.createApiTodo,
 		toggleApiTodo: apiClientMocks.toggleApiTodo,
@@ -79,7 +83,7 @@ describe('standardBackend deadlines and error mapping', () => {
 		vi.clearAllMocks();
 	});
 
-	it('returns null from resolveOptionalActiveTenant when API times out', async () => {
+	it('returns unresolved shell context from resolveTenantShellContext when API times out', async () => {
 		apiClientMocks.resolveActiveTenantContext.mockRejectedValueOnce(
 			new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE, {
 				cause: new ConnectError('the operation timed out', Code.DeadlineExceeded)
@@ -88,13 +92,18 @@ describe('standardBackend deadlines and error mapping', () => {
 
 		const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-		const result = await standardBackend.resolveOptionalActiveTenant(
+		const result = await standardBackend.resolveTenantShellContext(
 			user,
 			'tenant-1',
 			makeStandardConfig()
 		);
 
-		expect(result).toBeNull();
+		expect(result).toEqual({
+			activeTenant: null,
+			tenants: [],
+			resolved: false,
+			error: API_TIMEOUT_ERROR_MESSAGE
+		});
 		// The shell renders without a tenant and shows no error, so the log is the only trace.
 		expect(errorSpy).toHaveBeenCalledWith(
 			'[api] active tenant unavailable:',
@@ -110,6 +119,61 @@ describe('standardBackend deadlines and error mapping', () => {
 			expect.any(Object),
 			expect.objectContaining({ deadlineMs: expect.any(Number) })
 		);
+	});
+
+	it('checks invited user access only for verified emails via listTenants', async () => {
+		const config = makeStandardConfig();
+		const unverified = await standardBackend.checkInvitedUserAccess(
+			{ ...user, emailVerified: false },
+			config
+		);
+		expect(unverified).toEqual({ allowed: false, tenants: [] });
+		expect(apiClientMocks.listTenants).not.toHaveBeenCalled();
+
+		apiClientMocks.listTenants.mockResolvedValueOnce([tenant]);
+		const verified = await standardBackend.checkInvitedUserAccess(
+			{ ...user, emailVerified: true },
+			config
+		);
+		expect(verified).toEqual({ allowed: true, tenants: [tenant] });
+
+		apiClientMocks.listTenants.mockResolvedValueOnce([]);
+		const none = await standardBackend.checkInvitedUserAccess(
+			{ ...user, emailVerified: true },
+			config
+		);
+		expect(none).toEqual({ allowed: false, tenants: [] });
+	});
+
+	it('gates loadTenantMembers by role and returns members for owner/admin', async () => {
+		const config = makeStandardConfig();
+		apiClientMocks.resolveActiveTenantContext.mockResolvedValueOnce({
+			activeTenant: { ...tenant, role: 'member' },
+			tenants: [{ ...tenant, role: 'member' }]
+		});
+		const denied = await standardBackend.loadTenantMembers(user, tenant.id, config);
+		expect(denied.forbidden).toBe(true);
+		expect(apiClientMocks.listApiMembers).not.toHaveBeenCalled();
+
+		apiClientMocks.resolveActiveTenantContext.mockResolvedValueOnce({
+			activeTenant: { ...tenant, isPersonal: false, role: 'admin' },
+			tenants: [{ ...tenant, isPersonal: false, role: 'admin' }]
+		});
+		apiClientMocks.listApiMembers.mockResolvedValueOnce({
+			members: [
+				{
+					userId: user.id,
+					email: user.email,
+					displayName: 'Dev User',
+					role: 'admin',
+					createdAt: ''
+				}
+			],
+			invitations: []
+		});
+		const allowed = await standardBackend.loadTenantMembers(user, tenant.id, config);
+		expect(allowed.forbidden).toBe(false);
+		expect(allowed.members).toHaveLength(1);
 	});
 
 	it('shares a single request deadline across resolveActiveTenantContext and listApiTodos in loadTodos', async () => {

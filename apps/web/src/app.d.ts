@@ -15,6 +15,7 @@ declare global {
 			} | null;
 			isAuthorized: boolean;
 			authMode: 'stateless' | 'e2e-memory-sqlite' | 'postgres-db';
+			prefetchedTenants?: import('#lib/server/types.js').TenantSummary[];
 		}
 	}
 }

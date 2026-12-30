@@ -95,8 +95,42 @@ export const lightBackend: BackendAdapter = {
 		return getFirestoreStatusSync(config);
 	},
 
-	async resolveOptionalActiveTenant() {
-		return null;
+	async resolveTenantShellContext() {
+		return { activeTenant: null, tenants: [], resolved: false };
+	},
+
+	async checkInvitedUserAccess() {
+		return { allowed: false, tenants: [] };
+	},
+
+	async loadTenantMembers() {
+		return {
+			activeTenant: null,
+			members: [],
+			invitations: [],
+			forbidden: true,
+			connectionError: null
+		};
+	},
+
+	async inviteTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async revokeTenantInvitation() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async updateTenantMemberRole() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async removeTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	findErrorReason() {
+		return undefined;
 	},
 
 	async loadTodos(

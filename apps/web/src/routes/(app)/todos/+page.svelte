@@ -21,7 +21,6 @@ let { data, form }: PageProps = $props();
 
 let newTitle = $state('');
 let creating = $state(false);
-let switchingTenantId = $state<string | null>(null);
 let editingId = $state<string | null>(null);
 let editingTitle = $state('');
 let pendingActions = $state<Record<string, 'toggle' | 'update' | 'delete'>>({});
@@ -76,23 +75,6 @@ const handleCreate: SubmitFunction = ({ cancel }) => {
 		}
 	};
 };
-
-function handleSwitchTenant(tenantId: string): SubmitFunction {
-	return ({ cancel }) => {
-		if (switchingTenantId) {
-			cancel();
-			return;
-		}
-		switchingTenantId = tenantId;
-		return async ({ update }) => {
-			try {
-				await update();
-			} finally {
-				switchingTenantId = null;
-			}
-		};
-	};
-}
 
 function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): SubmitFunction {
 	return ({ cancel }) => {
@@ -197,41 +179,6 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 			</div>
 		</Card.Header>
 		<Card.Content class="flex flex-col gap-4">
-			{#if isStandard && data.tenants.length > 1}
-				<div
-					class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-3"
-				>
-					<span class="text-xs font-medium text-muted-foreground"
-						>{m.todos_workspace_tenant()}</span
-					>
-					<div class="flex flex-wrap items-center gap-1.5">
-						{#each data.tenants as tenant (tenant.id)}
-							{@const isActive = data.activeTenant?.id === tenant.id}
-							<form
-								method="POST"
-								action="?/switchTenant"
-								use:enhance={handleSwitchTenant(tenant.id)}
-							>
-								<input type="hidden" name="tenantId" value={tenant.id}>
-								<Button
-									type="submit"
-									size="sm"
-									variant={isActive ? 'secondary' : 'outline'}
-									disabled={isActive || switchingTenantId !== null}
-								>
-									{#if switchingTenantId === tenant.id}
-										<Spinner data-icon="inline-start" />
-									{:else}
-										<Building2Icon data-icon="inline-start" />
-									{/if}
-									{tenant.name}
-								</Button>
-							</form>
-						{/each}
-					</div>
-				</div>
-			{/if}
-
 			{#if isBackendUnconfigured}
 				<Alert.Root>
 					<CircleAlertIcon />

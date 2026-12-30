@@ -8,6 +8,7 @@ import {
 	formatTodosBackendError,
 	isValidTodoId,
 	loadUserTodos,
+	setActiveTenantCookie,
 	toggleUserTodo,
 	updateUserTodoTitle,
 	verifyUserTenantSwitch
@@ -148,13 +149,7 @@ export const actions: Actions = {
 
 		try {
 			const verified = await verifyUserTenantSwitch(locals.user, tenantId, config);
-			cookies.set(ACTIVE_TENANT_COOKIE, verified.id, {
-				path: '/',
-				httpOnly: true,
-				sameSite: 'lax',
-				secure: config.appUrl.startsWith('https://'),
-				maxAge: 60 * 60 * 24 * 30
-			});
+			setActiveTenantCookie(cookies, verified.id, config);
 			return { action: 'switchTenant', ok: true, tenantId: verified.id };
 		} catch (err) {
 			return fail(503, {

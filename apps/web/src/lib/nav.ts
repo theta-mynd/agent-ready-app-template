@@ -12,6 +12,7 @@ import ServerIcon from '@lucide/svelte/icons/server';
 import Settings2Icon from '@lucide/svelte/icons/settings-2';
 import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 import UserCheckIcon from '@lucide/svelte/icons/user-check';
+import UsersIcon from '@lucide/svelte/icons/users';
 import type { Component } from 'svelte';
 import { m } from '#lib/paraglide/messages.js';
 
@@ -86,12 +87,19 @@ const ARCHITECTURE: Record<'standard' | 'dsql' | 'cosmos' | 'firestore', Archite
 /** Sidebar groups and project shortcuts for the running architecture. Call it where the locale applies. */
 export function buildNav(
 	architectureVariant: 'light' | 'standard' = 'light',
-	lightDatastoreProvider: 'firestore' | 'dsql' | 'cosmos' = 'firestore'
+	lightDatastoreProvider: 'firestore' | 'dsql' | 'cosmos' = 'firestore',
+	canManageMembers = false
 ): NavData {
 	const architecture =
 		ARCHITECTURE[architectureVariant === 'standard' ? 'standard' : lightDatastoreProvider];
 	const [computeItem, datastoreItem, authItem] = architecture.items;
 	const [computeProject, datastoreProject, authProject] = architecture.projects;
+	const settingsItems: NavLink[] = [
+		...(architectureVariant === 'standard' && canManageMembers
+			? [{ title: m.nav_members(), url: '/settings/members', icon: UsersIcon }]
+			: []),
+		{ title: m.nav_access_control(), url: '#auth', icon: UserCheckIcon }
+	];
 
 	return {
 		navMain: [
@@ -116,7 +124,7 @@ export function buildNav(
 				title: m.nav_settings(),
 				url: '#settings',
 				icon: Settings2Icon,
-				items: [{ title: m.nav_access_control(), url: '#auth', icon: UserCheckIcon }]
+				items: settingsItems
 			}
 		],
 		projects: [

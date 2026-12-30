@@ -1,3 +1,4 @@
+import type { Cookies } from '@sveltejs/kit';
 import { formatBackendError, getBackendAdapter } from './backend.js';
 import { getServerConfig, type ServerConfig } from './env.js';
 import {
@@ -67,6 +68,20 @@ export async function deleteUserTodo(
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
 	return getBackendAdapter(config).deleteTodo(user, id, preferredTenantId, config);
+}
+
+export function setActiveTenantCookie(
+	cookies: Pick<Cookies, 'set'>,
+	tenantId: string,
+	config: ServerConfig = getServerConfig()
+): void {
+	cookies.set(ACTIVE_TENANT_COOKIE, tenantId, {
+		path: '/',
+		httpOnly: true,
+		sameSite: 'lax',
+		secure: config.appUrl.startsWith('https://'),
+		maxAge: 60 * 60 * 24 * 30
+	});
 }
 
 export async function verifyUserTenantSwitch(

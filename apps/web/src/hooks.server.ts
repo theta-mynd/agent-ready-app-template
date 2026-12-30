@@ -9,7 +9,7 @@ import {
 	isAllowedAuthHttpPath,
 	shouldUseStandardE2eSessionStore
 } from '#lib/server/auth.js';
-import { getBackendAuthMode } from '#lib/server/backend.js';
+import { checkInvitedUserAccess, getBackendAuthMode } from '#lib/server/backend.js';
 import { assertMockScreensAllowed, getServerConfig } from '#lib/server/env.js';
 import {
 	buildNativeCallbackDeepLink,
@@ -99,6 +99,45 @@ const handleAuth: Handle = async ({ event, resolve }) => {
 	event.locals.isAuthorized = sessionResult?.user
 		? isEmailAllowed(sessionResult.user.email, sessionResult.user.emailVerified === true, config)
 		: false;
+
+	if (
+		sessionResult?.user &&
+		!event.locals.isAuthorized &&
+		sessionResult.user.emailVerified === true &&
+		config.architectureVariant === 'standard' &&
+		config.apiConfigured &&
+		pathname !== '/logout' &&
+		pathname !== '/api/health'
+	) {
+		try {
+			const access = await checkInvitedUserAccess(sessionResult.user, config);
+			if (access.allowed) {
+				event.locals.isAuthorized = true;
+				event.locals.prefetchedTenants = access.tenants;
+			}
+		} catch (err) {
+			console.error('[auth] failed to verify invited user access against API:', err);
+			if (!isPublicPath(pathname) || pathname === '/login') {
+				return applySecurityHeaders(
+					new Response(
+						pathname.startsWith('/api/')
+							? JSON.stringify({ error: 'Service Unavailable' })
+							: 'Service Unavailable',
+						{
+							status: 503,
+							headers: {
+								'content-type': pathname.startsWith('/api/')
+									? 'application/json'
+									: 'text/plain; charset=utf-8'
+							}
+						}
+					),
+					event.url,
+					securityOptions
+				);
+			}
+		}
+	}
 
 	if (pathname === '/login') {
 		if (event.locals.user && event.locals.isAuthorized) {

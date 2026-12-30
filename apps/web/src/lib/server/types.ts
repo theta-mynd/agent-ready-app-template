@@ -29,19 +29,59 @@ export interface ApiCaller {
 	id: string;
 	email: string;
 	name?: string | null;
+	emailVerified?: boolean | null;
 }
+
+export type TenantRoleName = 'owner' | 'admin' | 'member';
 
 export interface TenantSummary {
 	id: string;
 	name: string;
 	slug: string;
-	role: 'owner' | 'admin' | 'member' | 'unspecified';
+	role: TenantRoleName | 'unspecified';
 	isPersonal: boolean;
 	createdAt: string;
 }
 
+export interface TenantMember {
+	userId: string;
+	email: string;
+	displayName: string;
+	role: TenantRoleName | 'unspecified';
+	createdAt: string;
+}
+
+export interface TenantInvitation {
+	id: string;
+	tenantId: string;
+	email: string;
+	role: TenantRoleName | 'unspecified';
+	invitedByUserId: string;
+	createdAt: string;
+}
+
+export interface TenantMembersLoadResult {
+	activeTenant: TenantSummary | null;
+	members: TenantMember[];
+	invitations: TenantInvitation[];
+	forbidden: boolean;
+	connectionError: string | null;
+}
+
+export interface ActiveTenantResolution {
+	activeTenant: TenantSummary | null;
+	tenants: TenantSummary[];
+	resolved: boolean;
+	error?: string | null;
+}
+
+export interface InvitedAccessCheckResult {
+	allowed: boolean;
+	tenants: TenantSummary[];
+}
+
 export interface ActiveTenantContext {
-	activeTenant: TenantSummary;
+	activeTenant: TenantSummary | null;
 	tenants: TenantSummary[];
 }
 
@@ -84,11 +124,45 @@ export interface BackendAdapter {
 	createAuthSessionStore(config: ServerConfig): Promise<AuthSessionStore>;
 	getHealth(config: ServerConfig): BackendHealthResponse;
 	getLightDatastoreStatus(config: ServerConfig): LightDatastoreStatus;
-	resolveOptionalActiveTenant(
+	resolveTenantShellContext(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		config: ServerConfig,
+		prefetchedTenants?: TenantSummary[]
+	): Promise<ActiveTenantResolution>;
+	checkInvitedUserAccess(user: ApiCaller, config: ServerConfig): Promise<InvitedAccessCheckResult>;
+	loadTenantMembers(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
 		config: ServerConfig
-	): Promise<TenantSummary | null>;
+	): Promise<TenantMembersLoadResult>;
+	inviteTenantMember(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		email: string,
+		role: TenantRoleName,
+		config: ServerConfig
+	): Promise<TenantInvitation>;
+	revokeTenantInvitation(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		invitationId: string,
+		config: ServerConfig
+	): Promise<void>;
+	updateTenantMemberRole(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		targetUserId: string,
+		role: TenantRoleName,
+		config: ServerConfig
+	): Promise<TenantMember>;
+	removeTenantMember(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		targetUserId: string,
+		config: ServerConfig
+	): Promise<void>;
+	findErrorReason(err: unknown): string | undefined;
 	loadTodos(
 		user: ApiCaller | null,
 		preferredTenantId: string | null | undefined,

@@ -3,7 +3,7 @@ import { test as baseTest, expect } from './fixtures';
 import { AppShellPage } from './pages/app-shell-page';
 import { LoginPage } from './pages/login-page';
 import { test } from './standard-fixtures';
-import { E2E_TEST_EMAIL, E2E_TEST_PASSWORD } from './test-account';
+import { E2E_TEST_EMAIL, E2E_TEST_EMAIL_2, E2E_TEST_PASSWORD } from './test-account';
 
 // Same switch as playwright.config.ts: only an explicit STANDARD_E2E_REQUIRED=true run starts the server
 // against the PostgreSQL `auth` schema and the Rust API, so `.env` alone never enables this suite.
@@ -138,5 +138,92 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 		await page.reload();
 		await expect(page.getByText('connect-rpc / postgres-rls')).toBeVisible();
 		await expect(page.getByText('Connect RPC API connection issue')).toBeHidden();
+	});
+
+	test('manages organization tenant switching, invitations, roles, and personal tenant guard', async ({
+		page,
+		other,
+		sql
+	}) => {
+		const runId = randomUUID().slice(0, 8);
+		const orgName = `Acme Org ${runId}`;
+		const orgSlug = `acme-org-${runId}`;
+		const orgTodoTitle = `Shared org task ${runId}`;
+
+		const created = await sql<{ id: string }>(
+			'INSERT INTO app.tenants (name, slug, is_personal) VALUES ($1, $2, false) RETURNING id',
+			[orgName, orgSlug]
+		);
+		const orgId = created.rows[0]?.id;
+		expect(orgId).toBeTruthy();
+
+		try {
+			await sql(
+				`INSERT INTO app.tenant_invitations (tenant_id, email, role, invited_by_user_id)
+				 VALUES ($1, $2, 'owner', NULL)`,
+				[orgId, E2E_TEST_EMAIL.toLowerCase()]
+			);
+
+			// User A accepts the owner invitation on reload, switches to the org tenant via the app shell,
+			// and invites User B as a member.
+			await page.goto('/');
+			const switcherA = page.getByRole('button', { name: 'Switch workspace' });
+			await expect(switcherA).toBeVisible();
+			await switcherA.click();
+			await page.getByRole('menuitem', { name: new RegExp(orgName) }).click();
+			await expect(switcherA).toContainText(orgName);
+
+			await page.goto('/settings/members');
+			await expect(page.getByText('Workspace Members', { exact: true })).toBeVisible();
+			await page.locator('#invite-email').fill(E2E_TEST_EMAIL_2);
+			await page.locator('#invite-role').selectOption('member');
+			await page.getByRole('button', { name: 'Send invitation' }).click();
+			await expect(page.getByText(`Invited ${E2E_TEST_EMAIL_2.toLowerCase()}.`)).toBeVisible();
+			await expect(page.locator('tr', { hasText: E2E_TEST_EMAIL_2.toLowerCase() })).toBeVisible();
+
+			// User B accepts the invitation on reload, switches to the org tenant, is denied on
+			// /settings/members, and creates a TODO visible to User A inside the org tenant.
+			await other.goto('/');
+			const switcherB = other.getByRole('button', { name: 'Switch workspace' });
+			await expect(switcherB).toBeVisible();
+			await switcherB.click();
+			await other.getByRole('menuitem', { name: new RegExp(orgName) }).click();
+			await expect(switcherB).toContainText(orgName);
+
+			await other.goto('/settings/members');
+			await expect(other.getByText('Administrator access required')).toBeVisible();
+
+			await other.goto('/todos');
+			await other.locator('form[action="?/create"] input[name="title"]').fill(orgTodoTitle);
+			await other.locator('form[action="?/create"] button[type="submit"]').click();
+			await expect(other.locator('li', { hasText: orgTodoTitle })).toBeVisible();
+
+			await page.goto('/todos');
+			await expect(page.locator('li', { hasText: orgTodoTitle })).toBeVisible();
+
+			// User A promotes User B to admin, removes User B, and cannot remove themselves as last owner.
+			await page.goto('/settings/members');
+			const userBRow = page.locator('tr', { hasText: E2E_TEST_EMAIL_2.toLowerCase() });
+			await expect(userBRow).toBeVisible();
+			await userBRow.locator('select[name="role"]').selectOption('admin');
+			await userBRow.getByRole('button', { name: 'Save' }).click();
+			await expect(page.getByText('Member role updated.')).toBeVisible();
+
+			await userBRow.getByRole('button', { name: /Remove/ }).click();
+			await expect(page.getByText('Member removed.')).toBeVisible();
+			await expect(page.locator('tr', { hasText: E2E_TEST_EMAIL_2.toLowerCase() })).toHaveCount(0);
+
+			const userARow = page.locator('tr', { hasText: E2E_TEST_EMAIL.toLowerCase() });
+			await expect(userARow.getByRole('button', { name: /Remove/ })).toBeDisabled();
+
+			// Personal workspace hides the invite form.
+			await switcherA.click();
+			await page.getByRole('menuitem', { name: /Personal/ }).click();
+			await expect(switcherA).not.toContainText(orgName);
+			await expect(page.getByText('Personal workspace', { exact: true })).toBeVisible();
+			await expect(page.locator('#invite-email')).toHaveCount(0);
+		} finally {
+			await sql('DELETE FROM app.tenants WHERE id = $1', [orgId]);
+		}
 	});
 });
