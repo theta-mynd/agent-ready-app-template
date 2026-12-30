@@ -35,39 +35,63 @@ export async function loadUserTodos(
 export async function createUserTodo(
 	user: ApiCaller,
 	title: string,
-	preferredTenantId?: string | null,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<TodoItem> {
-	return getBackendAdapter(config).createTodo(user, title, preferredTenantId, config);
+	return getBackendAdapter(config).createTodo(
+		user,
+		title,
+		preferredTenantId,
+		shownTenantId,
+		config
+	);
 }
 
 export async function toggleUserTodo(
 	user: ApiCaller,
 	id: string,
 	completed: boolean,
-	preferredTenantId?: string | null,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
-	return getBackendAdapter(config).toggleTodo(user, id, completed, preferredTenantId, config);
+	return getBackendAdapter(config).toggleTodo(
+		user,
+		id,
+		completed,
+		preferredTenantId,
+		shownTenantId,
+		config
+	);
 }
 
 export async function updateUserTodoTitle(
 	user: ApiCaller,
 	id: string,
 	title: string,
-	preferredTenantId?: string | null,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
-	return getBackendAdapter(config).updateTodoTitle(user, id, title, preferredTenantId, config);
+	return getBackendAdapter(config).updateTodoTitle(
+		user,
+		id,
+		title,
+		preferredTenantId,
+		shownTenantId,
+		config
+	);
 }
 
 export async function deleteUserTodo(
 	user: ApiCaller,
 	id: string,
-	preferredTenantId?: string | null,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
-	return getBackendAdapter(config).deleteTodo(user, id, preferredTenantId, config);
+	return getBackendAdapter(config).deleteTodo(user, id, preferredTenantId, shownTenantId, config);
 }
 
 export function setActiveTenantCookie(

@@ -191,6 +191,7 @@ export const lightBackend: BackendAdapter = {
 		user: ApiCaller,
 		title: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<TodoItem> {
 		const provider = resolveLightDatastoreProvider(config);
@@ -210,6 +211,7 @@ export const lightBackend: BackendAdapter = {
 		id: string,
 		completed: boolean,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		const provider = resolveLightDatastoreProvider(config);
@@ -231,6 +233,7 @@ export const lightBackend: BackendAdapter = {
 		id: string,
 		title: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		const provider = resolveLightDatastoreProvider(config);
@@ -251,6 +254,7 @@ export const lightBackend: BackendAdapter = {
 		user: ApiCaller,
 		id: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		const provider = resolveLightDatastoreProvider(config);

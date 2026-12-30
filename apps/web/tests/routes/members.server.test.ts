@@ -202,6 +202,26 @@ describe('settings/members, no-tenant, and home switchTenant', () => {
 							typeof actions.remove
 						>[0]
 					)
+			],
+			[
+				'active_tenant_changed',
+				409,
+				'invite',
+				async () =>
+					actions.invite(
+						makeActionEvent({ email: 'bob@example.com', role: 'member' }) as unknown as Parameters<
+							typeof actions.invite
+						>[0]
+					)
+			],
+			[
+				'not_found',
+				404,
+				'remove',
+				async () =>
+					actions.remove(
+						makeActionEvent({ userId: 'u-gone' }) as unknown as Parameters<typeof actions.remove>[0]
+					)
 			]
 		];
 
@@ -228,19 +248,36 @@ describe('settings/members, no-tenant, and home switchTenant', () => {
 			createdAt: '2026-01-01T00:00:00.000Z'
 		});
 		const invited = await actions.invite(
-			makeActionEvent({ email: 'Bob@Example.com', role: 'admin' }) as unknown as Parameters<
-				typeof actions.invite
-			>[0]
+			makeActionEvent({
+				tenantId: 'tenant-shown',
+				email: 'Bob@Example.com',
+				role: 'admin'
+			}) as unknown as Parameters<typeof actions.invite>[0]
 		);
 		expect(invited).toMatchObject({ action: 'invite', ok: true });
+		expect(adapterMock.inviteTenantMember).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'user-1' }),
+			'tenant-1',
+			'tenant-shown',
+			'bob@example.com',
+			'admin',
+			expect.anything()
+		);
 
 		vi.mocked(adapterMock.revokeTenantInvitation).mockResolvedValueOnce(undefined);
 		const revoked = await actions.revokeInvitation(
-			makeActionEvent({ invitationId: 'inv-1' }) as unknown as Parameters<
+			makeActionEvent({ tenantId: 'tenant-shown', invitationId: 'inv-1' }) as unknown as Parameters<
 				typeof actions.revokeInvitation
 			>[0]
 		);
 		expect(revoked).toMatchObject({ action: 'revokeInvitation', ok: true });
+		expect(adapterMock.revokeTenantInvitation).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'user-1' }),
+			'tenant-1',
+			'tenant-shown',
+			'inv-1',
+			expect.anything()
+		);
 
 		vi.mocked(adapterMock.updateTenantMemberRole).mockResolvedValueOnce({
 			userId: 'u-2',
@@ -250,17 +287,36 @@ describe('settings/members, no-tenant, and home switchTenant', () => {
 			createdAt: '2026-01-01T00:00:00.000Z'
 		});
 		const updated = await actions.updateRole(
-			makeActionEvent({ userId: 'u-2', role: 'member' }) as unknown as Parameters<
-				typeof actions.updateRole
-			>[0]
+			makeActionEvent({
+				tenantId: 'tenant-shown',
+				userId: 'u-2',
+				role: 'member'
+			}) as unknown as Parameters<typeof actions.updateRole>[0]
 		);
 		expect(updated).toMatchObject({ action: 'updateRole', ok: true });
+		expect(adapterMock.updateTenantMemberRole).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'user-1' }),
+			'tenant-1',
+			'tenant-shown',
+			'u-2',
+			'member',
+			expect.anything()
+		);
 
 		vi.mocked(adapterMock.removeTenantMember).mockResolvedValueOnce(undefined);
 		const removed = await actions.remove(
-			makeActionEvent({ userId: 'u-2' }) as unknown as Parameters<typeof actions.remove>[0]
+			makeActionEvent({ tenantId: 'tenant-shown', userId: 'u-2' }) as unknown as Parameters<
+				typeof actions.remove
+			>[0]
 		);
 		expect(removed).toMatchObject({ action: 'remove', ok: true });
+		expect(adapterMock.removeTenantMember).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'user-1' }),
+			'tenant-1',
+			'tenant-shown',
+			'u-2',
+			expect.anything()
+		);
 	});
 
 	it('redirects /no-tenant to / when user already belongs to a tenant', async () => {

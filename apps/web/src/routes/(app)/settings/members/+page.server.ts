@@ -29,7 +29,7 @@ function isValidEmail(value: string): boolean {
 function mapMemberActionError(
 	err: unknown,
 	config: ServerConfig
-): { status: 403 | 409 | 503; error: string } {
+): { status: 403 | 404 | 409 | 503; error: string } {
 	const reason = findBackendErrorReason(err, config);
 	switch (reason) {
 		case 'personal_tenant':
@@ -42,6 +42,10 @@ function mapMemberActionError(
 			return { status: 409, error: m.members_err_already_invited() };
 		case 'last_owner':
 			return { status: 409, error: m.members_err_last_owner() };
+		case 'active_tenant_changed':
+			return { status: 409, error: m.tenant_err_active_changed() };
+		case 'not_found':
+			return { status: 404, error: m.members_err_not_found() };
 		default:
 			return { status: 503, error: formatBackendError(err, config) };
 	}
@@ -87,8 +91,9 @@ export const actions: Actions = {
 		}
 
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await inviteTenantMember(locals.user, preferredTenantId, email, role, config);
+			await inviteTenantMember(locals.user, preferredTenantId, shownTenantId, email, role, config);
 			return { action: 'invite', ok: true, message: m.members_invite_success({ email }) };
 		} catch (err) {
 			const mapped = mapMemberActionError(err, config);
@@ -112,8 +117,15 @@ export const actions: Actions = {
 		}
 
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await revokeTenantInvitation(locals.user, preferredTenantId, invitationId, config);
+			await revokeTenantInvitation(
+				locals.user,
+				preferredTenantId,
+				shownTenantId,
+				invitationId,
+				config
+			);
 			return { action: 'revokeInvitation', ok: true, message: m.members_revoke_success() };
 		} catch (err) {
 			const mapped = mapMemberActionError(err, config);
@@ -141,8 +153,16 @@ export const actions: Actions = {
 		}
 
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await updateTenantMemberRole(locals.user, preferredTenantId, userId, role, config);
+			await updateTenantMemberRole(
+				locals.user,
+				preferredTenantId,
+				shownTenantId,
+				userId,
+				role,
+				config
+			);
 			return { action: 'updateRole', ok: true, message: m.members_role_updated() };
 		} catch (err) {
 			const mapped = mapMemberActionError(err, config);
@@ -166,8 +186,9 @@ export const actions: Actions = {
 		}
 
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await removeTenantMember(locals.user, preferredTenantId, userId, config);
+			await removeTenantMember(locals.user, preferredTenantId, shownTenantId, userId, config);
 			return { action: 'remove', ok: true, message: m.members_remove_success() };
 		} catch (err) {
 			const mapped = mapMemberActionError(err, config);

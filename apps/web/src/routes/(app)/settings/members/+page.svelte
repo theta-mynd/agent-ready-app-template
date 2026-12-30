@@ -55,6 +55,7 @@ function formatDate(value: string): string {
 	}).format(parsed);
 }
 
+// These handlers refresh the page after a refused change, too: most refusals mean that it is outdated.
 const handleInvite: SubmitFunction = ({ cancel }) => {
 	if (inviting) {
 		cancel();
@@ -63,7 +64,7 @@ const handleInvite: SubmitFunction = ({ cancel }) => {
 	inviting = true;
 	return async ({ result, update }) => {
 		try {
-			await update();
+			await update({ refreshAll: true });
 			if (result.type === 'success') {
 				inviteEmail = '';
 				inviteRole = 'member';
@@ -83,7 +84,7 @@ function handleMemberAction(userId: string, kind: 'role' | 'remove'): SubmitFunc
 		pendingMemberActions[userId] = kind;
 		return async ({ update }) => {
 			try {
-				await update();
+				await update({ refreshAll: true });
 			} finally {
 				delete pendingMemberActions[userId];
 			}
@@ -100,7 +101,7 @@ function handleRevoke(invitationId: string): SubmitFunction {
 		pendingRevokeIds[invitationId] = true;
 		return async ({ update }) => {
 			try {
-				await update();
+				await update({ refreshAll: true });
 			} finally {
 				delete pendingRevokeIds[invitationId];
 			}
@@ -116,16 +117,16 @@ function handleRevoke(invitationId: string): SubmitFunction {
 <div class="flex flex-col gap-4">
 	<Card.Root>
 		<Card.Header>
-			<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
 				<div>
 					<Card.Title>{m.members_title()}</Card.Title>
 					<Card.Description>{m.members_description()}</Card.Description>
 				</div>
 				{#if data.activeTenant}
-					<div class="flex flex-wrap items-center gap-2">
-						<Badge variant="outline" class="font-mono text-xs">
+					<div class="flex min-w-0 flex-wrap items-center gap-2">
+						<Badge variant="outline" class="max-w-full shrink font-mono text-xs">
 							<Building2Icon data-icon="inline-start" />
-							{data.activeTenant.name} (@{data.activeTenant.slug})
+							<span class="truncate"> {data.activeTenant.name} (@{data.activeTenant.slug}) </span>
 						</Badge>
 						<Badge variant="secondary">{roleLabel(data.activeTenant.role)}</Badge>
 					</div>
@@ -179,6 +180,7 @@ function handleRevoke(invitationId: string): SubmitFunction {
 						class="flex flex-wrap items-end gap-2"
 						use:enhance={handleInvite}
 					>
+						<input type="hidden" name="tenantId" value={data.activeTenant.id}>
 						<div class="min-w-56 flex-1">
 							<label for="invite-email" class="mb-1.5 block text-xs font-medium">
 								{m.members_email_label()}
@@ -242,7 +244,7 @@ function handleRevoke(invitationId: string): SubmitFunction {
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each data.members as member (member.userId)}
+						{#each data.members as member (`${data.activeTenant.id}:${member.userId}`)}
 							{@const roleLocked = !isOwner && member.role === 'owner'}
 							{@const isLastOwner = member.role === 'owner' && ownerCount <= 1}
 							{@const cannotChange = roleLocked || isLastOwner}
@@ -275,9 +277,11 @@ function handleRevoke(invitationId: string): SubmitFunction {
 											class="flex items-center gap-1.5"
 											use:enhance={handleMemberAction(member.userId, 'role')}
 										>
+											<input type="hidden" name="tenantId" value={data.activeTenant.id}>
 											<input type="hidden" name="userId" value={member.userId}>
 											<NativeSelect.Root
 												name="role"
+												class="min-w-28"
 												value={member.role}
 												aria-label={m.members_role_select_aria({
 													name: member.displayName || member.email || member.userId
@@ -321,6 +325,7 @@ function handleRevoke(invitationId: string): SubmitFunction {
 										class="inline-flex"
 										use:enhance={handleMemberAction(member.userId, 'remove')}
 									>
+										<input type="hidden" name="tenantId" value={data.activeTenant.id}>
 										<input type="hidden" name="userId" value={member.userId}>
 										<Button
 											type="submit"
@@ -389,6 +394,7 @@ function handleRevoke(invitationId: string): SubmitFunction {
 												class="inline-flex"
 												use:enhance={handleRevoke(invitation.id)}
 											>
+												<input type="hidden" name="tenantId" value={data.activeTenant.id}>
 												<input type="hidden" name="invitationId" value={invitation.id}>
 												<Button
 													type="submit"

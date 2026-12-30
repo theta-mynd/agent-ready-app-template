@@ -237,9 +237,13 @@ export function createApiAuthInterceptor(
 	};
 }
 
+/**
+ * `tenantId` must be the `id` of a tenant from `resolveActiveTenantContext`. With `null` the API picks a
+ * tenant by itself, so pass it only to calls that do not read or change the data of a tenant.
+ */
 export function createApiClients(
 	caller: ApiCaller,
-	tenantId?: string | null,
+	tenantId: string | null,
 	config: ServerConfig = getServerConfig(),
 	options: Pick<ApiCallOptions, 'timeoutMs' | 'fetch'> = {}
 ) {

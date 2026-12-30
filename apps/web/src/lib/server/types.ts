@@ -118,6 +118,11 @@ export type BackendHealthResponse =
 			authDb: 'configured' | 'unconfigured';
 	  };
 
+/**
+ * In the changes below, `shownTenantId` is the tenant of the screen that the change was made on (empty in
+ * Light mode, which has no tenants). Standard mode refuses the change with the reason
+ * `active_tenant_changed` when another tenant is active by now.
+ */
 export interface BackendAdapter {
 	readonly variant: ArchitectureVariant;
 	readonly authMode: BackendAuthMode;
@@ -139,6 +144,7 @@ export interface BackendAdapter {
 	inviteTenantMember(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		email: string,
 		role: TenantRoleName,
 		config: ServerConfig
@@ -146,12 +152,14 @@ export interface BackendAdapter {
 	revokeTenantInvitation(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		invitationId: string,
 		config: ServerConfig
 	): Promise<void>;
 	updateTenantMemberRole(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		targetUserId: string,
 		role: TenantRoleName,
 		config: ServerConfig
@@ -159,6 +167,7 @@ export interface BackendAdapter {
 	removeTenantMember(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		targetUserId: string,
 		config: ServerConfig
 	): Promise<void>;
@@ -172,6 +181,7 @@ export interface BackendAdapter {
 		user: ApiCaller,
 		title: string,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<TodoItem>;
 	toggleTodo(
@@ -179,6 +189,7 @@ export interface BackendAdapter {
 		id: string,
 		completed: boolean,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<void>;
 	updateTodoTitle(
@@ -186,12 +197,14 @@ export interface BackendAdapter {
 		id: string,
 		title: string,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<void>;
 	deleteTodo(
 		user: ApiCaller,
 		id: string,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<void>;
 	verifyTenantSwitch(

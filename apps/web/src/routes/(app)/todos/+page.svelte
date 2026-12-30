@@ -58,6 +58,7 @@ function cancelEditing() {
 	editingTitle = '';
 }
 
+// These handlers refresh the page after a refused change, too: most refusals mean that it is outdated.
 const handleCreate: SubmitFunction = ({ cancel }) => {
 	if (creating) {
 		cancel();
@@ -66,7 +67,7 @@ const handleCreate: SubmitFunction = ({ cancel }) => {
 	creating = true;
 	return async ({ result, update }) => {
 		try {
-			await update();
+			await update({ refreshAll: true });
 			if (result.type === 'success') {
 				newTitle = '';
 			}
@@ -85,7 +86,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 		pendingActions[id] = kind;
 		return async ({ result, update }) => {
 			try {
-				await update();
+				await update({ refreshAll: true });
 				if (kind === 'update' && result.type === 'success') {
 					cancelEditing();
 				}
@@ -100,6 +101,12 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 <svelte:head>
 	<title>{m.todos_page_title({ appName: m.app_name() })}</title>
 </svelte:head>
+
+{#snippet shownTenantField()}
+	{#if data.activeTenant}
+		<input type="hidden" name="tenantId" value={data.activeTenant.id}>
+	{/if}
+{/snippet}
 
 {#snippet stableSubmitLabel(
 	pending: boolean,
@@ -217,6 +224,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 			{/if}
 
 			<form method="POST" action="?/create" class="flex gap-2" use:enhance={handleCreate}>
+				{@render shownTenantField()}
 				<Input
 					name="title"
 					placeholder={isStandard
@@ -281,6 +289,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 									class="flex flex-1 items-center gap-2"
 									use:enhance={handleRowAction(todo.id, 'update')}
 								>
+									{@render shownTenantField()}
 									<input type="hidden" name="id" value={todo.id}>
 									<Input
 										name="title"
@@ -317,6 +326,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 										action="?/toggle"
 										use:enhance={handleRowAction(todo.id, 'toggle')}
 									>
+										{@render shownTenantField()}
 										<input type="hidden" name="id" value={todo.id}>
 										<input type="hidden" name="completed" value={String(!todo.completed)}>
 										<Button
@@ -367,6 +377,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 										action="?/delete"
 										use:enhance={handleRowAction(todo.id, 'delete')}
 									>
+										{@render shownTenantField()}
 										<input type="hidden" name="id" value={todo.id}>
 										<Button
 											type="submit"

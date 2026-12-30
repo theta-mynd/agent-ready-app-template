@@ -6,6 +6,10 @@ const apiClientMocks = vi.hoisted(() => ({
 	resolveActiveTenantContext: vi.fn(),
 	listTenants: vi.fn(),
 	listApiMembers: vi.fn(),
+	inviteApiMember: vi.fn(),
+	revokeApiInvitation: vi.fn(),
+	updateApiMemberRole: vi.fn(),
+	removeApiMember: vi.fn(),
 	listApiTodos: vi.fn(),
 	createApiTodo: vi.fn(),
 	toggleApiTodo: vi.fn(),
@@ -23,6 +27,10 @@ vi.mock('#lib/server/standard/api-client.js', async () => {
 		resolveActiveTenantContext: apiClientMocks.resolveActiveTenantContext,
 		listTenants: apiClientMocks.listTenants,
 		listApiMembers: apiClientMocks.listApiMembers,
+		inviteApiMember: apiClientMocks.inviteApiMember,
+		revokeApiInvitation: apiClientMocks.revokeApiInvitation,
+		updateApiMemberRole: apiClientMocks.updateApiMemberRole,
+		removeApiMember: apiClientMocks.removeApiMember,
 		listApiTodos: apiClientMocks.listApiTodos,
 		createApiTodo: apiClientMocks.createApiTodo,
 		toggleApiTodo: apiClientMocks.toggleApiTodo,
@@ -130,12 +138,21 @@ describe('standardBackend deadlines and error mapping', () => {
 		expect(unverified).toEqual({ allowed: false, tenants: [] });
 		expect(apiClientMocks.listTenants).not.toHaveBeenCalled();
 
-		apiClientMocks.listTenants.mockResolvedValueOnce([tenant]);
+		const organization = { ...tenant, id: 'org-1', isPersonal: false };
+		apiClientMocks.listTenants.mockResolvedValueOnce([tenant, organization]);
 		const verified = await standardBackend.checkInvitedUserAccess(
 			{ ...user, emailVerified: true },
 			config
 		);
-		expect(verified).toEqual({ allowed: true, tenants: [tenant] });
+		expect(verified).toEqual({ allowed: true, tenants: [tenant, organization] });
+
+		// A user who was taken off the allowlist still has the personal tenant of the first sign-in.
+		apiClientMocks.listTenants.mockResolvedValueOnce([tenant]);
+		const personalOnly = await standardBackend.checkInvitedUserAccess(
+			{ ...user, emailVerified: true },
+			config
+		);
+		expect(personalOnly).toEqual({ allowed: false, tenants: [tenant] });
 
 		apiClientMocks.listTenants.mockResolvedValueOnce([]);
 		const none = await standardBackend.checkInvitedUserAccess(
@@ -233,10 +250,17 @@ describe('standardBackend deadlines and error mapping', () => {
 		apiClientMocks.deleteApiTodo.mockResolvedValueOnce(undefined);
 
 		const config = makeStandardConfig();
-		await standardBackend.createTodo(user, 'Task', 'tenant-1', config);
-		await standardBackend.toggleTodo(user, 'todo-1', true, 'tenant-1', config);
-		await standardBackend.updateTodoTitle(user, 'todo-1', 'Updated', 'tenant-1', config);
-		await standardBackend.deleteTodo(user, 'todo-1', 'tenant-1', config);
+		await standardBackend.createTodo(user, 'Task', 'tenant-1', 'tenant-1', config);
+		await standardBackend.toggleTodo(user, 'todo-1', true, 'tenant-1', 'tenant-1', config);
+		await standardBackend.updateTodoTitle(
+			user,
+			'todo-1',
+			'Updated',
+			'tenant-1',
+			'tenant-1',
+			config
+		);
+		await standardBackend.deleteTodo(user, 'todo-1', 'tenant-1', 'tenant-1', config);
 
 		const ctxCalls = apiClientMocks.resolveActiveTenantContext.mock.calls;
 		expect(ctxCalls[0]?.[3]?.deadlineMs).toBe(
@@ -251,6 +275,96 @@ describe('standardBackend deadlines and error mapping', () => {
 		expect(ctxCalls[3]?.[3]?.deadlineMs).toBe(
 			apiClientMocks.deleteApiTodo.mock.calls[0]?.[4]?.deadlineMs
 		);
+	});
+
+	it('refuses changes when another tenant is active than the one on the screen', async () => {
+		const config = makeStandardConfig();
+		const organization = { ...tenant, id: 'org-1', isPersonal: false };
+		apiClientMocks.resolveActiveTenantContext.mockResolvedValue({
+			activeTenant: organization,
+			tenants: [tenant, organization]
+		});
+
+		const changes: Array<{
+			run: (shownTenantId: string) => Promise<unknown>;
+			call: ReturnType<typeof vi.fn>;
+		}> = [
+			{
+				run: (shown) =>
+					standardBackend.inviteTenantMember(
+						user,
+						'org-1',
+						shown,
+						'bob@example.com',
+						'member',
+						config
+					),
+				call: apiClientMocks.inviteApiMember
+			},
+			{
+				run: (shown) =>
+					standardBackend.revokeTenantInvitation(user, 'org-1', shown, 'inv-1', config),
+				call: apiClientMocks.revokeApiInvitation
+			},
+			{
+				run: (shown) =>
+					standardBackend.updateTenantMemberRole(user, 'org-1', shown, 'user-2', 'admin', config),
+				call: apiClientMocks.updateApiMemberRole
+			},
+			{
+				run: (shown) => standardBackend.removeTenantMember(user, 'org-1', shown, 'user-2', config),
+				call: apiClientMocks.removeApiMember
+			},
+			{
+				run: (shown) => standardBackend.createTodo(user, 'Task', 'org-1', shown, config),
+				call: apiClientMocks.createApiTodo
+			},
+			{
+				run: (shown) => standardBackend.toggleTodo(user, 'todo-1', true, 'org-1', shown, config),
+				call: apiClientMocks.toggleApiTodo
+			},
+			{
+				run: (shown) =>
+					standardBackend.updateTodoTitle(user, 'todo-1', 'Updated', 'org-1', shown, config),
+				call: apiClientMocks.updateApiTodo
+			},
+			{
+				run: (shown) => standardBackend.deleteTodo(user, 'todo-1', 'org-1', shown, config),
+				call: apiClientMocks.deleteApiTodo
+			}
+		];
+
+		for (const { run, call } of changes) {
+			for (const shown of ['org-2', '']) {
+				const error = await run(shown).catch((err: unknown) => err);
+				expect(standardBackend.findErrorReason(error)).toBe('active_tenant_changed');
+			}
+			expect(call).not.toHaveBeenCalled();
+
+			await run('org-1');
+			expect(call).toHaveBeenCalledTimes(1);
+			expect(call.mock.calls[0]?.[1]).toBe('org-1');
+		}
+
+		// The last membership was removed while the screen was open.
+		apiClientMocks.resolveActiveTenantContext.mockResolvedValue({
+			activeTenant: null,
+			tenants: []
+		});
+		const error = await standardBackend
+			.createTodo(user, 'Task', 'org-1', 'org-1', config)
+			.catch((err: unknown) => err);
+		expect(standardBackend.findErrorReason(error)).toBe('active_tenant_changed');
+		apiClientMocks.resolveActiveTenantContext.mockReset();
+	});
+
+	it('reports a missing member, invitation, or task as not_found', () => {
+		expect(
+			standardBackend.findErrorReason(new ConnectError('Invitation not found', Code.NotFound))
+		).toBe('not_found');
+		expect(
+			standardBackend.findErrorReason(new ConnectError('internal', Code.Internal))
+		).toBeUndefined();
 	});
 
 	it('formats both ApiUnavailableError timeout and raw ConnectError DeadlineExceeded safely', () => {

@@ -132,7 +132,7 @@ function closeMobileOnLinkClick(event: MouseEvent) {
 							{#snippet child({ props })}
 								<Sidebar.MenuButton
 									class="data-[slot=sidebar-menu-button]:p-1.5! data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
-									aria-label={m.tenant_switcher_aria()}
+									aria-label={m.tenant_switcher_aria({ name: activeTenant?.name ?? m.app_name() })}
 									{...props}
 								>
 									{#if switchingTenantId}
@@ -161,7 +161,7 @@ function closeMobileOnLinkClick(event: MouseEvent) {
 								{@const isActive = tenant.id === activeTenant?.id}
 								<DropdownMenu.Item
 									disabled={switchingTenantId !== null}
-									onclick={() => selectTenant(tenant.id)}
+									onSelect={() => selectTenant(tenant.id)}
 								>
 									<Building2Icon class="size-4 shrink-0" aria-hidden="true" />
 									<div class="grid flex-1 text-start text-sm leading-tight">

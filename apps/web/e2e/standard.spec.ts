@@ -147,6 +147,7 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 	}) => {
 		const runId = randomUUID().slice(0, 8);
 		const orgName = `Acme Org ${runId}`;
+		const otherOrgName = `Other Org ${runId}`;
 		const orgSlug = `acme-org-${runId}`;
 		const orgTodoTitle = `Shared org task ${runId}`;
 
@@ -156,12 +157,18 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 		);
 		const orgId = created.rows[0]?.id;
 		expect(orgId).toBeTruthy();
+		const createdOther = await sql<{ id: string }>(
+			'INSERT INTO app.tenants (name, slug, is_personal) VALUES ($1, $2, false) RETURNING id',
+			[otherOrgName, `other-org-${runId}`]
+		);
+		const otherOrgId = createdOther.rows[0]?.id;
+		expect(otherOrgId).toBeTruthy();
 
 		try {
 			await sql(
 				`INSERT INTO app.tenant_invitations (tenant_id, email, role, invited_by_user_id)
-				 VALUES ($1, $2, 'owner', NULL)`,
-				[orgId, E2E_TEST_EMAIL.toLowerCase()]
+				 VALUES ($1, $3, 'owner', NULL), ($2, $3, 'owner', NULL)`,
+				[orgId, otherOrgId, E2E_TEST_EMAIL.toLowerCase()]
 			);
 
 			// User A accepts the owner invitation on reload, switches to the org tenant via the app shell,
@@ -172,6 +179,7 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			await switcherA.click();
 			await page.getByRole('menuitem', { name: new RegExp(orgName) }).click();
 			await expect(switcherA).toContainText(orgName);
+			await expect(page.getByRole('menu')).toBeHidden();
 
 			await page.goto('/settings/members');
 			await expect(page.getByText('Workspace Members', { exact: true })).toBeVisible();
@@ -180,6 +188,45 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			await page.getByRole('button', { name: 'Send invitation' }).click();
 			await expect(page.getByText(`Invited ${E2E_TEST_EMAIL_2.toLowerCase()}.`)).toBeVisible();
 			await expect(page.locator('tr', { hasText: E2E_TEST_EMAIL_2.toLowerCase() })).toBeVisible();
+
+			// A second tab switches away and back while this tab keeps showing the org tenant. An
+			// invitation from the outdated screen must not reach the tenant of the other tab.
+			const secondTab = await page.context().newPage();
+			await secondTab.goto('/');
+			const switcherSecondTab = secondTab.getByRole('button', { name: 'Switch workspace' });
+			await switcherSecondTab.click();
+			await secondTab.getByRole('menuitem', { name: new RegExp(otherOrgName) }).click();
+			await expect(switcherSecondTab).toContainText(otherOrgName);
+
+			const staleEmail = `stale-${runId}@example.com`;
+			await page.locator('#invite-email').fill(staleEmail);
+			await page.getByRole('button', { name: 'Send invitation' }).click();
+			await expect(
+				page.getByText(/no longer the active one, so nothing was changed/)
+			).toBeVisible();
+			await expect(switcherA).toContainText(otherOrgName);
+			const stale = await sql('SELECT 1 FROM app.tenant_invitations WHERE email = $1', [
+				staleEmail
+			]);
+			expect(stale.rows).toHaveLength(0);
+
+			await page.goto('/todos');
+			await expect(page.getByText(`${otherOrgName} (@`)).toBeVisible();
+			await switcherSecondTab.click();
+			await secondTab.getByRole('menuitem', { name: new RegExp(orgName) }).click();
+			await expect(switcherSecondTab).toContainText(orgName);
+			await secondTab.close();
+
+			const staleTodoTitle = `Stale task ${runId}`;
+			await page.locator('form[action="?/create"] input[name="title"]').fill(staleTodoTitle);
+			await page.locator('form[action="?/create"] button[type="submit"]').click();
+			await expect(
+				page.getByText(/no longer the active one, so nothing was changed/)
+			).toBeVisible();
+			await expect(page.getByText(`${orgName} (@`)).toBeVisible();
+			const staleTodo = await sql('SELECT 1 FROM app.todos WHERE title = $1', [staleTodoTitle]);
+			expect(staleTodo.rows).toHaveLength(0);
+			await page.goto('/settings/members');
 
 			// User B accepts the invitation on reload, switches to the org tenant, is denied on
 			// /settings/members, and creates a TODO visible to User A inside the org tenant.
@@ -224,7 +271,7 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 			await expect(page.getByText('Personal workspace', { exact: true })).toBeVisible();
 			await expect(page.locator('#invite-email')).toHaveCount(0);
 		} finally {
-			await sql('DELETE FROM app.tenants WHERE id = $1', [orgId]);
+			await sql('DELETE FROM app.tenants WHERE id = $1 OR id = $2', [orgId, otherOrgId]);
 		}
 	});
 });

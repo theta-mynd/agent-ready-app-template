@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { m } from '#lib/paraglide/messages.js';
-import { getServerConfig } from '#lib/server/env.js';
+import { findBackendErrorReason } from '#lib/server/backend.js';
+import { getServerConfig, type ServerConfig } from '#lib/server/env.js';
 import {
 	ACTIVE_TENANT_COOKIE,
 	createUserTodo,
@@ -16,6 +17,20 @@ import {
 import type { Actions, PageServerLoad } from './$types';
 
 const MAX_TITLE_LENGTH = 200;
+
+function mapTodoActionError(
+	err: unknown,
+	config: ServerConfig
+): { status: 404 | 409 | 503; error: string } {
+	switch (findBackendErrorReason(err, config)) {
+		case 'active_tenant_changed':
+			return { status: 409, error: m.tenant_err_active_changed() };
+		case 'not_found':
+			return { status: 404, error: m.todos_err_not_found() };
+		default:
+			return { status: 503, error: formatTodosBackendError(err, config) };
+	}
+}
 
 export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
@@ -40,14 +55,13 @@ export const actions: Actions = {
 
 		const config = getServerConfig();
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await createUserTodo(locals.user, title, preferredTenantId, config);
+			await createUserTodo(locals.user, title, preferredTenantId, shownTenantId, config);
 			return { action: 'create', ok: true };
 		} catch (err) {
-			return fail(503, {
-				action: 'create',
-				error: formatTodosBackendError(err, config)
-			});
+			const { status, error } = mapTodoActionError(err, config);
+			return fail(status, { action: 'create', error });
 		}
 	},
 
@@ -63,14 +77,20 @@ export const actions: Actions = {
 
 		const config = getServerConfig();
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await toggleUserTodo(locals.user, id, nextCompleted, preferredTenantId, config);
+			await toggleUserTodo(
+				locals.user,
+				id,
+				nextCompleted,
+				preferredTenantId,
+				shownTenantId,
+				config
+			);
 			return { action: 'toggle', ok: true };
 		} catch (err) {
-			return fail(503, {
-				action: 'toggle',
-				error: formatTodosBackendError(err, config)
-			});
+			const { status, error } = mapTodoActionError(err, config);
+			return fail(status, { action: 'toggle', error });
 		}
 	},
 
@@ -95,14 +115,13 @@ export const actions: Actions = {
 
 		const config = getServerConfig();
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await updateUserTodoTitle(locals.user, id, title, preferredTenantId, config);
+			await updateUserTodoTitle(locals.user, id, title, preferredTenantId, shownTenantId, config);
 			return { action: 'update', ok: true };
 		} catch (err) {
-			return fail(503, {
-				action: 'update',
-				error: formatTodosBackendError(err, config)
-			});
+			const { status, error } = mapTodoActionError(err, config);
+			return fail(status, { action: 'update', error });
 		}
 	},
 
@@ -117,14 +136,13 @@ export const actions: Actions = {
 
 		const config = getServerConfig();
 		const preferredTenantId = cookies?.get(ACTIVE_TENANT_COOKIE) ?? null;
+		const shownTenantId = String(data.get('tenantId') ?? '').trim();
 		try {
-			await deleteUserTodo(locals.user, id, preferredTenantId, config);
+			await deleteUserTodo(locals.user, id, preferredTenantId, shownTenantId, config);
 			return { action: 'delete', ok: true };
 		} catch (err) {
-			return fail(503, {
-				action: 'delete',
-				error: formatTodosBackendError(err, config)
-			});
+			const { status, error } = mapTodoActionError(err, config);
+			return fail(status, { action: 'delete', error });
 		}
 	},
 

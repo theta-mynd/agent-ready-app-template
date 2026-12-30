@@ -354,22 +354,32 @@ export function loadTenantMembers(
 export function inviteTenantMember(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	email: string,
 	role: TenantRoleName,
 	config: ServerConfig = getServerConfig()
 ): Promise<TenantInvitation> {
-	return getBackendAdapter(config).inviteTenantMember(user, preferredTenantId, email, role, config);
+	return getBackendAdapter(config).inviteTenantMember(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		email,
+		role,
+		config
+	);
 }
 
 export function revokeTenantInvitation(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	invitationId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
 	return getBackendAdapter(config).revokeTenantInvitation(
 		user,
 		preferredTenantId,
+		shownTenantId,
 		invitationId,
 		config
 	);
@@ -378,6 +388,7 @@ export function revokeTenantInvitation(
 export function updateTenantMemberRole(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	targetUserId: string,
 	role: TenantRoleName,
 	config: ServerConfig = getServerConfig()
@@ -385,6 +396,7 @@ export function updateTenantMemberRole(
 	return getBackendAdapter(config).updateTenantMemberRole(
 		user,
 		preferredTenantId,
+		shownTenantId,
 		targetUserId,
 		role,
 		config
@@ -394,12 +406,14 @@ export function updateTenantMemberRole(
 export function removeTenantMember(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	targetUserId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
 	return getBackendAdapter(config).removeTenantMember(
 		user,
 		preferredTenantId,
+		shownTenantId,
 		targetUserId,
 		config
 	);
@@ -500,22 +514,32 @@ export function loadTenantMembers(
 export function inviteTenantMember(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	email: string,
 	role: TenantRoleName,
 	config: ServerConfig = getServerConfig()
 ): Promise<TenantInvitation> {
-	return getBackendAdapter(config).inviteTenantMember(user, preferredTenantId, email, role, config);
+	return getBackendAdapter(config).inviteTenantMember(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		email,
+		role,
+		config
+	);
 }
 
 export function revokeTenantInvitation(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	invitationId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
 	return getBackendAdapter(config).revokeTenantInvitation(
 		user,
 		preferredTenantId,
+		shownTenantId,
 		invitationId,
 		config
 	);
@@ -524,6 +548,7 @@ export function revokeTenantInvitation(
 export function updateTenantMemberRole(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	targetUserId: string,
 	role: TenantRoleName,
 	config: ServerConfig = getServerConfig()
@@ -531,6 +556,7 @@ export function updateTenantMemberRole(
 	return getBackendAdapter(config).updateTenantMemberRole(
 		user,
 		preferredTenantId,
+		shownTenantId,
 		targetUserId,
 		role,
 		config
@@ -540,12 +566,14 @@ export function updateTenantMemberRole(
 export function removeTenantMember(
 	user: ApiCaller,
 	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
 	targetUserId: string,
 	config: ServerConfig = getServerConfig()
 ): Promise<void> {
 	return getBackendAdapter(config).removeTenantMember(
 		user,
 		preferredTenantId,
+		shownTenantId,
 		targetUserId,
 		config
 	);
@@ -697,6 +725,7 @@ export const lightBackend: BackendAdapter = {
 		user: ApiCaller,
 		title: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<TodoItem> {
 		return createFirestoreTodo(user.id, title, config);
@@ -707,6 +736,7 @@ export const lightBackend: BackendAdapter = {
 		id: string,
 		completed: boolean,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		await toggleFirestoreTodo(user.id, id, completed, config);
@@ -717,6 +747,7 @@ export const lightBackend: BackendAdapter = {
 		id: string,
 		title: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		await updateFirestoreTodoTitle(user.id, id, title, config);
@@ -726,6 +757,7 @@ export const lightBackend: BackendAdapter = {
 		user: ApiCaller,
 		id: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		await deleteFirestoreTodo(user.id, id, config);

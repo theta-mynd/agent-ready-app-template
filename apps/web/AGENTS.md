@@ -28,6 +28,7 @@ This file defines app-scoped UI/UX, SvelteKit, security, and verification rules 
 - **Prefer `load()` and form `actions`:** Use `+page.server.ts` / `+layout.server.ts` `load()` functions and form `actions` as the default for data loading and mutations. Do NOT add custom `+server.ts` API endpoints except for health checks (`/api/health`), auth handlers (`/api/auth/*`), webhooks, or asynchronous/background jobs.
 - **Single backend boundary (`src/lib/server/backend.ts`):** Keep datastore and internal RPC implementations behind `src/lib/server/backend.ts` (and domain facades like `src/lib/server/todos-repo.ts`). Routes must not import provider-specific clients directly.
 - **Server-side authorization:** Always derive the acting user and active tenant from server-side session state (`locals`) — never trust client-submitted user or tenant IDs.
+- **Active tenant in new screens (Standard architecture):** Add the reads and changes of a new screen to `standardBackend` (`src/lib/server/standard/index.ts`), as `/todos` does. Take the tenant of a read from `resolveActiveTenantContext`, and the tenant of a change from `resolveMutationTenantId`. Do not pass the active-tenant cookie or `null` to `createApiClients`: the cookie can name a tenant that the user has left, and with `null` the API picks a tenant by itself. Give every form that changes tenant data a hidden `tenantId` field with `data.activeTenant.id`. The server uses it only to refuse a change from an outdated tab (`active_tenant_changed`), never to select the tenant.
 
 ---
 

@@ -7,7 +7,7 @@ Frontend and BFF application supporting both **Light** and **Standard** architec
 - **i18n:** Paraglide JS (`@inlang/paraglide-js`, `en` / `ja`) with cookie-first strategy (`['cookie', 'preferredLanguage', 'baseLocale']`), SSR-safe `paraglideMiddleware` in `src/hooks.server.ts`, message catalogs in `messages/{en,ja}.json`, and language switchers on `/login`, `/unauthorized`, and the user menu
 - **Data Loading & Mutations:** Prefer SvelteKit `load()` and form `actions` in `+page.server.ts`; reserve `+server.ts` API routes for health checks (`/api/health`), auth handlers (`/api/auth/*`), async jobs, or external webhooks
 - **Auth:** `better-auth` + Google OAuth 2.0 (Stateless encrypted JWE Cookie in Light GCP mode; PostgreSQL `auth` schema DB sessions in Standard mode; env-gated `bun:sqlite :memory:` email/password mode for local/E2E testing, switched to the PostgreSQL `auth` schema only by the opt-in Standard full-stack E2E run)
-- **Access Control:** `AUTH_ACCESS_MODE` (`allowlist` | `open`), `ALLOWED_EMAILS`, `ALLOWED_DOMAINS`
+- **Access Control:** `AUTH_ACCESS_MODE` (`allowlist` | `open`), `ALLOWED_EMAILS`, `ALLOWED_DOMAINS`. In Standard mode, `allowlist` also lets in users with a verified email who are invited to or are members of an organization tenant, so to lock such a user out, remove the membership or invitation as well
 - **Container:** Multi-stage `Dockerfile` targeting `oven/bun:1.5.0-distroless` (`USER nonroot`, `PORT=8080`)
 
 ## BFF Server Layout (`src/lib/server/`)

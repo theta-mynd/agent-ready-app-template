@@ -38,7 +38,7 @@ const currentTitle = $derived.by(() => {
 		hasNoTenant={data.hasNoTenant}
 		canManagePasskeys={data.canManagePasskeys}
 	/>
-	<Sidebar.Inset>
+	<Sidebar.Inset class="min-w-0">
 		<header class="flex h-12 shrink-0 items-center gap-2 transition-[width,height] ease-linear">
 			<div class="flex items-center gap-2 px-4">
 				<Sidebar.Trigger class="-ms-1" />
