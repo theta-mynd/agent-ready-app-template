@@ -30,6 +30,15 @@ Protobuf definitions live in [`../../proto/`](../../proto/) and are compiled by 
    ```
    All tenant tables (`app.tenants`, `app.tenant_memberships`, `app.todos`) enforce both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` with fail-closed policies bound to `nullif(current_setting('app.current_tenant_id', true), '')::uuid`.
 
+## Errors
+
+Handlers return `ConnectError` (`src/connect.rs`), which is sent as a Connect error with the matching HTTP status:
+
+- **Conflicts:** `ConnectError::already_exists(..)` and `ConnectError::aborted(..)` (both `409`). Add `.with_reason("period_closed")` when the web app has to tell several refusals apart: it sends a `common.v1.ErrorReason` detail, which `findApiErrorReason(err)` in `apps/web/src/lib/server/standard/api-client.ts` reads.
+- **Database errors:** use `?` on a `sqlx` result. A connection I/O error, a closed pool, and no usable connection within 8 seconds (`db::ACQUIRE_TIMEOUT`) become `unavailable` (`503`); every other error, including a query that PostgreSQL itself ends while shutting down, becomes `internal` (`500`). The cause is only logged, together with the RPC path, `user_id`, and `tenant_id` of the request (`spans` in the JSON log).
+
+`db::ACQUIRE_TIMEOUT` must stay below the web app's 10-second call timeout (`DEFAULT_API_CALL_TIMEOUT_MS`). Otherwise the web app gives up first and reports an outage as a timeout.
+
 ## Local Development
 
 ### Prerequisites

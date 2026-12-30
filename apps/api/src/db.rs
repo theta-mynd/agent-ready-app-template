@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use sqlx::migrate::Migrator;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -9,6 +11,12 @@ use crate::proto::datetime_to_proto_timestamp;
 use crate::proto::tenant::v1::{Tenant, TenantRole};
 
 pub const MAX_TODO_TITLE_CHARS: usize = 200;
+
+/// How long a request waits for a database connection before it fails with `unavailable`.
+/// Keep it below `DEFAULT_API_CALL_TIMEOUT_MS` (10 s) in
+/// `apps/web/src/lib/server/standard/api-client.ts`: a caller that gives up first cancels the
+/// request, so an outage would look like a timeout there and leave no log here.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// SQL migrations embedded at compile time from `apps/api/migrations/`.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -196,6 +204,7 @@ pub async fn begin_tenant_tx<'a>(
     pool: &'a PgPool,
     tenant_id: Uuid,
 ) -> Result<Transaction<'a, Postgres>, ConnectError> {
+    tracing::Span::current().record("tenant_id", tracing::field::display(tenant_id));
     let mut tx = pool.begin().await?;
 
     sqlx::query("SELECT set_config('app.current_tenant_id', $1, true)")

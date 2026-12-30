@@ -90,6 +90,7 @@ pub async fn require_user_token(
         .map_err(|_| ConnectError::unauthenticated("invalid x-app-user-token header encoding"))?;
 
     let claims = verifier.verify(raw_token)?;
+    tracing::Span::current().record("user_id", claims.sub.as_str());
     req.extensions_mut().insert(AuthenticatedUser(claims));
     Ok(next.run(req).await)
 }

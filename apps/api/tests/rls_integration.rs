@@ -482,4 +482,9 @@ async fn test_app_starts_empty_and_isolated_on_pool_close() {
         log.contains("database unavailable"),
         "expected unavailable log to be captured, got: {log}"
     );
+    // The log line names the failed RPC and its caller, because handlers only use `?`.
+    assert!(
+        log.contains("/tenant.v1.TenantService/ListTenants") && log.contains("user-outage"),
+        "expected request context in the log, got: {log}"
+    );
 }

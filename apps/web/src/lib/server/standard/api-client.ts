@@ -21,6 +21,10 @@ export interface StandardTodoItem {
 	updatedAt: string;
 }
 
+/**
+ * Longer than the API waits for a database connection (`ACQUIRE_TIMEOUT` in `apps/api/src/db.rs`,
+ * 8 s), so that a database outage arrives as `Code.Unavailable` instead of a timeout.
+ */
 export const DEFAULT_API_CALL_TIMEOUT_MS = 10_000;
 export const DEFAULT_API_REQUEST_BUDGET_MS = 15_000;
 export const API_TIMEOUT_ERROR_MESSAGE = 'The API request timed out. Please try again later.';

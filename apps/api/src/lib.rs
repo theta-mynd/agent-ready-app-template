@@ -8,13 +8,15 @@ pub mod service;
 
 use std::sync::Arc;
 
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
+use tracing::field::Empty;
+use tracing::Span;
 
 use crate::auth::JwtVerifier;
 
@@ -38,6 +40,18 @@ async fn healthz() -> Json<HealthResponse> {
         status: "ok",
         service: SERVICE_NAME,
     })
+}
+
+/// Every log line of a request carries this span, so a database error that a handler passes on with
+/// `?` still names the RPC, user and tenant. `ERROR` keeps the span under every `RUST_LOG` level.
+fn request_span(request: &Request) -> Span {
+    tracing::error_span!(
+        "request",
+        method = %request.method(),
+        path = request.uri().path(),
+        user_id = Empty,
+        tenant_id = Empty,
+    )
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -84,5 +98,5 @@ pub fn build_router(state: AppState) -> Router {
         .merge(rpc_routes)
         .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
 }
