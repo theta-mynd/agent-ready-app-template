@@ -16,8 +16,10 @@ import {
 	DEFAULT_POSTGRES_PORT,
 	EXIT_OK,
 	EXIT_PREREQUISITE,
+	extractPlaywrightTestDurations,
 	extractPlaywrightTestInventory,
 	findParallelConflictArgs,
+	formatPlaywrightTestList,
 	isPortAvailable,
 	makeShardDatabaseName,
 	PrerequisiteError,
@@ -27,6 +29,8 @@ import {
 	parseParallel,
 	parsePort,
 	parseStandardE2eArgs,
+	planParallelSpecGroups,
+	readE2eTestTimes,
 	readEnvFileValue,
 	resolveComposeBaseArgs,
 	resolvePlaywrightCommand,
@@ -35,7 +39,8 @@ import {
 	verifyParallelMergedReport,
 	verifyStandardSuiteReport,
 	waitForApiHealth,
-	withDatabaseName
+	withDatabaseName,
+	writeE2eTestTimes
 } from '../../scripts/test-e2e-standard.js';
 
 const tempDirs: string[] = [];
@@ -122,6 +127,8 @@ describe('parseStandardE2eArgs', () => {
 			'--output'
 		]);
 		expect(findParallelConflictArgs(['--last-failed'])).toEqual(['--last-failed']);
+		expect(findParallelConflictArgs(['--test-list=list.txt'])).toEqual(['--test-list']);
+		expect(findParallelConflictArgs(['--test-list', 'list.txt'])).toEqual(['--test-list']);
 		expect(findParallelConflictArgs(['e2e/standard.spec.ts', '--grep', 'shard'])).toEqual([]);
 	});
 
@@ -987,21 +994,162 @@ describe('runStandardE2e', () => {
 		});
 	});
 
-	it.each(['--shard=1/2', '--reporter=line', '--output=out', '--last-failed'])(
-		'throws PrerequisiteError when --parallel > 1 is combined with %s',
-		async (arg) => {
-			const repoRoot = createTempDir();
-			mkdirSync(join(repoRoot, 'apps/api'), { recursive: true });
-			mkdirSync(join(repoRoot, 'apps/web/src/lib/server/standard'), { recursive: true });
-			writeFileSync(join(repoRoot, 'apps/api/Cargo.toml'), '[package]\nname = "api"\n', 'utf8');
+	it.each([
+		'--shard=1/2',
+		'--reporter=line',
+		'--output=out',
+		'--last-failed',
+		'--test-list=list.txt'
+	])('throws PrerequisiteError when --parallel > 1 is combined with %s', async (arg) => {
+		const repoRoot = createTempDir();
+		mkdirSync(join(repoRoot, 'apps/api'), { recursive: true });
+		mkdirSync(join(repoRoot, 'apps/web/src/lib/server/standard'), { recursive: true });
+		writeFileSync(join(repoRoot, 'apps/api/Cargo.toml'), '[package]\nname = "api"\n', 'utf8');
 
-			await expect(
-				runStandardE2e(parseStandardE2eArgs(['--no-db', '--parallel', '2', arg]), { repoRoot })
-			).rejects.toMatchObject({
-				name: 'PrerequisiteError',
-				exitCode: EXIT_PREREQUISITE,
-				message: expect.stringContaining('--parallel cannot be combined with')
-			});
-		}
-	);
+		await expect(
+			runStandardE2e(parseStandardE2eArgs(['--no-db', '--parallel', '2', arg]), { repoRoot })
+		).rejects.toMatchObject({
+			name: 'PrerequisiteError',
+			exitCode: EXIT_PREREQUISITE,
+			message: expect.stringContaining('--parallel cannot be combined with')
+		});
+	});
+});
+
+describe('time-balanced parallel grouping', () => {
+	function makeReport(
+		files: Array<{
+			file: string;
+			specs: Array<{ title: string; results?: Array<{ status: string; duration?: number }> }>;
+		}>
+	) {
+		return {
+			suites: files.map((entry) => ({
+				title: entry.file,
+				file: entry.file,
+				specs: entry.specs.map((spec) => ({
+					title: spec.title,
+					file: entry.file,
+					tests: [
+						{
+							projectName: 'chromium',
+							results: spec.results ?? []
+						}
+					]
+				}))
+			}))
+		};
+	}
+
+	it('extracts per-test durations, ignores skipped results, and merges across runs', () => {
+		const dir = createTempDir();
+		const timesPath = join(dir, 'test-reports/e2e-times.json');
+
+		expect(readE2eTestTimes(timesPath)).toEqual({});
+		mkdirSync(join(dir, 'test-reports'), { recursive: true });
+		writeFileSync(timesPath, '{not json', 'utf8');
+		expect(readE2eTestTimes(timesPath)).toEqual({});
+
+		const run1 = makeReport([
+			{
+				file: 'a.spec.ts',
+				specs: [
+					{
+						title: 'fast',
+						results: [
+							{ status: 'failed', duration: 500 },
+							{ status: 'passed', duration: 700 }
+						]
+					},
+					{ title: 'skipped', results: [{ status: 'skipped', duration: 9999 }] }
+				]
+			}
+		]);
+		const durations1 = extractPlaywrightTestDurations(run1);
+		expect(durations1).toEqual({
+			[JSON.stringify(['a.spec.ts', 'chromium', 'fast'])]: 1200
+		});
+		writeE2eTestTimes(timesPath, run1);
+
+		const run2 = makeReport([
+			{
+				file: 'b.spec.ts',
+				specs: [{ title: 'slow', results: [{ status: 'passed', duration: 8000 }] }]
+			}
+		]);
+		writeE2eTestTimes(timesPath, run2);
+
+		expect(readE2eTestTimes(timesPath)).toEqual({
+			[JSON.stringify(['a.spec.ts', 'chromium', 'fast'])]: 1200,
+			[JSON.stringify(['b.spec.ts', 'chromium', 'slow'])]: 8000
+		});
+	});
+
+	it('falls back to test count before the first run and balances by duration afterwards', () => {
+		const report = makeReport([
+			{
+				file: 'long.spec.ts',
+				specs: [{ title: 'one-slow-flow' }]
+			},
+			{
+				file: 'short-a.spec.ts',
+				specs: [{ title: 'a1' }, { title: 'a2' }, { title: 'a3' }]
+			},
+			{
+				file: 'short-b.spec.ts',
+				specs: [{ title: 'b1' }, { title: 'b2' }]
+			},
+			{
+				file: 'new.spec.ts',
+				specs: [{ title: 'unmeasured' }]
+			}
+		]);
+
+		// Without recorded times: balanced by test count (3 + 1 vs 2 + 1)
+		const byCount = planParallelSpecGroups({ expectedReport: report, groupCount: 2 });
+		expect(byCount).toHaveLength(2);
+		expect(byCount.flatMap((g) => g.specFiles).sort()).toEqual([
+			'long.spec.ts',
+			'new.spec.ts',
+			'short-a.spec.ts',
+			'short-b.spec.ts'
+		]);
+		expect(byCount[0].estimatedWeight).toBe(4);
+		expect(byCount[1].estimatedWeight).toBe(3);
+
+		// With recorded times: long.spec.ts (10000ms) gets its own group; unmeasured uses average (2000ms).
+		const recordedTimes = {
+			[JSON.stringify(['long.spec.ts', 'chromium', 'one-slow-flow'])]: 10_000,
+			[JSON.stringify(['short-a.spec.ts', 'chromium', 'a1'])]: 400,
+			[JSON.stringify(['short-a.spec.ts', 'chromium', 'a2'])]: 400,
+			[JSON.stringify(['short-a.spec.ts', 'chromium', 'a3'])]: 400,
+			[JSON.stringify(['short-b.spec.ts', 'chromium', 'b1'])]: 400,
+			[JSON.stringify(['short-b.spec.ts', 'chromium', 'b2'])]: 400
+		};
+		const byTime = planParallelSpecGroups({
+			expectedReport: report,
+			groupCount: 2,
+			recordedTimes
+		});
+		expect(byTime[0].specFiles).toEqual(['long.spec.ts']);
+		expect(byTime[0].estimatedWeight).toBe(10_000);
+		expect(byTime[1].specFiles.sort()).toEqual([
+			'new.spec.ts',
+			'short-a.spec.ts',
+			'short-b.spec.ts'
+		]);
+		expect(byTime[1].estimatedWeight).toBe(4_000);
+
+		// Capping to spec file count produces no empty groups.
+		const capped = planParallelSpecGroups({ expectedReport: report, groupCount: 10 });
+		expect(capped).toHaveLength(4);
+		expect(capped.every((g) => g.specFiles.length === 1)).toBe(true);
+	});
+
+	it('formats Playwright --test-list files relative to testDir with forward slashes', () => {
+		expect(formatPlaywrightTestList(['smoke.spec.ts', 'nested\\a.spec.ts'])).toBe(
+			'smoke.spec.ts\nnested/a.spec.ts\n'
+		);
+		expect(formatPlaywrightTestList([])).toBe('');
+	});
 });
