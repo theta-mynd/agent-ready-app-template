@@ -326,3 +326,18 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 		}
 	});
 });
+
+test.describe('Standard fixtures UI locale option', () => {
+	test.skip(
+		!STANDARD_E2E_REQUIRED,
+		'Runs only with STANDARD_E2E_REQUIRED=true (Standard stack: AUTH_DATABASE_URL, API_BASE_URL and INTERNAL_API_JWT_SECRET set, PostgreSQL and the Rust API running)'
+	);
+	test.use({ uiLocale: 'ja' });
+
+	test('applies uiLocale to both page and other contexts', async ({ page, other }) => {
+		await page.goto('/');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+		await other.goto('/');
+		await expect(other.locator('html')).toHaveAttribute('lang', 'ja');
+	});
+});

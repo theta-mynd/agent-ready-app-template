@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { envFileValue } from './e2e/env-file';
+import type { StandardTestOptions } from './e2e/standard-fixtures';
 import {
 	E2E_BETTER_AUTH_SECRET,
 	E2E_TEST_EMAIL,
@@ -57,7 +58,7 @@ const OUTPUT_DIR =
 	(MOCK_SCREENS ? '.svelte-kit/test-results-mock' : '.svelte-kit/test-results');
 const BLOB_REPORT_DIR = process.env.E2E_BLOB_REPORT_DIR?.trim() || '';
 
-export default defineConfig({
+export default defineConfig<Partial<StandardTestOptions>>({
 	testDir: './e2e',
 	// Separate output dirs, so a run started next to the other one does not wipe its traces.
 	outputDir: OUTPUT_DIR,
