@@ -1,6 +1,8 @@
 import { createServer, type Socket } from 'node:net';
+import { create, toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ErrorReasonSchema } from '#lib/gen/common/v1/error_pb.js';
 import type { ServerConfig } from '#lib/server/env.js';
 import { verifyInternalUserToken } from '#lib/server/standard/internal-jwt.js';
 
@@ -14,6 +16,7 @@ vi.mock('#lib/server/standard/gcp-id-token.js', () => ({
 
 import {
 	API_TIMEOUT_ERROR_MESSAGE,
+	API_UNAVAILABLE_ERROR_MESSAGE,
 	ApiUnavailableError,
 	createApiAuthInterceptor,
 	createApiClients,
@@ -22,6 +25,7 @@ import {
 	DEFAULT_API_CALL_TIMEOUT_MS,
 	DEFAULT_API_REQUEST_BUDGET_MS,
 	deleteApiTodo,
+	findApiErrorReason,
 	getActiveTenant,
 	listApiTodos,
 	resolveActiveTenantContext,
@@ -452,5 +456,68 @@ describe('API deadlines and request budgets', () => {
 				Code.DeadlineExceeded
 			);
 		}
+	});
+
+	it('maps Code.Unavailable to ApiUnavailableError', async () => {
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const unavailableFetch = asFetch(async () =>
+			makeJsonResponse({ code: 'unavailable', message: 'service temporarily unavailable' }, 503)
+		);
+
+		let caught: unknown;
+		try {
+			await listApiTodos(caller, 't-1', 50, config, { fetch: unavailableFetch });
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught).toBeInstanceOf(ApiUnavailableError);
+		expect((caught as ApiUnavailableError).message).toBe(API_UNAVAILABLE_ERROR_MESSAGE);
+		expect((caught as ApiUnavailableError).cause).toBeInstanceOf(ConnectError);
+		expect(((caught as ApiUnavailableError).cause as ConnectError).code).toBe(Code.Unavailable);
+	});
+
+	it('decodes common.v1.ErrorReason details via findApiErrorReason', async () => {
+		const encodedReason = Buffer.from(
+			toBinary(ErrorReasonSchema, create(ErrorReasonSchema, { reason: 'period_closed' }))
+		)
+			.toString('base64')
+			.replace(/=+$/, '');
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const abortedFetch = asFetch(async () =>
+			makeJsonResponse(
+				{
+					code: 'aborted',
+					message: 'the period is closed',
+					details: [{ type: 'common.v1.ErrorReason', value: encodedReason }]
+				},
+				409
+			)
+		);
+
+		let caught: unknown;
+		try {
+			await createApiTodo(caller, 't-1', 'Title', config, { fetch: abortedFetch });
+		} catch (err) {
+			caught = err;
+		}
+		expect(caught).toBeInstanceOf(ConnectError);
+		expect((caught as ConnectError).code).toBe(Code.Aborted);
+		expect(findApiErrorReason(caught)).toBe('period_closed');
+
+		expect(findApiErrorReason(new Error('plain error'))).toBeUndefined();
+		expect(findApiErrorReason(new ConnectError('no detail', Code.Aborted))).toBeUndefined();
+		expect(
+			findApiErrorReason(
+				new ConnectError('blank', Code.Aborted, undefined, [
+					{ desc: ErrorReasonSchema, value: { reason: '   ' } }
+				])
+			)
+		).toBeUndefined();
 	});
 });

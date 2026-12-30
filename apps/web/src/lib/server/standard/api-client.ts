@@ -1,6 +1,7 @@
 import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient, type Interceptor } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
+import { ErrorReasonSchema } from '#lib/gen/common/v1/error_pb.js';
 import { type Tenant, TenantRole, TenantService } from '#lib/gen/tenant/v1/tenant_pb.js';
 import { type Todo, TodoService } from '#lib/gen/todo/v1/todo_pb.js';
 import { getServerConfig, type ServerConfig } from '../env.js';
@@ -20,9 +21,15 @@ export interface StandardTodoItem {
 	updatedAt: string;
 }
 
+/**
+ * Longer than the API waits for a database connection (`ACQUIRE_TIMEOUT` in `apps/api/src/db.rs`,
+ * 8 s), so that a database outage arrives as `Code.Unavailable` instead of a timeout.
+ */
 export const DEFAULT_API_CALL_TIMEOUT_MS = 10_000;
 export const DEFAULT_API_REQUEST_BUDGET_MS = 15_000;
 export const API_TIMEOUT_ERROR_MESSAGE = 'The API request timed out. Please try again later.';
+export const API_UNAVAILABLE_ERROR_MESSAGE =
+	'The API is temporarily unavailable. Please try again later.';
 
 export interface ApiCallOptions {
 	timeoutMs?: number;
@@ -70,12 +77,34 @@ export function resolveRemainingTimeoutMs(options?: ApiCallOptions): number {
 	return Math.min(perCall, remaining);
 }
 
+/**
+ * Extracts the first non-empty `common.v1.ErrorReason.reason` attached to a `ConnectError`,
+ * allowing callers to branch or localize errors without parsing English messages.
+ */
+export function findApiErrorReason(err: unknown): string | undefined {
+	if (!(err instanceof ConnectError)) {
+		return undefined;
+	}
+	for (const detail of err.findDetails(ErrorReasonSchema)) {
+		const reason = detail.reason.trim();
+		if (reason) {
+			return reason;
+		}
+	}
+	return undefined;
+}
+
 async function runApiCall<T>(call: () => Promise<T>): Promise<T> {
 	try {
 		return await call();
 	} catch (err) {
-		if (err instanceof ConnectError && err.code === Code.DeadlineExceeded) {
-			throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE, { cause: err });
+		if (err instanceof ConnectError) {
+			if (err.code === Code.DeadlineExceeded) {
+				throw new ApiUnavailableError(API_TIMEOUT_ERROR_MESSAGE, { cause: err });
+			}
+			if (err.code === Code.Unavailable) {
+				throw new ApiUnavailableError(API_UNAVAILABLE_ERROR_MESSAGE, { cause: err });
+			}
 		}
 		throw err;
 	}

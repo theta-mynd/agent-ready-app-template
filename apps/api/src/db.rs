@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use sqlx::migrate::Migrator;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -9,6 +11,12 @@ use crate::proto::datetime_to_proto_timestamp;
 use crate::proto::tenant::v1::{Tenant, TenantRole};
 
 pub const MAX_TODO_TITLE_CHARS: usize = 200;
+
+/// How long a request waits for a database connection before it fails with `unavailable`.
+/// Keep it below `DEFAULT_API_CALL_TIMEOUT_MS` (10 s) in
+/// `apps/web/src/lib/server/standard/api-client.ts`: a caller that gives up first cancels the
+/// request, so an outage would look like a timeout there and leave no log here.
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// SQL migrations embedded at compile time from `apps/api/migrations/`.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -115,10 +123,7 @@ pub async fn ensure_personal_tenant(
     .bind(email)
     .fetch_one(pool)
     .await
-    .map_err(|err| {
-        tracing::error!(error = %err, user_id = %user_id, "failed to ensure personal tenant");
-        ConnectError::internal("internal server error")
-    })
+    .map_err(ConnectError::from)
 }
 
 pub async fn list_user_tenants(
@@ -134,10 +139,7 @@ pub async fn list_user_tenants(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|err| {
-        tracing::error!(error = %err, user_id = %user_id, "failed to list user tenants");
-        ConnectError::internal("internal server error")
-    })
+    .map_err(ConnectError::from)
 }
 
 pub async fn resolve_and_authorize_tenant(
@@ -162,16 +164,7 @@ pub async fn resolve_and_authorize_tenant(
     .bind(&claims.sub)
     .bind(requested_tenant_id)
     .fetch_optional(pool)
-    .await
-    .map_err(|err| {
-        tracing::error!(
-            error = %err,
-            user_id = %claims.sub,
-            requested_tenant_id = ?requested_tenant_id,
-            "failed to resolve user tenant"
-        );
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
     if let Some(tenant) = resolved {
         return Ok(tenant);
@@ -211,23 +204,13 @@ pub async fn begin_tenant_tx<'a>(
     pool: &'a PgPool,
     tenant_id: Uuid,
 ) -> Result<Transaction<'a, Postgres>, ConnectError> {
-    let mut tx = pool.begin().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant_id, "failed to begin database transaction");
-        ConnectError::internal("internal server error")
-    })?;
+    tracing::Span::current().record("tenant_id", tracing::field::display(tenant_id));
+    let mut tx = pool.begin().await?;
 
     sqlx::query("SELECT set_config('app.current_tenant_id', $1, true)")
         .bind(tenant_id.to_string())
         .execute(&mut *tx)
-        .await
-        .map_err(|err| {
-            tracing::error!(
-                error = %err,
-                tenant_id = %tenant_id,
-                "failed to set transaction-local app.current_tenant_id"
-            );
-            ConnectError::internal("internal server error")
-        })?;
+        .await?;
 
     Ok(tx)
 }

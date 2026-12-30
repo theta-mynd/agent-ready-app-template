@@ -104,7 +104,7 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 
     let pool = PgPoolOptions::new()
         .max_connections(config.database_max_connections)
-        .acquire_timeout(Duration::from_secs(10))
+        .acquire_timeout(db::ACQUIRE_TIMEOUT)
         .connect(&config.database_url)
         .await?;
 
