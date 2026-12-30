@@ -40,4 +40,4 @@ PATH="$PWD/apps/web/node_modules/.bin:$PATH" bunx @bufbuild/buf generate
 
 ### Rust (`apps/api/`)
 
-The Rust backend compiles `.proto` files directly from `proto/` at build time in `apps/api/build.rs` (via `prost-build` / Connect RPC codegen). No generated Rust files are committed into the repository.
+The Rust backend compiles `.proto` files directly from `proto/` at build time in `apps/api/build.rs` (via `prost-build` and `pbjson-build`). `build.rs` automatically discovers every `proto/<name>/<version>/*.proto` file and writes the generated module tree to `OUT_DIR/packages.rs`, which `apps/api/src/proto.rs` includes—adding a new package requires no manual edits to `build.rs` or `proto.rs`. No generated Rust files are committed into the repository.
