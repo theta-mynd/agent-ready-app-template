@@ -13,25 +13,67 @@ use agent_ready_app_api::connect::ERROR_REASON_TYPE;
 use agent_ready_app_api::db::{self, CreateTenantError};
 use agent_ready_app_api::proto::common::v1::ErrorReason;
 
-use common::{TestApp, TestUser};
+use common::{error_reason, TestApp, TestUser};
 
 fn assert_error_reason(body: &Value, expected_reason: &str) {
-    let details = body["details"]
-        .as_array()
-        .unwrap_or_else(|| panic!("expected error details in {body}"));
-    assert!(
-        !details.is_empty(),
-        "expected at least one error detail in {body}"
+    assert_eq!(
+        error_reason(body).as_deref(),
+        Some(expected_reason),
+        "unexpected error reason in {body}"
     );
-    assert_eq!(details[0]["type"], ERROR_REASON_TYPE);
-    let encoded = details[0]["value"]
-        .as_str()
-        .expect("detail value must be a base64 string");
-    let raw = STANDARD_NO_PAD
-        .decode(encoded)
-        .expect("detail value must be valid unpadded base64");
-    let decoded = ErrorReason::decode(raw.as_slice()).expect("decode ErrorReason protobuf");
-    assert_eq!(decoded.reason, expected_reason);
+}
+
+#[test]
+fn error_reason_helper_scans_details_and_handles_missing_or_invalid() {
+    let encoded_reason = STANDARD_NO_PAD.encode(
+        ErrorReason {
+            reason: "period_closed".to_string(),
+        }
+        .encode_to_vec(),
+    );
+    let encoded_whitespace = STANDARD_NO_PAD.encode(
+        ErrorReason {
+            reason: "   ".to_string(),
+        }
+        .encode_to_vec(),
+    );
+
+    let single = json!({
+        "code": "aborted",
+        "details": [{ "type": ERROR_REASON_TYPE, "value": encoded_reason }]
+    });
+    assert_eq!(error_reason(&single).as_deref(), Some("period_closed"));
+
+    // A non-ErrorReason detail before ErrorReason must not shadow it.
+    let multiple = json!({
+        "code": "aborted",
+        "details": [
+            { "type": "example.v1.OtherDetail", "value": "AAAA" },
+            { "type": ERROR_REASON_TYPE, "value": encoded_reason }
+        ]
+    });
+    assert_eq!(error_reason(&multiple).as_deref(), Some("period_closed"));
+
+    assert_eq!(error_reason(&json!({ "code": "not_found" })), None);
+    assert_eq!(error_reason(&json!({ "details": [] })), None);
+    assert_eq!(
+        error_reason(&json!({
+            "details": [{ "type": "example.v1.OtherDetail", "value": encoded_reason }]
+        })),
+        None
+    );
+    assert_eq!(
+        error_reason(&json!({
+            "details": [{ "type": ERROR_REASON_TYPE, "value": "!!!not-base64!!!" }]
+        })),
+        None
+    );
+    assert_eq!(
+        error_reason(&json!({
+            "details": [{ "type": ERROR_REASON_TYPE, "value": encoded_whitespace }]
+        })),
+        None
+    );
 }
 
 #[tokio::test]

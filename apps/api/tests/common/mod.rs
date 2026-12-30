@@ -14,6 +14,8 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine as _;
 use chrono::Utc;
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
@@ -30,8 +32,9 @@ use tracing_subscriber::Layer;
 use agent_ready_app_api::auth::{
     JwtVerifier, UserClaims, EXPECTED_AUDIENCE, EXPECTED_ISSUER, USER_TOKEN_HEADER,
 };
-use agent_ready_app_api::connect::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO};
+use agent_ready_app_api::connect::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO, ERROR_REASON_TYPE};
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
+use agent_ready_app_api::proto::common::v1::ErrorReason;
 use agent_ready_app_api::{build_router, db, AppState};
 
 pub const TEST_JWT_SECRET: &str = "integration-test-internal-api-jwt-secret-32-bytes-minimum";
@@ -93,6 +96,30 @@ fn listen() {
             }));
         let _ = tracing_subscriber::registry().with(layer).try_init();
     });
+}
+
+/// The reason in an error response (`ConnectError::with_reason`), or `None` when there is none.
+pub fn error_reason(error: &Value) -> Option<String> {
+    let details = error.get("details")?.as_array()?;
+    for detail in details {
+        if detail.get("type").and_then(Value::as_str) != Some(ERROR_REASON_TYPE) {
+            continue;
+        }
+        let Some(encoded) = detail.get("value").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(raw) = STANDARD_NO_PAD.decode(encoded) else {
+            continue;
+        };
+        let Ok(decoded) = ErrorReason::decode(raw.as_slice()) else {
+            continue;
+        };
+        let reason = decoded.reason.trim();
+        if !reason.is_empty() {
+            return Some(reason.to_string());
+        }
+    }
+    None
 }
 
 /// Runs `work` and returns its output together with everything logged on the current thread at
