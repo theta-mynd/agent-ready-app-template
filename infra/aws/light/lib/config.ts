@@ -33,8 +33,11 @@ export interface LightEnvConfig {
     readonly rateLimitPer5Min: number;
     /**
      * Request body size limit in bytes enforced by `MaxRequestBodySize` (1..65,536).
-     * Defaults to 16,384 (16 KB, CloudFront WAF's free inspection ceiling). Leave undefined to
-     * disable WAF body-size blocking and enforce a higher limit at the web server.
+     * Defaults to 16,384 (16 KB, CloudFront WAF's free inspection ceiling) when `wafMode` is
+     * `pay-as-you-go`, and to `undefined` (`none`) when `wafMode` is `flat-rate-free` (which has
+     * no managed body-inspecting rules; opt in up to 16,384 bytes via `waf.maxBodyBytes` or
+     * `-c wafMaxBodyBytes`). Leave undefined to disable WAF body-size blocking and enforce the
+     * web server's own limit (`BODY_SIZE_LIMIT`).
      */
     readonly maxBodyBytes?: number;
     /** Optional ISO 3166-1 alpha-2 country allowlist for WAF geo-match rule. */
@@ -124,7 +127,7 @@ export const lightConfigs: Record<EnvName, LightEnvConfig> = {
     stackPrefix: 'AgentReadyLightDev',
     region: 'ap-northeast-1',
     wafMode: 'none',
-    waf: { rateLimitPer5Min: 2000, maxBodyBytes: DEFAULT_WAF_MAX_BODY_BYTES },
+    waf: { rateLimitPer5Min: 2000 },
     authAccessMode: 'allowlist',
     enableGoogleOAuth: false,
     enableE2ePasswordAuth: false,
@@ -150,7 +153,7 @@ export const lightConfigs: Record<EnvName, LightEnvConfig> = {
     stackPrefix: 'AgentReadyLightProd',
     region: 'ap-northeast-1',
     wafMode: 'none',
-    waf: { rateLimitPer5Min: 2000, maxBodyBytes: DEFAULT_WAF_MAX_BODY_BYTES },
+    waf: { rateLimitPer5Min: 2000 },
     authAccessMode: 'allowlist',
     enableGoogleOAuth: false,
     enableE2ePasswordAuth: false,
@@ -309,7 +312,7 @@ export function resolveConfig(context: (key: string) => unknown): LightEnvConfig
 function resolveWafMaxBodyBytes(raw: unknown, fallback: number | undefined, wafMode: WafMode): number | undefined {
   let value: number | undefined;
   if (raw === undefined || raw === '') {
-    value = fallback;
+    value = fallback !== undefined ? fallback : wafMode === 'pay-as-you-go' ? DEFAULT_WAF_MAX_BODY_BYTES : undefined;
   } else {
     const normalized = String(raw).trim().toLowerCase();
     if (normalized === 'none' || normalized === '0') {
