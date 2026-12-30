@@ -149,4 +149,4 @@ jobs:
           cd "$PROJECT_DIR/apps/web"
           bun run lint
           bun run check
-          bun test
+          bun run test:unit
