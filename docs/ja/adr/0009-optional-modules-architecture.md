@@ -20,7 +20,7 @@ Standard アーキテクチャは単一のデータストアとして **PostgreS
 
 - **未選択時は痕跡ゼロ:** 選択しなかったモジュールについて、依存関係・コンテナ・CDK リソース・CI サービス・ドキュメントを一切含めない。
 - **変更済み派生プロジェクトで安全に動作:** 後付け導入は冪等であり、想定された編集箇所が見つからない場合は推測でファイルを書き換えたり破損させたりしない。
-- **AWS Standard 先行＋他クラウド拡張可能:** クラウド固有 IaC はまず AWS Standard（`infra/aws/standard/`）を対象としつつ、PostgreSQL のみで完結するモジュール（`orchestration` 等）は GCP / AWS / Azure Standard のすべてでそのまま利用可能にする。
+- **AWS Standard 先行＋他クラウド拡張可能:** クラウド固有 IaC はまず AWS Standard（`infra/aws/standard/`）を対象としつつ、PostgreSQL のみで完結するモジュール（`orchestration` 等）は GCP / AWS / Azure Standard のいずれでもクラウド固有リソースを必要としない。ただし、待機中のサービスに CPU が割り当てられない環境でも動作しなければならない（2.4 を参照）。
 - **オフラインおよび固定バージョン Release アーカイブ対応:** リポジトリのチェックアウトだけでなく、軽量な `scaffold-source.tar.gz` Release アーカイブ（`scripts/pack-scaffold-source.ts`）からも `--with` および後付け `add` が動作すること。
 
 ---
@@ -47,12 +47,12 @@ modules/<id>/
     apps/api/src/<id>.rs
     apps/api/tests/<id>_integration.rs
     apps/api/migrations/...        # 任意
-    infra/aws/standard/...         # 任意（CDK Construct / テスト）
+    infra/aws/standard/...         # 任意（CDK Construct / テスト。派生プロジェクトでは infra/ へコピー）
     docs/modules/<id>.md           # 必須（使いどころ・PG で足りる場合・月額コスト）
 ```
 
 - **派生プロジェクトでは痕跡ゼロ:** `scripts/init.ts` および `scripts/scaffold.ts` は `modules/` を丸ごと削除・スキップし、未選択モジュールが派生リポジトリに残らないようにする。`Cargo.toml`・`apps/web/package.json`・`compose.yaml`・CI ワークフロー・CDK スタックにも未選択モジュールの参照を持たせない。
-- **Release アーカイブには同梱:** `scripts/pack-scaffold-source.ts` は `agent-ready-app-template-vX.Y.Z-scaffold-source.tar.gz` に `modules/` を残し、GitHub 非接続やバージョン固定環境でも `--with` と `add` を実行できるようにする。
+- **Release アーカイブには同梱:** `scripts/pack-scaffold-source.ts` は `agent-ready-app-template-vX.Y.Z-scaffold-source.tar.gz` に `modules/` を残し、GitHub 非接続やバージョン固定環境でも `--with` と `add` を実行できるようにする。オフラインで揃うのはカタログだけであり、モジュールが追加する crate や npm パッケージはレジストリ（またはミラー）から取得する。
 
 ### 2.2 二経路インストール（スキャフォールド時 & 後付け）
 
@@ -60,27 +60,35 @@ modules/<id>/
   - `--variant=standard` のみ許可し、`--variant=light` および `--target=desktop-local` では明示エラーで拒否する。
   - 各モジュールの `supportedClouds`（`orchestration` のようなクラウド非依存モジュールは `["gcp", "aws", "azure"]`、初期の AWS 専用モジュールである `files` や `kvs` は `["aws"]`）に対して検証する。
 - **後付け導入:** `scripts/add.ts` を追加し、`bunx github:theta-mynd/agent-ready-app-template add <module> [--dir <path>] [--dry-run] [--yes]`（または展開済み Release アーカイブから `bun <archive>/scripts/add.ts <module>`）で実行できるようにする。
-  - `init.ts` で初期化した Standard リポジトリのルート `package.json` にも `"add"` スクリプトを配置し、`bun run add files` のように呼び出せるようにする。
+  - `package.json` の `bin` は `scripts/scaffold.ts` であり、現状は `add` を拒否する（`Unknown option: add`）。先頭の `add` を `scripts/add.ts` へ渡す処理が必要。
+  - `init.ts` で初期化した Standard リポジトリのルート `package.json` にも、`bunx github:theta-mynd/agent-ready-app-template add`（利用可能な場合は固定タグ）を呼び出す `"add"` スクリプトを配置し、`bun run add files` のように呼び出せるようにする。`scaffold.ts` で生成したプロジェクトにはルート `package.json` がないため、代わりに `AGENTS.md` へ `bunx` コマンド全体を記載する。
   - `--dry-run` はファイル変更を一切行わずに、新規作成・アンカーパッチ・適用済みスキップ・手動適用フォールバックの内容をプレビューする。
 - **プロジェクトメタデータと既存プロジェクト検出:**
   - `init.ts` / `scaffold.ts` は `{ templateVersion, variant, cloud, name, modules }` を記録した `.arat.json` を書き出す。
-  - `.arat.json` がない既存プロジェクト（`v0.11.x` / `v0.12.0` 由来など）でも、`add.ts` が `apps/api/Cargo.toml` から crate 名、`infra/` からクラウド種別を推定（`--cloud` / `--name` で上書き可）して動作する。
-- **識別子リライト:** コピーファイルおよびパッチ断片は `scripts/init.ts` と同じ決定的ヘルパーで `agent_ready_app_api`・`agent-ready-app`・CDK の `prefix` / `stackPrefix` を置換する。
+  - `.arat.json` がない既存プロジェクト（`v0.11.x` / `v0.12.0` 由来など）でも、`add.ts` が `apps/api/Cargo.toml` から crate 名、`infra/` からクラウド種別を推定（`--cloud` / `--name` で上書き可）して動作する。これらのプロジェクトにはアンカーもないため、`add.ts` はモジュールのファイルを作成し、共有ファイルの編集はすべて手動適用になる（2.3 のルール 2）。
+- **識別子とパスのリライト:** コピーファイルおよびパッチ断片は `scripts/init.ts` と同じ決定的ヘルパーで `agent_ready_app_api`・`agent-ready-app`・CDK の `prefix` / `stackPrefix` を置換する。派生プロジェクトでは `infra/aws/standard/` の内容が `infra/` 直下に置かれる（`promoteInfraDirectory`）ため、`files/` とアンカーのパスにも同じ対応付けを適用する。
 
 ### 2.3 アンカーベースの冪等パッチ適用と推測しないフォールバック
 
 共有統合ファイルに、オプションモジュール差し込み用の控えめなコメントアンカーを配置します。
 
-- **API（`apps/api/`）:** `Cargo.toml`・`src/lib.rs`・`src/main.rs`・`src/config.rs`（RPC を追加するモジュールのみ `src/proto.rs` / `buf.yaml`）。
-- **ローカル & CI:** `compose.yaml`（Docker Compose および Windows `wslc run` コメント）・`.github/workflows/rust-api-ci.yml`。
-- **IaC（`infra/aws/standard/`）:** `bin/app.ts`・`lib/config.ts`・`lib/service-stack.ts`。
-- **Web（`apps/web/`、モジュールが必要とする場合のみ）:** 例として S3 直接アップロード用の CSP ヘッダーフック（`files`）。
+- **API（`apps/api/`）:** `Cargo.toml`・`src/lib.rs`（`AppState`・`build_router`）・`src/main.rs`・`src/config.rs`・`.env.example`・`tests/common/mod.rs`（`TestApp` が `AppState` を独自に構築するため、新しいフィールドがここにないと結合テストが 1 つもコンパイルできない）。新しい `.proto` ファイルにアンカーは不要（`build.rs` と `buf.yaml` が `proto/` 以下をすべて対象にする）。
+- **ローカル & CI:** `compose.yaml`（Docker Compose および Windows `wslc run` コメント）・`.github/workflows/rust-api-ci.yml`・`.github/workflows/web-app-ci.yml`（`standard-e2e` のサービスコンテナ）・`apps/web/scripts/test-e2e-standard.ts`（`postgres` だけを起動・停止する。5 章の論点を参照）。
+- **IaC（`infra/aws/standard/`）:** `lib/app.ts`（スタックを組み立てる。`bin/app.ts` は呼び出すだけ）・`lib/config.ts`・`lib/service-stack.ts`、モジュールがゲートウェイエンドポイントを必要とする場合（`kvs`）は `lib/network-stack.ts`。
+- **Web（`apps/web/`、モジュールが必要とする場合のみ）:** `.env.example`・`src/env.ts`（`vite dev` はここで宣言した変数だけを `$app/env/private` に渡す）・`src/lib/server/standard/api-client.ts`（モジュールが追加する RPC のクライアント）・`src/lib/server/security-headers.ts`（`files` のバケット用の CSP）。
+
+次のファイルは、このリポジトリにアンカーを置くだけでは足りません。
+
+- **`scripts/init.ts` が内部の文字列から書き出すファイル:** `compose.yaml`（`standardComposeYaml`）と `aws-cdk-ci.yml`（`singleAwsCdkCiWorkflow`）。このリポジトリのファイルに置いたアンカーは派生プロジェクトに届かないため、文字列の側に置く。
+- **生成ファイル:** `Cargo.lock`・`bun.lock`・`apps/api/THIRD_PARTY_LICENSES.txt`・`apps/web/src/lib/gen` の TypeScript スタブ。古いままだと CI または Docker ビルドが失敗する。インストーラーはこれらにパッチを適用せず、再生成するコマンドを表示する。
+- **JSON ファイル**（`package.json`・`cdk.json`）にはコメントを書けない。インストーラーはキーがない場合だけ追加し、別の値のキーがある場合はアンカー欠落と同じように報告する。
+- **ワークフロー**は、`scaffold.ts` で `--with-ci` を付けずに生成したプロジェクトにはない。ワークフローファイルがない場合、インストーラーはその編集をスキップして表示し、残りの手動編集には数えない。
 
 パッチ適用のルール:
 
 1. **冪等性:** 挿入スニペットは言語に応じたコメント形式のマーカー（例: `// arat:module:<id>:start` 〜 `// arat:module:<id>:end`）で囲み、2 回目の `add <module>` 実行は**差分ゼロ（no-op）**とする。
-2. **乖離時に推測しない:** 対象ファイルが移動・削除・リファクタリングされてアンカーが見つからない場合、`add.ts` は曖昧な正規表現や AST 推測を行わない。安全なファイル作成と一致したアンカーへのパッチのみ適用し、未一致箇所については正確なファイルパスと適用スニペットを表示して、手動編集が残ることを示す終了コードを返す。
-3. **ユーザー編集を上書きしない:** モジュールが作成するファイルが既に別の内容で存在する場合は、`--force` がない限りスキップして競合を報告する。
+2. **乖離時に推測しない:** 対象ファイルが移動・削除・リファクタリングされてアンカーが見つからない場合、`add.ts` は曖昧な正規表現や AST 推測を行わない。安全なファイル作成と一致したアンカーへのパッチのみ適用し、未一致箇所については正確なファイルパスと適用スニペットを表示する。最後に構造化した要約を出力し、手動編集が残る場合は専用の非ゼロ終了コードを返す。
+3. **ユーザー編集を上書きしない:** モジュールが作成するファイルが既に別の内容（マーカーブロックの外側）で存在する場合は、`--force` がない限りスキップして競合を報告する。
 
 ### 2.4 モジュールごとの必須契約
 
@@ -90,6 +98,7 @@ modules/<id>/
    - すべての公開データ操作で `tenant_id: Uuid` を必須引数とする（暗黙・任意テナントのフォールバック禁止）。
    - 各操作のタイムアウトを Web BFF の `10s` RPC タイムアウトより短く設定する（通常 `5s`〜`8s`、`db::ACQUIRE_TIMEOUT` に合わせる）。
    - ストア障害は Connect `unavailable`（HTTP `503`）へ変換する（ただし任意のキャッシュ `cache` はリクエストを失敗させずミスとしてフォールバック）。
+   - 応答後に続く処理は最適化にとどめ、同じリクエストの再実行で完了できるようにする。GCP Standard では両サービスがゼロまでスケールし、リクエストベースの課金（`cpu_idle = true`）を使うため、リクエストの処理中しか CPU が割り当てられない。Azure でも `dev` はゼロまでスケールする。未完了の処理を何が再開するかを、クラウドごとにモジュールドキュメントへ記載する。
 2. **ローカル代替とポート変更:**
    - 導入時のみ `compose.yaml`（Windows `wslc run` コマンドコメント付き）と CI サービスコンテナへ追加する。
    - ホストポートは `POSTGRES_PORT` と同様に環境変数（`S3_PORT`・`DYNAMODB_PORT`・`VALKEY_PORT` 等）で変更可能かつ `${COMPOSE_HOST_IP:-127.0.0.1}` にバインドし、並列 worktree での衝突を防ぐ。
@@ -110,11 +119,11 @@ modules/<id>/
 
 未選択モジュールは既定ビルドに含まれないため、CI で明示的に検証します。
 
-- `modules/**`・`scripts/add.ts`・`scripts/init.ts`・アンカー保持ファイルの変更時に起動する検証ジョブで次を実行する。
-  1. すべての `modules/*/module.json` スキーマと、`main` 上の参照アンカーの存在確認。
+- `modules/**`・`scripts/add.ts`・`scripts/init.ts`・アンカー保持ファイルの変更時に起動する検証ジョブ（`Scripts CI` 内、または専用の `Modules CI` ワークフロー）で次を実行する。
+  1. すべての `modules/*/module.json` スキーマと、参照アンカーの存在確認。アンカーはこのリポジトリだけでなく、新しく生成した Standard プロジェクトで確認する（2.3 を参照）。
   2. 一時 Standard プロジェクトを **`--with=<id>`** で生成し、未選択モジュールの残骸がないことを確認。
   3. 別の一時 Standard プロジェクトへ後付け **`add <id>`** を実行し、再実行で差分ゼロ（冪等性）になること、アンカー削除時に推測せず手動適用案内を出力することを確認。
-  4. `cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・ローカル代替コンテナに対する結合テスト、Web フックを持つモジュールの検証、AWS モジュールの `cdk` lint/check/test を実行。
+  4. 表示された再生成コマンドを実行してから、`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・ローカル代替コンテナに対する結合テスト、ライセンス表記と TypeScript スタブの検査、Web フックを持つモジュールの検証、AWS モジュールの `cdk` lint/check/test を実行。
 
 ---
 
@@ -154,10 +163,14 @@ modules/<id>/
   - 新規生成（`--with=...`）と後付け（`add <module>`）で単一カタログ・単一インストーラーを共有できる。
   - 陳腐化防止 CI によりアンカー乖離やビルド破損をリリース前に検知できる。
 - **トレードオフ:**
-  - Standard の主要ファイル（`lib.rs`・`main.rs`・`config.rs`・`compose.yaml`・`rust-api-ci.yml`・`infra/aws/standard/`）に小さく明瞭なアンカーコメントを維持する必要がある。
+  - Standard の主要ファイル（2.3 の一覧）と `scripts/init.ts` 内の文字列に、小さく明瞭なアンカーコメントを維持する必要がある。
+  - 本 ADR の実装前に生成したプロジェクトにはアンカーがない。`add` はファイルを作成し、それ以外の編集内容を表示する。
   - `modules/**` やアンカーファイル変更時のモジュール検証 CI 実行時間が増える（パスフィルターで限定）。
 - **実装 PR で確定する論点:**
   - `modules/*/module.json` および `.arat.json` の厳密な JSON スキーマ（`#434` 基盤 PR で確定）。
+  - `orchestration`（`#439`）の未完了処理を、GCP Standard と Azure の `dev` で何が再開するか。同じ ID の次のリクエストだけにするか、定期実行のトリガー（とその費用）も加えるか。
+  - テナントを横断するジョブ（`orchestration` のバックグラウンド処理、`files` の日次クリーンアップ）が対象行を見つける方法。API は `FORCE RLS` の対象である `app_user` で接続する。案の 1 つは、メンバーシップ用ヘルパーと同様にテナント ID だけを返す `SECURITY DEFINER` 関数を用意し、処理自体はテナントごとに RLS の下で行う方法。
+  - `test-e2e-standard.ts` にアンカーを置く代わりに、`compose.yaml` の全サービスを起動するか。派生プロジェクトの `compose.yaml` には `postgres` と導入済みモジュールのサービスしかない。このリポジトリでは `--profile standard` で `firestore-emulator` も選択されるため、引き続き `postgres` を指定する必要がある。
   - `files`（`#435`）に再利用可能な `shadcn-svelte` ファイルアップロードコンポーネント（`apps/web/src/lib/components/`）を同梱するか。
   - S3 の CORS＋`If-None-Match`＋`x-amz-checksum-sha256`＋`ListBucket` 挙動（`#435`）および DynamoDB PITR＋VPC Gateway Endpoint（`#436`）の実 AWS 検証。
   - `#434`・`#439`・`#435`・`#436` の実績を踏まえた Aurora DSQL（`#437`）の再評価。

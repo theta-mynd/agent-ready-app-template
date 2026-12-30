@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-30T23:25:00+09:00"
+  at: "2026-12-30T23:50:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -47,10 +47,14 @@ sources:
     resource: https://github.com/theta-mynd/agent-ready-app-template/issues/437
     title: "Issue #437: Optional module: Aurora DSQL for simple tables, next to Aurora PostgreSQL (Standard on AWS)"
     author: "human:t-devinec"
-  - id: aws-s3-errors
-    resource: https://docs.aws.amazon.com/sdk-for-python/v4/guide/s3-errors.html
-    title: "AWS SDK Error Handling: Amazon S3 NoSuchKey vs AccessDenied (ListBucket)"
+  - id: aws-s3-get-object
+    resource: https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html
+    title: "GetObject - Amazon S3 API Reference"
     author: "org:aws"
+  - id: cloud-run-billing
+    resource: https://docs.cloud.google.com/run/docs/configuring/billing-settings
+    title: "Billing settings for services - Cloud Run"
+    author: "org:google"
 ---
 
 > Language: **English** | [日本語](../ja/adr/0009-optional-modules-architecture.md)
@@ -75,7 +79,7 @@ Any optional module mechanism must satisfy four hard constraints:
 
 - **Zero trace when unselected:** A project that does not choose a module must receive zero dependencies, containers, CDK resources, CI services, or docs for it.
 - **Safe on modified downstream projects:** Post-scaffold installation must be idempotent and must never guess or corrupt edited files when an expected edit location is missing.
-- **Cloud-extensible with AWS Standard first:** Initial cloud IaC modules target AWS Standard (`infra/aws/standard/`), while cloud-agnostic PostgreSQL modules (such as `orchestration`) work across GCP, AWS, and Azure Standard without cloud-specific resources.
+- **Cloud-extensible with AWS Standard first:** Initial cloud IaC modules target AWS Standard (`infra/aws/standard/`), while cloud-agnostic PostgreSQL modules (such as `orchestration`) need no cloud-specific resources on GCP, AWS, or Azure Standard. They still have to work where an idle service gets no CPU (see 2.4).
 - **Offline and pinned Release compatibility:** Modules must work both from a checkout and from the slim `scaffold-source.tar.gz` Release archive (`scripts/pack-scaffold-source.ts`).
 
 ---
@@ -102,12 +106,12 @@ modules/<id>/
     apps/api/src/<id>.rs
     apps/api/tests/<id>_integration.rs
     apps/api/migrations/...        # Optional
-    infra/aws/standard/...         # Optional CDK constructs / tests
+    infra/aws/standard/...         # Optional CDK constructs / tests (copied to infra/ in a derived project)
     docs/modules/<id>.md           # Required: when to use, when PG suffices, monthly cost
 ```
 
 - **Zero trace in derived projects:** `scripts/init.ts` and `scripts/scaffold.ts` delete/skip `modules/` completely so unselected modules never appear in initialized repositories. Neither `Cargo.toml`, `apps/web/package.json`, `compose.yaml`, CI workflows, nor CDK stacks reference any unselected module.
-- **Included in Release archive:** `scripts/pack-scaffold-source.ts` keeps `modules/` inside `agent-ready-app-template-vX.Y.Z-scaffold-source.tar.gz` so air-gapped or version-pinned consumers can run `--with` and `add` without GitHub access.
+- **Included in Release archive:** `scripts/pack-scaffold-source.ts` keeps `modules/` inside `agent-ready-app-template-vX.Y.Z-scaffold-source.tar.gz` so version-pinned consumers and consumers without GitHub access can run `--with` and `add`. Only the catalog is offline: a crate or npm package that a module adds still comes from its registry or a mirror.
 
 ### 2.2 Dual-Path Installation (Scaffold-Time & Post-Scaffold)
 
@@ -115,21 +119,29 @@ modules/<id>/
   - Allowed only for `--variant=standard` (rejected with a clear error on `--variant=light` and `--target=desktop-local`).
   - Validated against each module's `supportedClouds` list (`["gcp", "aws", "azure"]` for cloud-agnostic modules like `orchestration`; `["aws"]` for initial AWS-only modules like `files` and `kvs`).
 - **Post-scaffold:** Add `scripts/add.ts` (invocable as `bunx github:theta-mynd/agent-ready-app-template add <module> [--dir <path>] [--dry-run] [--yes]`, or from an extracted Release archive via `bun <archive>/scripts/add.ts <module>`).
-  - Standard repositories initialized via `init.ts` also receive an `"add"` helper script in root `package.json` pointing to `bunx github:theta-mynd/agent-ready-app-template add` (or pinned tag when available) so developers have a memorable command (`bun run add files`).
+  - The `bin` of `package.json` is `scripts/scaffold.ts`, which rejects `add` today (`Unknown option: add`). It has to pass a leading `add` on to `scripts/add.ts`.
+  - Standard repositories initialized via `init.ts` also receive an `"add"` helper script in root `package.json` pointing to `bunx github:theta-mynd/agent-ready-app-template add` (or pinned tag when available) so developers have a memorable command (`bun run add files`). A project created by `scaffold.ts` has no root `package.json`, so its `AGENTS.md` shows the full `bunx` command instead.
   - `--dry-run` previews every file creation, anchor patch, already-applied no-op, and missing-anchor manual edit without modifying disk.
 - **Project metadata & legacy detection:**
   - `init.ts` and `scaffold.ts` write a small `.arat.json` recording `{ templateVersion, variant, cloud, name, modules }`.
-  - When `.arat.json` is absent (e.g., projects scaffolded from `v0.11.x` or `v0.12.0`), `add.ts` infers the crate name from `apps/api/Cargo.toml`, the cloud provider from `infra/` (accepting explicit `--cloud` / `--name` overrides), and proceeds without failing.
-- **Identifier rewriting:** Copied files and patch snippets rewrite template placeholders (`agent_ready_app_api`, `agent-ready-app`, CDK `prefix` / `stackPrefix`) using the same deterministic helpers as `scripts/init.ts`.
+  - When `.arat.json` is absent (e.g., projects scaffolded from `v0.11.x` or `v0.12.0`), `add.ts` infers the crate name from `apps/api/Cargo.toml`, the cloud provider from `infra/` (accepting explicit `--cloud` / `--name` overrides), and proceeds without failing. These projects have no anchors, either: `add.ts` creates the files of the module, and every edit of a shared file is a manual edit (2.3, rule 2).
+- **Identifier and path rewriting:** Copied files and patch snippets rewrite template placeholders (`agent_ready_app_api`, `agent-ready-app`, CDK `prefix` / `stackPrefix`) using the same deterministic helpers as `scripts/init.ts`. A derived project has `infra/aws/standard/` directly under `infra/` (`promoteInfraDirectory`), so the same mapping applies to the paths of `files/` and of the anchors.
 
 ### 2.3 Anchor-Based Idempotent Patching & Non-Guessing Fallback
 
 Shared integration files carry unobtrusive comment anchors where optional modules plug in:
 
-- **API (`apps/api/`):** `Cargo.toml`, `src/lib.rs`, `src/main.rs`, `src/config.rs` (plus `src/proto.rs` / `buf.yaml` only when a module adds RPCs).
-- **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml`.
-- **IaC (`infra/aws/standard/`):** `bin/app.ts`, `lib/config.ts`, `lib/service-stack.ts`.
-- **Web (`apps/web/`, only when needed by a module):** e.g., CSP header hook for S3 presigned uploads (`files`).
+- **API (`apps/api/`):** `Cargo.toml`, `src/lib.rs` (`AppState`, `build_router`), `src/main.rs`, `src/config.rs`, `.env.example`, and `tests/common/mod.rs` (`TestApp` builds `AppState` by itself, so no integration test compiles while a new field is missing there). New `.proto` files need no anchor: `build.rs` and `buf.yaml` pick up everything under `proto/`.
+- **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml`, `.github/workflows/web-app-ci.yml` (the service containers of `standard-e2e`), and `apps/web/scripts/test-e2e-standard.ts` (starts and stops only `postgres`; see the open points in section 5).
+- **IaC (`infra/aws/standard/`):** `lib/app.ts` (assembles the stacks; `bin/app.ts` only calls it), `lib/config.ts`, `lib/service-stack.ts`, and `lib/network-stack.ts` when a module needs a gateway endpoint (`kvs`).
+- **Web (`apps/web/`, only when needed by a module):** `.env.example`, `src/env.ts` (`vite dev` passes only the variables declared there to `$app/env/private`), `src/lib/server/standard/api-client.ts` (the client of the RPCs that the module adds), and `src/lib/server/security-headers.ts` (CSP for the bucket of `files`).
+
+Some files need more than an anchor in this repository:
+
+- **Files that `scripts/init.ts` writes from its own strings:** `compose.yaml` (`standardComposeYaml`) and `aws-cdk-ci.yml` (`singleAwsCdkCiWorkflow`). An anchor in the file of this repository does not reach a derived project, so it has to be in the string.
+- **Generated files:** `Cargo.lock`, `bun.lock`, `apps/api/THIRD_PARTY_LICENSES.txt`, and the TypeScript stubs in `apps/web/src/lib/gen`. CI or the Docker builds refuse outdated ones. The installer does not patch them. It prints the commands that regenerate them.
+- **JSON files** (`package.json`, `cdk.json`) cannot hold comments. The installer adds a key only when it is absent, and reports a key with another value like a missing anchor.
+- **Workflows** do not exist in a project that `scaffold.ts` created without `--with-ci`. When a workflow file does not exist, the installer skips its edits and says so. They do not count as remaining manual edits.
 
 Patching rules:
 
@@ -145,6 +157,7 @@ Every module added to `modules/` must satisfy all five requirements from Issue `
    - `tenant_id: Uuid` is a required argument on every public data operation (no ambient/optional tenant fallback).
    - Per-operation timeout is strictly below the web BFF's `10s` Connect RPC timeout (typically `5s`–`8s`, matching `db::ACQUIRE_TIMEOUT`).
    - Store outages map to Connect `unavailable` (HTTP `503`), except optional caches (`cache`) which degrade gracefully to cache miss without failing the request.
+   - Work that goes on after the response is only an optimization, and a repeated request must be able to finish it. On GCP Standard, both services scale to zero and use request-based billing (`cpu_idle = true`), so they get CPU only while they process a request.[^cloud-run-billing] On Azure, `dev` scales to zero, too. The module document says what continues unfinished work on each cloud.
 2. **Local substitute & configurable ports:**
    - Wired into `compose.yaml` (with a Windows `wslc run` command comment) and CI service containers **only when installed**.
    - Host port is overridable via environment variable (e.g., `S3_PORT`, `DYNAMODB_PORT`, `VALKEY_PORT`) bound to `${COMPOSE_HOST_IP:-127.0.0.1}`, matching `POSTGRES_PORT` so parallel worktrees never collide.
@@ -155,7 +168,7 @@ Every module added to `modules/` must satisfy all five requirements from Issue `
    - Store-specific limits and invariants (e.g., max size/MIME magic bytes and missing-upload handling for S3; expired-item filtering and key-order pagination for DynamoDB; crash/retry/idempotency/compensation for `orchestration`).
 4. **Infrastructure (`infra/aws/standard/` initially):**
    - Encryption at rest and in transit, backup/PITR/versioning aligned with Aurora retention, and environment-aware deletion protection (`prod` protected, `dev` destroyable).
-   - Strict least-privilege IAM on the API task role (for example, S3 requires `s3:ListBucket` on the bucket in addition to `files/*` object permissions so missing objects return `NoSuchKey` instead of `AccessDenied`;[^aws-s3-errors][^issue-435] DynamoDB grants only `GetItem`/`PutItem`/`DeleteItem`/`Query` on the module table plus a free VPC Gateway Endpoint[^issue-436]).
+   - Strict least-privilege IAM on the API task role (for example, S3 requires `s3:ListBucket` on the bucket in addition to `files/*` object permissions so missing objects return `NoSuchKey` instead of `AccessDenied`;[^aws-s3-get-object][^issue-435] DynamoDB grants only `GetItem`/`PutItem`/`DeleteItem`/`Query` on the module table plus a free VPC Gateway Endpoint[^issue-436]).
 5. **Module documentation (`docs/modules/<id>.md`):**
    - When to use the module vs. when PostgreSQL 18 is sufficient.
    - Tenant isolation model and consistency boundary (explicitly calling out lack of cross-store transactions with PostgreSQL).
@@ -166,10 +179,10 @@ Every module added to `modules/` must satisfy all five requirements from Issue `
 Because unselected modules are not part of the default build, CI must exercise them explicitly:
 
 - Run a dedicated CI job (in `Scripts CI` or a `Modules CI` workflow triggered on `modules/**`, `scripts/add.ts`, `scripts/init.ts`, and anchor-bearing files) that:
-  1. Validates every `modules/*/module.json` schema and checks all referenced anchors exist in `main`.
+  1. Validates every `modules/*/module.json` schema and checks that all referenced anchors exist in a freshly generated Standard project, not only in this repository (see 2.3).
   2. Initializes a temporary Standard project (for the module's supported cloud), installs the module via **`--with=<id>`**, and asserts zero residual files from unselected modules.
   3. Initializes a separate temporary Standard project, installs the module via post-scaffold **`add <id>`**, re-runs **`add <id>`** to verify zero diff (idempotency), and removes one anchor to verify non-guessing manual fallback output.
-  4. Runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, module integration tests (against the local substitute container), web checks when the module ships UI/CSP hooks, and `cdk` lint/check/test for AWS modules.
+  4. Runs the printed regeneration commands, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, module integration tests (against the local substitute container), the license notice and TypeScript stub checks, web checks when the module ships UI/CSP hooks, and `cdk` lint/check/test for AWS modules.
 
 ---
 
@@ -209,10 +222,23 @@ Because unselected modules are not part of the default build, CI must exercise t
   - Both greenfield (`--with=...`) and brownfield (`add <module>`) adoption share one catalog and one installer.
   - Anti-rot CI catches anchor drift and broken module builds before release.
 - **Trade-offs:**
-  - Standard template files (`lib.rs`, `main.rs`, `config.rs`, `compose.yaml`, `rust-api-ci.yml`, `infra/aws/standard/`) must carry small, well-commented anchor markers.
+  - Standard template files (the list in 2.3) and the strings in `scripts/init.ts` must carry small, well-commented anchor markers.
+  - Projects created before this ADR is implemented have no anchors. For them, `add` creates the files and prints the other edits.
   - Running per-module CI verification increases CI minutes when `modules/**` or anchor files change (mitigated by path filters).
 - **Open points to finalize during implementation PRs:**
   - Exact JSON schema of `modules/*/module.json` and `.arat.json` (in `#434` framework PR).
+  - What continues unfinished work of `orchestration` (`#439`) on GCP Standard and in Azure `dev`: only the next request with the same ID, or also a scheduled trigger, with its cost.
+  - How a job that looks across tenants (the background task of `orchestration`, the daily cleanup of `files`) finds its rows. The API connects as `app_user`, which is subject to `FORCE RLS`. One way is a `SECURITY DEFINER` function that returns only tenant IDs, like the membership helpers, with the work itself done per tenant under RLS.
+  - Whether `test-e2e-standard.ts` starts every service of `compose.yaml` instead of carrying an anchor. In a derived project, `compose.yaml` has only `postgres` and the services of its modules. In this repository, `--profile standard` also selects `firestore-emulator`, so the script has to keep naming `postgres` here.
   - Whether `files` (`#435`) should ship a reusable `shadcn-svelte` file-upload component under `apps/web/src/lib/components/` inside `modules/files/files/`.
   - Live AWS verification of S3 CORS + `If-None-Match` + `x-amz-checksum-sha256` + `ListBucket` behavior (`#435`) and DynamoDB PITR + VPC Gateway Endpoint (`#436`).
   - Re-evaluation of Aurora DSQL (`#437`) after `#434`, `#439`, `#435`, and `#436` are proven.
+
+[^issue-434]: Issue #434: Optional modules for the Standard variant that can be added at scaffold time or later — https://github.com/theta-mynd/agent-ready-app-template/issues/434
+[^issue-439]: Issue #439: apps/api: idempotent orchestration for updates that span several domain APIs — https://github.com/theta-mynd/agent-ready-app-template/issues/439
+[^issue-435]: Issue #435: Optional module: files in S3 (Standard on AWS) — https://github.com/theta-mynd/agent-ready-app-template/issues/435
+[^issue-436]: Issue #436: Optional module: items found by their key in DynamoDB (Standard on AWS) — https://github.com/theta-mynd/agent-ready-app-template/issues/436
+[^issue-438]: Issue #438: Optional module: a cache in ElastiCache for Valkey (Standard on AWS) — https://github.com/theta-mynd/agent-ready-app-template/issues/438
+[^issue-437]: Issue #437: Optional module: Aurora DSQL for simple tables, next to Aurora PostgreSQL (Standard on AWS) — https://github.com/theta-mynd/agent-ready-app-template/issues/437
+[^aws-s3-get-object]: GetObject - Amazon S3 API Reference — https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html
+[^cloud-run-billing]: Billing settings for services - Cloud Run — https://docs.cloud.google.com/run/docs/configuring/billing-settings
