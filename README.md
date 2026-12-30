@@ -176,7 +176,7 @@ What `bun run init` does across the 6 supported `(cloud, variant)` combinations:
 
 ### Optional Modules (Standard Only)
 
-Parts that only some projects need, such as a file store or a key-value store, live in [`modules/`](./modules/README.md). A project gets them only when it asks for them, while it is created or later ([ADR-0009](./docs/adr/0009-optional-modules-architecture.md)). `add --list` shows the current catalog. The first module is `orchestration`: updates that span several domains run once per request ID, are undone when a step is rejected, and continue after an interruption, with two tables in the existing PostgreSQL database.
+Parts that only some projects need, such as a file store or a key-value store, live in [`modules/`](./modules/README.md). A project gets them only when it asks for them, while it is created or later ([ADR-0009](./docs/adr/0009-optional-modules-architecture.md)). `add --list` shows the current catalog: `orchestration` (cloud-agnostic PostgreSQL 18 two-table idempotent saga with reverse-order undo and crash recovery) and `files` (AWS Standard direct-to-S3 presigned `PUT` uploads with SHA-256 checksum, `If-None-Match`, magic-byte verification, FK-driven daily GC, local `versitygw`, and CDK).
 
 ```bash
 # While creating the project (`bun run init -- --variant=standard ...` takes the same --with option)

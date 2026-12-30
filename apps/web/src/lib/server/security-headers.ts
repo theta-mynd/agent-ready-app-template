@@ -1,3 +1,4 @@
+// arat:module:web-csp-imports
 export interface SecurityHeaderOptions {
 	isDev?: boolean;
 	isApi?: boolean;

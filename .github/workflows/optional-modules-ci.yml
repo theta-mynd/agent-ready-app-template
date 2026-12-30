@@ -19,6 +19,7 @@ on:
       - "apps/web/biome.json"
       - "apps/web/package.json"
       - "apps/web/bun.lock"
+      - "infra/aws/standard/**"
       - "docker/postgres/initdb.d/**"
       - ".bun-version"
       - ".github/workflows/optional-modules-ci.yml"
@@ -39,6 +40,7 @@ on:
       - "apps/web/biome.json"
       - "apps/web/package.json"
       - "apps/web/bun.lock"
+      - "infra/aws/standard/**"
       - "docker/postgres/initdb.d/**"
       - ".bun-version"
       - ".github/workflows/optional-modules-ci.yml"
@@ -61,6 +63,8 @@ jobs:
         include:
           - id: orchestration
             cloud: gcp
+          - id: files
+            cloud: aws
     services:
       postgres:
         image: postgres:18-alpine
@@ -73,6 +77,23 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U migrator -d app"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      s3:
+        image: versity/versitygw:v1.12.0
+        env:
+          # Local CI dummy credentials only — never use in production.
+          ROOT_ACCESS_KEY: local-dev-s3-access-key
+          ROOT_SECRET_KEY: local-dev-s3-secret-key
+          VGW_BACKEND: posix
+          VGW_BACKEND_ARGS: /tmp
+          VGW_PORT: ":7070"
+          VGW_HEALTH: /health
+        ports:
+          - 7070:7070
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -142,9 +163,19 @@ jobs:
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
           # Build where rust-cache looks: the temporary project is outside its workspace.
           CARGO_TARGET_DIR: ${{ github.workspace }}/apps/api/target
+          FILES_BUCKET_NAME: ${{ matrix.id == 'files' && 'app-files-ci' || '' }}
+          FILES_S3_REGION: ap-northeast-1
+          FILES_S3_ENDPOINT: ${{ matrix.id == 'files' && 'http://127.0.0.1:7070' || '' }}
+          FILES_S3_FORCE_PATH_STYLE: "true"
+          AWS_ACCESS_KEY_ID: local-dev-s3-access-key
+          AWS_SECRET_ACCESS_KEY: local-dev-s3-secret-key
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/apps/api"
+          if [ "${{ matrix.id }}" = "files" ]; then
+            cargo check
+            cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs
+          fi
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           tmp="$(mktemp)"
@@ -164,3 +195,15 @@ jobs:
           bun run lint
           bun run check
           bun run test:unit
+
+      - name: Check AWS CDK Infra (Lint, Typecheck, Tests, Synth & Nag)
+        if: matrix.cloud == 'aws'
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR/infra"
+          bun install --frozen-lockfile
+          bun run lint
+          bun run check
+          bun run test
+          bun run synth
+          bun run nag
