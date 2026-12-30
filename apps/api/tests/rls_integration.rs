@@ -474,11 +474,12 @@ async fn test_app_starts_empty_and_isolated_on_pool_close() {
     // Closing `app.pool` simulates a database outage for this test only.
     app.pool.close().await;
     let user = TestUser::new("user-outage", "outage@example.com");
-    let ((status, _), log) =
+    let ((status, body), log) =
         logged(app.call("/tenant.v1.TenantService/ListTenants", &user, json!({}))).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "unavailable");
     assert!(
-        log.contains("failed to list user tenants"),
-        "expected error log to be captured, got: {log}"
+        log.contains("database unavailable"),
+        "expected unavailable log to be captured, got: {log}"
     );
 }

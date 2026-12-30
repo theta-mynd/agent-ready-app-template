@@ -51,16 +51,9 @@ pub async fn list_todos(
     .bind(tenant.id)
     .bind(limit)
     .fetch_all(&mut *tx)
-    .await
-    .map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to list todos");
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
-    tx.commit().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to commit list_todos tx");
-        ConnectError::internal("internal server error")
-    })?;
+    tx.commit().await?;
 
     let response = ListTodosResponse {
         todos: rows.into_iter().map(Todo::from).collect(),
@@ -92,16 +85,9 @@ pub async fn create_todo(
     .bind(&claims.sub)
     .bind(&title)
     .fetch_one(&mut *tx)
-    .await
-    .map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to create todo");
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
-    tx.commit().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to commit create_todo tx");
-        ConnectError::internal("internal server error")
-    })?;
+    tx.commit().await?;
 
     let response = CreateTodoResponse {
         todo: Some(Todo::from(row)),
@@ -135,20 +121,13 @@ pub async fn update_todo(
     .bind(todo_id)
     .bind(tenant.id)
     .fetch_optional(&mut *tx)
-    .await
-    .map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, todo_id = %todo_id, "failed to update todo");
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
     let Some(row) = maybe_row else {
         return Err(ConnectError::not_found("todo not found"));
     };
 
-    tx.commit().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to commit update_todo tx");
-        ConnectError::internal("internal server error")
-    })?;
+    tx.commit().await?;
 
     let response = UpdateTodoResponse {
         todo: Some(Todo::from(row)),
@@ -181,20 +160,13 @@ pub async fn toggle_todo(
     .bind(todo_id)
     .bind(tenant.id)
     .fetch_optional(&mut *tx)
-    .await
-    .map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, todo_id = %todo_id, "failed to toggle todo");
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
     let Some(row) = maybe_row else {
         return Err(ConnectError::not_found("todo not found"));
     };
 
-    tx.commit().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to commit toggle_todo tx");
-        ConnectError::internal("internal server error")
-    })?;
+    tx.commit().await?;
 
     let response = ToggleTodoResponse {
         todo: Some(Todo::from(row)),
@@ -225,20 +197,13 @@ pub async fn delete_todo(
     .bind(todo_id)
     .bind(tenant.id)
     .fetch_optional(&mut *tx)
-    .await
-    .map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, todo_id = %todo_id, "failed to delete todo");
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
     if deleted.is_none() {
         return Err(ConnectError::not_found("todo not found"));
     }
 
-    tx.commit().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant.id, "failed to commit delete_todo tx");
-        ConnectError::internal("internal server error")
-    })?;
+    tx.commit().await?;
 
     codec.encode_response(&DeleteTodoResponse {})
 }

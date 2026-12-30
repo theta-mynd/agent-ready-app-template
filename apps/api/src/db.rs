@@ -115,10 +115,7 @@ pub async fn ensure_personal_tenant(
     .bind(email)
     .fetch_one(pool)
     .await
-    .map_err(|err| {
-        tracing::error!(error = %err, user_id = %user_id, "failed to ensure personal tenant");
-        ConnectError::internal("internal server error")
-    })
+    .map_err(ConnectError::from)
 }
 
 pub async fn list_user_tenants(
@@ -134,10 +131,7 @@ pub async fn list_user_tenants(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|err| {
-        tracing::error!(error = %err, user_id = %user_id, "failed to list user tenants");
-        ConnectError::internal("internal server error")
-    })
+    .map_err(ConnectError::from)
 }
 
 pub async fn resolve_and_authorize_tenant(
@@ -162,16 +156,7 @@ pub async fn resolve_and_authorize_tenant(
     .bind(&claims.sub)
     .bind(requested_tenant_id)
     .fetch_optional(pool)
-    .await
-    .map_err(|err| {
-        tracing::error!(
-            error = %err,
-            user_id = %claims.sub,
-            requested_tenant_id = ?requested_tenant_id,
-            "failed to resolve user tenant"
-        );
-        ConnectError::internal("internal server error")
-    })?;
+    .await?;
 
     if let Some(tenant) = resolved {
         return Ok(tenant);
@@ -211,23 +196,12 @@ pub async fn begin_tenant_tx<'a>(
     pool: &'a PgPool,
     tenant_id: Uuid,
 ) -> Result<Transaction<'a, Postgres>, ConnectError> {
-    let mut tx = pool.begin().await.map_err(|err| {
-        tracing::error!(error = %err, tenant_id = %tenant_id, "failed to begin database transaction");
-        ConnectError::internal("internal server error")
-    })?;
+    let mut tx = pool.begin().await?;
 
     sqlx::query("SELECT set_config('app.current_tenant_id', $1, true)")
         .bind(tenant_id.to_string())
         .execute(&mut *tx)
-        .await
-        .map_err(|err| {
-            tracing::error!(
-                error = %err,
-                tenant_id = %tenant_id,
-                "failed to set transaction-local app.current_tenant_id"
-            );
-            ConnectError::internal("internal server error")
-        })?;
+        .await?;
 
     Ok(tx)
 }

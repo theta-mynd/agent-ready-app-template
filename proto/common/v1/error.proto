@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package common.v1;
+
+// Machine-readable error reason attached to Connect error details so clients
+// can localize or branch on specific failures without parsing error messages.
+message ErrorReason {
+  string reason = 1;
+}

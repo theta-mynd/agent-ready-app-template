@@ -1,9 +1,15 @@
 use axum::body::Bytes;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use base64::Engine as _;
 use prost::Message;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+
+use crate::proto::common::v1::ErrorReason;
+
+pub const ERROR_REASON_TYPE: &str = "common.v1.ErrorReason";
 
 pub const CONTENT_TYPE_JSON: &str = "application/json";
 pub const CONTENT_TYPE_PROTO: &str = "application/proto";
@@ -90,6 +96,9 @@ pub enum ConnectCode {
     Unauthenticated,
     PermissionDenied,
     NotFound,
+    AlreadyExists,
+    Aborted,
+    Unavailable,
     Internal,
 }
 
@@ -100,6 +109,9 @@ impl ConnectCode {
             Self::Unauthenticated => "unauthenticated",
             Self::PermissionDenied => "permission_denied",
             Self::NotFound => "not_found",
+            Self::AlreadyExists => "already_exists",
+            Self::Aborted => "aborted",
+            Self::Unavailable => "unavailable",
             Self::Internal => "internal",
         }
     }
@@ -110,15 +122,26 @@ impl ConnectCode {
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::PermissionDenied => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::AlreadyExists => StatusCode::CONFLICT,
+            Self::Aborted => StatusCode::CONFLICT,
+            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConnectErrorDetail {
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ConnectError {
     pub code: ConnectCode,
     pub message: String,
+    pub details: Vec<ConnectErrorDetail>,
     http_status_override: Option<StatusCode>,
 }
 
@@ -127,6 +150,7 @@ impl ConnectError {
         Self {
             code,
             message: message.into(),
+            details: Vec::new(),
             http_status_override: None,
         }
     }
@@ -147,6 +171,18 @@ impl ConnectError {
         Self::new(ConnectCode::NotFound, message)
     }
 
+    pub fn already_exists(message: impl Into<String>) -> Self {
+        Self::new(ConnectCode::AlreadyExists, message)
+    }
+
+    pub fn aborted(message: impl Into<String>) -> Self {
+        Self::new(ConnectCode::Aborted, message)
+    }
+
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(ConnectCode::Unavailable, message)
+    }
+
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(ConnectCode::Internal, message)
     }
@@ -155,8 +191,28 @@ impl ConnectError {
         Self {
             code: ConnectCode::InvalidArgument,
             message: message.into(),
+            details: Vec::new(),
             http_status_override: Some(StatusCode::UNSUPPORTED_MEDIA_TYPE),
         }
+    }
+
+    /// Attaches a protobuf error detail encoded as unpadded standard Base64 per the Connect protocol.
+    pub fn with_detail<M: Message>(mut self, type_name: impl Into<String>, detail: &M) -> Self {
+        self.details.push(ConnectErrorDetail {
+            type_name: type_name.into(),
+            value: STANDARD_NO_PAD.encode(detail.encode_to_vec()),
+        });
+        self
+    }
+
+    /// Attaches a machine-readable `common.v1.ErrorReason` detail for clients to branch or localize on.
+    pub fn with_reason(self, reason: impl Into<String>) -> Self {
+        self.with_detail(
+            ERROR_REASON_TYPE,
+            &ErrorReason {
+                reason: reason.into(),
+            },
+        )
     }
 
     pub fn status_code(&self) -> StatusCode {
@@ -165,10 +221,27 @@ impl ConnectError {
     }
 }
 
+impl From<sqlx::Error> for ConnectError {
+    fn from(err: sqlx::Error) -> Self {
+        match err {
+            sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => {
+                tracing::warn!(error = %err, "database unavailable");
+                Self::unavailable("service temporarily unavailable")
+            }
+            _ => {
+                tracing::error!(error = %err, "database error");
+                Self::internal("internal server error")
+            }
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct ConnectErrorBody<'a> {
     code: &'a str,
     message: &'a str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    details: &'a Vec<ConnectErrorDetail>,
 }
 
 impl IntoResponse for ConnectError {
@@ -177,6 +250,7 @@ impl IntoResponse for ConnectError {
         let body = serde_json::to_vec(&ConnectErrorBody {
             code: self.code.as_str(),
             message: &self.message,
+            details: &self.details,
         })
         .unwrap_or_else(|_| {
             br#"{"code":"internal","message":"failed to encode error response"}"#.to_vec()
@@ -289,5 +363,77 @@ mod tests {
         headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
         let err = ConnectCodec::from_headers(&headers).unwrap_err();
         assert_eq!(err.status_code(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+
+    #[tokio::test]
+    async fn conflict_and_unavailable_codes_and_error_reason_serialize_per_connect_spec() {
+        use http_body_util::BodyExt as _;
+
+        assert_eq!(
+            ConnectError::already_exists("duplicate").status_code(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            ConnectError::already_exists("duplicate").code.as_str(),
+            "already_exists"
+        );
+        assert_eq!(
+            ConnectError::aborted("conflict").status_code(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(ConnectError::aborted("conflict").code.as_str(), "aborted");
+        assert_eq!(
+            ConnectError::unavailable("down").status_code(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            ConnectError::unavailable("down").code.as_str(),
+            "unavailable"
+        );
+
+        let plain_resp = ConnectError::not_found("missing").into_response();
+        assert_eq!(plain_resp.status(), StatusCode::NOT_FOUND);
+        let plain_bytes = plain_resp.into_body().collect().await.unwrap().to_bytes();
+        let plain_json: serde_json::Value = serde_json::from_slice(&plain_bytes).unwrap();
+        assert!(plain_json.get("details").is_none());
+
+        let resp = ConnectError::aborted("the period is closed")
+            .with_reason("period_closed")
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["code"], "aborted");
+        assert_eq!(json["message"], "the period is closed");
+        let details = json["details"].as_array().expect("details array present");
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0]["type"], ERROR_REASON_TYPE);
+        let encoded = details[0]["value"].as_str().expect("base64 string value");
+        assert!(!encoded.contains('='), "Connect detail base64 is unpadded");
+        let raw = STANDARD_NO_PAD
+            .decode(encoded)
+            .expect("valid unpadded base64");
+        let decoded = ErrorReason::decode(raw.as_slice()).expect("decode ErrorReason protobuf");
+        assert_eq!(decoded.reason, "period_closed");
+    }
+
+    #[test]
+    fn sqlx_error_maps_connection_outages_to_unavailable_and_others_to_internal() {
+        let io_err = ConnectError::from(sqlx::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "reset",
+        )));
+        assert_eq!(io_err.code, ConnectCode::Unavailable);
+        assert_eq!(io_err.status_code(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let timeout_err = ConnectError::from(sqlx::Error::PoolTimedOut);
+        assert_eq!(timeout_err.code, ConnectCode::Unavailable);
+
+        let closed_err = ConnectError::from(sqlx::Error::PoolClosed);
+        assert_eq!(closed_err.code, ConnectCode::Unavailable);
+
+        let other_err = ConnectError::from(sqlx::Error::RowNotFound);
+        assert_eq!(other_err.code, ConnectCode::Internal);
+        assert_eq!(other_err.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
