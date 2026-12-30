@@ -90,6 +90,7 @@ jobs:
           VGW_BACKEND_ARGS: /tmp
           VGW_PORT: ":7070"
           VGW_HEALTH: /health
+          VGW_REGION: ap-northeast-1
         ports:
           - 7070:7070
         options: >-

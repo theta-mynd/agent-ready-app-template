@@ -197,13 +197,13 @@
       "kind": "anchor",
       "target": "compose.yaml",
       "anchor": "arat:module:compose-wslc",
-      "content": "#   Optional `files` module (versitygw S3-compatible server):\n#     wslc run -d --rm --name s3 -p 127.0.0.1:7070:7070 \\\n#       -e ROOT_ACCESS_KEY=local-dev-s3-access-key \\\n#       -e ROOT_SECRET_KEY=local-dev-s3-secret-key \\\n#       -e VGW_BACKEND=posix -e VGW_BACKEND_ARGS=/data -e VGW_PORT=:7070 -e VGW_HEALTH=/health \\\n#       versity/versitygw:v1.12.0"
+      "content": "#   Optional `files` module (versitygw S3-compatible server):\n#     wslc run -d --rm --name s3 -p 127.0.0.1:7070:7070 \\\n#       -e ROOT_ACCESS_KEY=local-dev-s3-access-key \\\n#       -e ROOT_SECRET_KEY=local-dev-s3-secret-key \\\n#       -e VGW_BACKEND=posix -e VGW_BACKEND_ARGS=/data -e VGW_PORT=:7070 -e VGW_HEALTH=/health -e VGW_REGION=ap-northeast-1 \\\n#       versity/versitygw:v1.12.0"
     },
     {
       "kind": "anchor",
       "target": "compose.yaml",
       "anchor": "arat:module:compose-services",
-      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  ports:\n    - \"${COMPOSE_HOST_IP:-127.0.0.1}:${S3_PORT:-7070}:7070\"\n  environment:\n    # Local development dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /data\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_CORS_ALLOW_ORIGIN: \"${PUBLIC_APP_URL:-http://localhost:5173}\"\n  volumes:\n    - s3-data:/data\n  healthcheck:\n    test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"]\n    interval: 5s\n    timeout: 5s\n    retries: 10"
+      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  ports:\n    - \"${COMPOSE_HOST_IP:-127.0.0.1}:${S3_PORT:-7070}:7070\"\n  environment:\n    # Local development dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /data\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n    VGW_CORS_ALLOW_ORIGIN: \"${PUBLIC_APP_URL:-http://localhost:5173}\"\n  volumes:\n    - s3-data:/data\n  healthcheck:\n    test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"]\n    interval: 5s\n    timeout: 5s\n    retries: 10"
     },
     {
       "kind": "anchor",
@@ -215,7 +215,7 @@
       "kind": "anchor",
       "target": ".github/workflows/rust-api-ci.yml",
       "anchor": "arat:module:ci-api-services",
-      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  env:\n    # Local CI dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /tmp\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n  ports:\n    - 7070:7070\n  options: >-\n    --health-cmd \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
+      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  env:\n    # Local CI dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /tmp\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n  ports:\n    - 7070:7070\n  options: >-\n    --health-cmd \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
     },
     {
       "kind": "anchor",
@@ -227,7 +227,7 @@
       "kind": "anchor",
       "target": ".github/workflows/web-app-ci.yml",
       "anchor": "arat:module:ci-e2e-services",
-      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  env:\n    # Local CI dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /tmp\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n  ports:\n    - 7070:7070\n  options: >-\n    --health-cmd \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
+      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  env:\n    # Local CI dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /tmp\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n  ports:\n    - 7070:7070\n  options: >-\n    --health-cmd \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
     },
     {
       "kind": "anchor",
