@@ -699,4 +699,223 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 			}
 		}
 	});
+
+	it('places ensureTrailingComma before inline comments and skips comment-only lines', () => {
+		const catalogDir = makeTempDir('arat-cat-comma-');
+		const projectDir = makeTempDir('arat-proj-comma-');
+		try {
+			mkdirSync(join(projectDir, 'apps/web/src'), { recursive: true });
+			mkdirSync(join(projectDir, 'apps/api/src'), { recursive: true });
+			writeFileSync(
+				join(projectDir, 'apps/web/src/env.ts'),
+				[
+					'export const a = {',
+					'\tFOO: "bar" // inline note',
+					'\t/* standalone block note */',
+					'\t// arat:module:web-env-vars',
+					'};',
+					'export const b = {',
+					'\tURL: "https://example.com" // url comment',
+					'\t// arat:module:web-csp-origins',
+					'};',
+					'export const c = {',
+					'\tALREADY: "ok", // keep single comma',
+					'\t// arat:module:web-api-clients',
+					'};',
+					'export const d = {',
+					'\tBLOCK: 1 /* trailing block */',
+					'\t// arat:module:web-api-client-imports',
+					'};'
+				].join('\n'),
+				'utf8'
+			);
+			writeFileSync(
+				join(projectDir, 'apps/web/src/hash.py'),
+				['items = {', '\t"KEY": "val" # hash note', '\t# arat:module:compose-services', '}'].join(
+					'\n'
+				),
+				'utf8'
+			);
+
+			const modDir = createFixtureModule(
+				catalogDir,
+				{
+					id: 'comma-mod',
+					files: docsOnly('comma-mod').files,
+					patches: [
+						{
+							kind: 'anchor',
+							target: 'apps/web/src/env.ts',
+							anchor: 'arat:module:web-env-vars',
+							ensureTrailingComma: true,
+							content: 'NEXT_A: "1"'
+						},
+						{
+							kind: 'anchor',
+							target: 'apps/web/src/env.ts',
+							anchor: 'arat:module:web-csp-origins',
+							ensureTrailingComma: true,
+							content: 'NEXT_B: "2"'
+						},
+						{
+							kind: 'anchor',
+							target: 'apps/web/src/env.ts',
+							anchor: 'arat:module:web-api-clients',
+							ensureTrailingComma: true,
+							content: 'NEXT_C: "3"'
+						},
+						{
+							kind: 'anchor',
+							target: 'apps/web/src/env.ts',
+							anchor: 'arat:module:web-api-client-imports',
+							ensureTrailingComma: true,
+							content: 'NEXT_D: "4"'
+						},
+						{
+							kind: 'anchor',
+							target: 'apps/web/src/hash.py',
+							anchor: 'arat:module:compose-services',
+							commentStyle: '#',
+							ensureTrailingComma: true,
+							content: '"NEXT": "2"'
+						}
+					]
+				},
+				docsOnly('comma-mod').contents
+			);
+
+			const res = applyModuleAdd(
+				planModuleAdd({
+					module: loadModuleCatalog(catalogDir).get('comma-mod')!,
+					moduleDir: modDir,
+					projectRoot: projectDir,
+					project: {
+						variant: 'standard',
+						cloud: 'gcp',
+						infraLayout: 'promoted',
+						hasManifest: true,
+						installedModules: []
+					}
+				})
+			);
+			expect(res.manualEdits).toEqual([]);
+			const envOut = readFileSync(join(projectDir, 'apps/web/src/env.ts'), 'utf8');
+			expect(envOut).toContain('\tFOO: "bar", // inline note');
+			expect(envOut).toContain('\t/* standalone block note */\n');
+			expect(envOut).toContain('\tURL: "https://example.com", // url comment');
+			expect(envOut).toContain('\tALREADY: "ok", // keep single comma');
+			expect(envOut).not.toContain('ALREADY: "ok",,');
+			expect(envOut).toContain('\tBLOCK: 1, /* trailing block */');
+			const hashOut = readFileSync(join(projectDir, 'apps/web/src/hash.py'), 'utf8');
+			expect(hashOut).toContain('\t"KEY": "val", # hash note');
+		} finally {
+			rmSync(catalogDir, { recursive: true, force: true });
+			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it('preserves installed module anchor blocks and .arat.json modules when init is re-run', () => {
+		const tempRoot = copyTemplateRepo();
+		const externalCatalog = makeTempDir('arat-cat-rerun-');
+		try {
+			const modDir = createFixtureModule(
+				externalCatalog,
+				{
+					id: 'keep-mod',
+					supportedClouds: ['aws'],
+					files: docsOnly('keep-mod').files,
+					patches: [
+						{
+							kind: 'anchor',
+							target: 'compose.yaml',
+							anchor: 'arat:module:compose-services',
+							content: 'keep-svc:\n  image: alpine:latest'
+						},
+						{
+							kind: 'anchor',
+							target: 'apps/web/.env.example',
+							anchor: 'arat:module:web-env',
+							content: 'KEEP_MOD_ENABLED=true'
+						},
+						{
+							kind: 'anchor',
+							target: '.github/workflows/aws-cdk-ci.yml',
+							anchor: 'arat:module:ci-cdk-steps',
+							content: '- name: Keep mod check\n  run: echo ok'
+						}
+					]
+				},
+				docsOnly('keep-mod').contents
+			);
+
+			// First init creates the AWS Standard project and removes modules/.
+			runInit({
+				variant: 'standard',
+				cloud: 'aws',
+				name: 'rerun-app',
+				dryRun: false,
+				yes: true,
+				rootDir: tempRoot,
+				skipLockfileSync: true
+			});
+
+			const mod = loadModuleCatalog(externalCatalog).get('keep-mod')!;
+			const project = detectStandardProject(tempRoot);
+			const installRes = applyModuleAdd(
+				planModuleAdd({
+					module: mod,
+					moduleDir: modDir,
+					projectRoot: tempRoot,
+					project
+				})
+			);
+			expect(installRes.manualEdits).toEqual([]);
+			const manifestPath = join(tempRoot, ARAT_MANIFEST_FILENAME);
+			const manifestBefore = readAratManifest(tempRoot)!;
+			writeFileSync(
+				manifestPath,
+				`${JSON.stringify({ ...manifestBefore, modules: ['keep-mod'] }, null, 2)}\n`,
+				'utf8'
+			);
+
+			// Re-run init on the already-initialized project.
+			runInit({
+				variant: 'standard',
+				cloud: 'aws',
+				name: 'rerun-app',
+				dryRun: false,
+				yes: true,
+				rootDir: tempRoot,
+				skipLockfileSync: true
+			});
+
+			expect(readFileSync(join(tempRoot, 'compose.yaml'), 'utf8')).toContain(
+				'arat:module:keep-mod:start compose-services'
+			);
+			expect(readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8')).toContain(
+				'KEEP_MOD_ENABLED=true'
+			);
+			expect(readFileSync(join(tempRoot, '.github/workflows/aws-cdk-ci.yml'), 'utf8')).toContain(
+				'- name: Keep mod check'
+			);
+			expect(readAratManifest(tempRoot)?.modules).toEqual(['keep-mod']);
+
+			// Re-running plan/apply reports zero new patches or creations.
+			const rerunRes = applyModuleAdd(
+				planModuleAdd({
+					module: mod,
+					moduleDir: modDir,
+					projectRoot: tempRoot,
+					project: detectStandardProject(tempRoot)
+				})
+			);
+			expect(rerunRes.created).toEqual([]);
+			expect(rerunRes.patched).toEqual([]);
+			expect(rerunRes.manualEdits).toEqual([]);
+			expect(rerunRes.alreadyApplied.length).toBeGreaterThanOrEqual(4);
+		} finally {
+			rmSync(tempRoot, { recursive: true, force: true });
+			rmSync(externalCatalog, { recursive: true, force: true });
+		}
+	}, 60_000);
 });

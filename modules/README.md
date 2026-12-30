@@ -33,6 +33,7 @@ modules/<id>/
 - **JSON files:** Use `kind: "json"`. The installer adds a missing key and never changes an existing one.
 - **Generated files** (`Cargo.lock`, `bun.lock`, license notices, TypeScript stubs): Do not patch them. List the commands that regenerate them in `postInstallCommands`.
 - **CDK stacks:** `infra/aws/standard/test/stacks.test.ts` checks the exact list of stacks. A module that adds a stack also patches `cdk-test-dev-stacks` and `cdk-test-prod-stacks`.
+- **Re-running `init`:** Re-running `bun run init` on an initialized Standard project preserves installed module anchor blocks in regenerated files (`compose.yaml`, `apps/web/.env.example`, `.github/workflows/aws-cdk-ci.yml`) and keeps `modules` in `.arat.json`.
 
 ## Mandatory Per-Module Contract
 

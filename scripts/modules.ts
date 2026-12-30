@@ -693,6 +693,71 @@ function commentPrefixFor(relPath: string, override?: '//' | '#'): '//' | '#' {
 	return '#';
 }
 
+/**
+ * Splits a single line into its code prefix and any trailing inline comment (including trailing
+ * block comments like `/* note *\/`), ignoring comment-like tokens inside string literals.
+ */
+function splitTrailingComment(
+	line: string,
+	commentPrefix: '//' | '#'
+): { code: string; trailing: string } {
+	let quote: "'" | '"' | '`' | null = null;
+	let escaped = false;
+	let trailingBlockStart = -1;
+	let commentStart = -1;
+
+	for (let i = 0; i < line.length; i += 1) {
+		const ch = line[i];
+		if (quote !== null) {
+			if (escaped) {
+				escaped = false;
+			} else if (ch === '\\') {
+				escaped = true;
+			} else if (ch === quote) {
+				quote = null;
+			}
+			continue;
+		}
+		if (ch === "'" || ch === '"' || ch === '`') {
+			quote = ch;
+			trailingBlockStart = -1;
+			continue;
+		}
+		if (commentPrefix === '//' && ch === '/' && line[i + 1] === '/') {
+			commentStart = trailingBlockStart !== -1 ? trailingBlockStart : i;
+			break;
+		}
+		if (commentPrefix === '#' && ch === '#') {
+			commentStart = trailingBlockStart !== -1 ? trailingBlockStart : i;
+			break;
+		}
+		if (commentPrefix === '//' && ch === '/' && line[i + 1] === '*') {
+			const endIdx = line.indexOf('*/', i + 2);
+			if (endIdx === -1) {
+				commentStart = trailingBlockStart !== -1 ? trailingBlockStart : i;
+				break;
+			}
+			if (trailingBlockStart === -1) {
+				trailingBlockStart = i;
+			}
+			i = endIdx + 1;
+			continue;
+		}
+		if (ch !== ' ' && ch !== '\t') {
+			trailingBlockStart = -1;
+		}
+	}
+
+	const splitAt =
+		commentStart !== -1
+			? commentStart
+			: trailingBlockStart !== -1
+				? trailingBlockStart
+				: line.length;
+	const code = line.slice(0, splitAt).trimEnd();
+	return { code, trailing: line.slice(code.length) };
+}
+
 function ensureCommaOnPreviousCodeLine(
 	lines: string[],
 	beforeIndex: number,
@@ -701,14 +766,96 @@ function ensureCommaOnPreviousCodeLine(
 	for (let i = beforeIndex - 1; i >= 0; i -= 1) {
 		const line = lines[i];
 		const trimmed = line.trim();
-		if (!trimmed || trimmed.startsWith(commentPrefix) || trimmed.startsWith('//') || trimmed.startsWith('#')) {
+		if (
+			!trimmed ||
+			trimmed.startsWith(commentPrefix) ||
+			trimmed.startsWith('//') ||
+			trimmed.startsWith('#')
+		) {
 			continue;
 		}
-		if (!/[{[,]$/.test(trimmed)) {
-			lines[i] = `${line},`;
+		const { code, trailing } = splitTrailingComment(line, commentPrefix);
+		if (!code.trim()) {
+			continue;
+		}
+		if (!/[{[,]$/.test(code)) {
+			lines[i] = `${code},${trailing}`;
 		}
 		return;
 	}
+}
+
+const MODULE_START_MARKER_RE =
+	/^[ \t]*(?:\/\/|#)[ \t]+arat:module:([a-z][a-z0-9-]{1,31}):start[ \t]+([a-z][a-z0-9-]*)[ \t]*$/;
+
+/**
+ * Carries closed `arat:module:<id>:start <slot>` ... `end <slot>` blocks from `previousContent`
+ * into `nextContent` immediately before each matching `arat:module:<slot>` anchor. Unclosed blocks
+ * are ignored, and blocks whose start marker is already present in `nextContent` are skipped.
+ */
+export function preserveModuleAnchorBlocks(previousContent: string, nextContent: string): string {
+	const prevLines = previousContent.split(/\r?\n/);
+	const blocksBySlot = new Map<string, { key: string; marker: string; lines: string[] }[]>();
+	const seenKeys = new Set<string>();
+
+	let i = 0;
+	while (i < prevLines.length) {
+		const match = MODULE_START_MARKER_RE.exec(prevLines[i]);
+		if (!match) {
+			i += 1;
+			continue;
+		}
+		const [, id, slot] = match;
+		const endRe = new RegExp(
+			`^[ \\t]*(?:\\/\\/|#)[ \\t]+arat:module:${id}:end[ \\t]+${slot}[ \\t]*$`
+		);
+		let endIdx = -1;
+		for (let j = i + 1; j < prevLines.length; j += 1) {
+			if (endRe.test(prevLines[j])) {
+				endIdx = j;
+				break;
+			}
+		}
+		if (endIdx === -1) {
+			i += 1;
+			continue;
+		}
+		const key = `${id}\n${slot}`;
+		if (!seenKeys.has(key)) {
+			seenKeys.add(key);
+			const list = blocksBySlot.get(slot) ?? [];
+			list.push({
+				key,
+				marker: prevLines[i].trim(),
+				lines: prevLines.slice(i, endIdx + 1)
+			});
+			blocksBySlot.set(slot, list);
+		}
+		i = endIdx + 1;
+	}
+
+	if (blocksBySlot.size === 0) {
+		return nextContent;
+	}
+
+	const eol = nextContent.includes('\r\n') ? '\r\n' : '\n';
+	const nextLines = nextContent.split(/\r?\n/);
+
+	for (const [slot, blocks] of blocksBySlot) {
+		let anchorIdx = findAnchorLine(nextLines, `${ANCHOR_PREFIX}${slot}`);
+		if (anchorIdx === -1) {
+			continue;
+		}
+		for (const block of blocks) {
+			if (nextLines.some((line) => line.trim() === block.marker)) {
+				continue;
+			}
+			nextLines.splice(anchorIdx, 0, ...block.lines);
+			anchorIdx += block.lines.length;
+		}
+	}
+
+	return nextLines.join(eol);
 }
 
 function deepEqualJson(a: unknown, b: unknown): boolean {

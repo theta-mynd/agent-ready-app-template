@@ -20,6 +20,8 @@ import {
 	loadModuleCatalog,
 	parseWithModulesArg,
 	planModuleAdd,
+	preserveModuleAnchorBlocks,
+	readAratManifest,
 	resolveModuleSelection,
 	writeAratManifest
 } from './modules.ts';
@@ -2037,6 +2039,13 @@ function writeTextFile(filePath: string, content: string): void {
 	writeFileSync(filePath, content, 'utf8');
 }
 
+function writeTextFilePreservingModuleBlocks(filePath: string, content: string): void {
+	const merged = existsSync(filePath)
+		? preserveModuleAnchorBlocks(readFileSync(filePath, 'utf8'), content)
+		: content;
+	writeTextFile(filePath, merged);
+}
+
 function updateJsonFile(filePath: string, mutator: (data: Record<string, unknown>) => void): void {
 	const raw = readFileSync(filePath, 'utf8');
 	const indent = raw.includes('\n\t') ? '\t' : 2;
@@ -2703,14 +2712,14 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			'apps/web/.env.example',
 			`Write ${options.cloud.toUpperCase()} Standard environment variable template`,
 			() =>
-				writeTextFile(
+				writeTextFilePreservingModuleBlocks(
 					envExamplePath,
 					envExampleFor(options.cloud, 'standard', { includeNative: hasNative, nativeScheme })
 				)
 		);
 
 		addWrite('compose.yaml', 'Switch default Compose stack to PostgreSQL 18 (Standard)', () =>
-			writeTextFile(composePath, standardComposeYaml())
+			writeTextFilePreservingModuleBlocks(composePath, standardComposeYaml())
 		);
 
 		// The generated Standard compose.yaml has a single `postgres` service and no profiles.
@@ -2804,7 +2813,11 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			addWrite(
 				'.github/workflows/aws-cdk-ci.yml',
 				'Simplify AWS CDK CI workflow to validate promoted infra/',
-				() => writeTextFile(awsCdkCiPath, singleAwsCdkCiWorkflow('standard', awsCdkCiActionRef))
+				() =>
+					writeTextFilePreservingModuleBlocks(
+						awsCdkCiPath,
+						singleAwsCdkCiWorkflow('standard', awsCdkCiActionRef)
+					)
 			);
 		} else if (options.cloud === 'azure') {
 			addDelete(
@@ -4231,13 +4244,19 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			ARAT_MANIFEST_FILENAME,
 			`Write ${ARAT_MANIFEST_FILENAME} metadata for post-scaffold optional module management`,
 			() => {
+				const existingManifest = readAratManifest(root);
+				const preservedModules =
+					existingManifest?.variant === 'standard' &&
+					existingManifest.cloud === (options.cloud ?? 'gcp')
+						? [...existingManifest.modules]
+						: [];
 				writeAratManifest(root, {
 					schemaVersion: 1,
 					templateVersion,
 					variant: 'standard',
 					cloud: options.cloud ?? 'gcp',
 					...(options.name ? { name: options.name } : {}),
-					modules: []
+					modules: preservedModules
 				});
 			}
 		);
