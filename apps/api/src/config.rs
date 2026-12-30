@@ -4,6 +4,7 @@ use crate::env_file;
 
 pub const DEFAULT_PORT: u16 = 8080;
 pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
+pub const DEFAULT_AUTO_CREATE_PERSONAL_TENANT: bool = true;
 pub const MIN_PRODUCTION_JWT_SECRET_LEN: usize = 32;
 
 #[derive(Debug, Error)]
@@ -20,6 +21,7 @@ pub struct AppConfig {
     pub internal_api_jwt_secret: String,
     pub port: u16,
     pub database_max_connections: u32,
+    pub auto_create_personal_tenant: bool,
 }
 
 impl AppConfig {
@@ -88,11 +90,26 @@ impl AppConfig {
             _ => DEFAULT_DATABASE_MAX_CONNECTIONS,
         };
 
+        let auto_create_personal_tenant = match lookup("AUTO_CREATE_PERSONAL_TENANT") {
+            Some(raw) if !raw.trim().is_empty() => match raw.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => {
+                    return Err(ConfigError::Invalid {
+                        name: "AUTO_CREATE_PERSONAL_TENANT",
+                        reason: format!("expected true, false, 1, or 0, got '{}'", raw.trim()),
+                    });
+                }
+            },
+            _ => DEFAULT_AUTO_CREATE_PERSONAL_TENANT,
+        };
+
         Ok(Self {
             database_url,
             internal_api_jwt_secret,
             port,
             database_max_connections,
+            auto_create_personal_tenant,
         })
     }
 }
@@ -143,7 +160,70 @@ mod tests {
         );
         assert_eq!(cfg.port, 9091);
         assert_eq!(cfg.database_max_connections, 24);
+        assert!(cfg.auto_create_personal_tenant);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn parses_auto_create_personal_tenant_values() {
+        let lookup_with = |val: Option<&'static str>| {
+            move |name: &str| match name {
+                "DATABASE_URL" => Some("postgres://app_user:secret@127.0.0.1:5432/app".to_string()),
+                "INTERNAL_API_JWT_SECRET" => Some("test-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa".to_string()),
+                "AUTO_CREATE_PERSONAL_TENANT" => val.map(str::to_string),
+                _ => None,
+            }
+        };
+
+        assert!(
+            AppConfig::from_lookup(lookup_with(None))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            AppConfig::from_lookup(lookup_with(Some("")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            AppConfig::from_lookup(lookup_with(Some("true")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            AppConfig::from_lookup(lookup_with(Some("1")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            AppConfig::from_lookup(lookup_with(Some("TRUE")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            !AppConfig::from_lookup(lookup_with(Some("false")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            !AppConfig::from_lookup(lookup_with(Some("False")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+        assert!(
+            !AppConfig::from_lookup(lookup_with(Some("0")))
+                .unwrap()
+                .auto_create_personal_tenant
+        );
+
+        let err = AppConfig::from_lookup(lookup_with(Some("maybe"))).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                name: "AUTO_CREATE_PERSONAL_TENANT",
+                ..
+            }
+        ));
     }
 }

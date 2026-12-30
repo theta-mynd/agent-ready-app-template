@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod connect;
 pub mod db;
@@ -27,6 +28,7 @@ const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 pub struct AppState {
     pub pool: PgPool,
     pub jwt_verifier: Arc<JwtVerifier>,
+    pub auto_create_personal_tenant: bool,
 }
 
 #[derive(Serialize)]
@@ -67,6 +69,26 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/tenant.v1.TenantService/GetActiveTenant",
             post(service::tenant::get_active_tenant),
+        )
+        .route(
+            "/tenant.v1.TenantService/ListMembers",
+            post(service::tenant::list_members),
+        )
+        .route(
+            "/tenant.v1.TenantService/InviteMember",
+            post(service::tenant::invite_member),
+        )
+        .route(
+            "/tenant.v1.TenantService/RevokeInvitation",
+            post(service::tenant::revoke_invitation),
+        )
+        .route(
+            "/tenant.v1.TenantService/UpdateMemberRole",
+            post(service::tenant::update_member_role),
+        )
+        .route(
+            "/tenant.v1.TenantService/RemoveMember",
+            post(service::tenant::remove_member),
         )
         .route(
             "/todo.v1.TodoService/ListTodos",

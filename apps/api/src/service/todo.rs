@@ -36,7 +36,13 @@ pub async fn list_todos(
         i64::from(req.page_size).min(MAX_PAGE_SIZE)
     };
 
-    let tenant = db::resolve_and_authorize_tenant(&state.pool, &claims, &req.tenant_id).await?;
+    let tenant = db::resolve_and_authorize_tenant(
+        &state.pool,
+        &claims,
+        &req.tenant_id,
+        state.auto_create_personal_tenant,
+    )
+    .await?;
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
     let rows = sqlx::query_as::<_, TodoRecord>(
@@ -71,7 +77,13 @@ pub async fn create_todo(
     let req: CreateTodoRequest = codec.decode(&body)?;
 
     let title = db::validate_todo_title(&req.title)?;
-    let tenant = db::resolve_and_authorize_tenant(&state.pool, &claims, &req.tenant_id).await?;
+    let tenant = db::resolve_and_authorize_tenant(
+        &state.pool,
+        &claims,
+        &req.tenant_id,
+        state.auto_create_personal_tenant,
+    )
+    .await?;
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
     let row = sqlx::query_as::<_, TodoRecord>(
@@ -106,7 +118,13 @@ pub async fn update_todo(
 
     let todo_id = db::parse_uuid(&req.id, "id")?;
     let title = db::validate_todo_title(&req.title)?;
-    let tenant = db::resolve_and_authorize_tenant(&state.pool, &claims, &req.tenant_id).await?;
+    let tenant = db::resolve_and_authorize_tenant(
+        &state.pool,
+        &claims,
+        &req.tenant_id,
+        state.auto_create_personal_tenant,
+    )
+    .await?;
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
     let maybe_row = sqlx::query_as::<_, TodoRecord>(
@@ -145,7 +163,13 @@ pub async fn toggle_todo(
     let req: ToggleTodoRequest = codec.decode(&body)?;
 
     let todo_id = db::parse_uuid(&req.id, "id")?;
-    let tenant = db::resolve_and_authorize_tenant(&state.pool, &claims, &req.tenant_id).await?;
+    let tenant = db::resolve_and_authorize_tenant(
+        &state.pool,
+        &claims,
+        &req.tenant_id,
+        state.auto_create_personal_tenant,
+    )
+    .await?;
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
     let maybe_row = sqlx::query_as::<_, TodoRecord>(
@@ -184,7 +208,13 @@ pub async fn delete_todo(
     let req: DeleteTodoRequest = codec.decode(&body)?;
 
     let todo_id = db::parse_uuid(&req.id, "id")?;
-    let tenant = db::resolve_and_authorize_tenant(&state.pool, &claims, &req.tenant_id).await?;
+    let tenant = db::resolve_and_authorize_tenant(
+        &state.pool,
+        &claims,
+        &req.tenant_id,
+        state.auto_create_personal_tenant,
+    )
+    .await?;
     let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
 
     let deleted: Option<(uuid::Uuid,)> = sqlx::query_as(

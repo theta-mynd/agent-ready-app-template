@@ -7,7 +7,7 @@ This directory contains the canonical Protocol Buffers (`.proto`) service and me
 | Package | File | Service | Purpose |
 | :--- | :--- | :--- | :--- |
 | `common.v1` | [`common/v1/error.proto`](./common/v1/error.proto) | — | Shared `ErrorReason` detail message for machine-readable Connect RPC error reasons. |
-| `tenant.v1` | [`tenant/v1/tenant.proto`](./tenant/v1/tenant.proto) | `TenantService` | Personal tenant provisioning (`EnsurePersonalTenant`), tenant listing (`ListTenants`), and active tenant resolution (`GetActiveTenant`). |
+| `tenant.v1` | [`tenant/v1/tenant.proto`](./tenant/v1/tenant.proto) | `TenantService` | Personal tenant provisioning (`EnsurePersonalTenant`), tenant listing (`ListTenants`), active tenant resolution (`GetActiveTenant`), and member/invitation management (`ListMembers`, `InviteMember`, `RevokeInvitation`, `UpdateMemberRole`, `RemoveMember`). |
 | `todo.v1` | [`todo/v1/todo.proto`](./todo/v1/todo.proto) | `TodoService` | Tenant-scoped TODO CRUD (`ListTodos`, `CreateTodo`, `UpdateTodo`, `ToggleTodo`, `DeleteTodo`) matching the Light TODO sample model extended with `tenant_id` and `created_by_user_id`. |
 
 ## Linting & Breaking-Change Checks
