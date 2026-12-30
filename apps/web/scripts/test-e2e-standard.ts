@@ -27,7 +27,8 @@ import {
 	rmSync,
 	writeFileSync
 } from 'node:fs';
-import { createConnection, createServer } from 'node:net';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
+import { type AddressInfo, createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -394,15 +395,23 @@ export function buildApiEnv(
 export function buildPlaywrightEnv(
 	baseEnv: Record<string, string | undefined>,
 	config: StandardE2eConfig,
-	options: { outputDir?: string; blobReportDir?: string } = {}
+	options: {
+		outputDir?: string;
+		blobReportDir?: string;
+		apiControlUrl?: string;
+		apiControlToken?: string;
+	} = {}
 ): Record<string, string> {
 	const out = toStringEnv(baseEnv);
 	delete out.PORT;
 	delete out.E2E_MOCK_SCREENS;
 	delete out.E2E_OUTPUT_DIR;
 	delete out.E2E_BLOB_REPORT_DIR;
+	delete out.E2E_API_CONTROL_URL;
+	delete out.E2E_API_CONTROL_TOKEN;
 	out.ARCHITECTURE_VARIANT = 'standard';
 	out.AUTH_DATABASE_URL = config.authDatabaseUrl;
+	out.MIGRATOR_DATABASE_URL = config.migratorDatabaseUrl;
 	out.API_BASE_URL = config.apiBaseUrl;
 	out.INTERNAL_API_JWT_SECRET = config.internalApiJwtSecret;
 	out.STANDARD_E2E_REQUIRED = 'true';
@@ -413,7 +422,83 @@ export function buildPlaywrightEnv(
 	if (options.blobReportDir) {
 		out.E2E_BLOB_REPORT_DIR = options.blobReportDir;
 	}
+	if (options.apiControlUrl) {
+		out.E2E_API_CONTROL_URL = options.apiControlUrl;
+	}
+	if (options.apiControlToken) {
+		out.E2E_API_CONTROL_TOKEN = options.apiControlToken;
+	}
 	return out;
+}
+
+export interface ApiControlServer {
+	url: string;
+	close: () => Promise<void>;
+}
+
+/**
+ * Starts a loopback-only HTTP control server allowing Playwright E2E fixtures (`api.stop()` /
+ * `api.start()`) to stop and restart a single group's Rust API process without affecting sibling
+ * parallel groups.
+ */
+export async function createApiControlServer(options: {
+	token: string;
+	onStop: () => Promise<void>;
+	onStart: () => Promise<void>;
+}): Promise<ApiControlServer> {
+	let queue: Promise<void> = Promise.resolve();
+	const runExclusive = (task: () => Promise<void>): Promise<void> => {
+		const next = queue.then(task, task);
+		queue = next.catch(() => {});
+		return next;
+	};
+
+	const server: HttpServer = createHttpServer((req, res) => {
+		const sendJson = (status: number, body: Record<string, string>) => {
+			const payload = JSON.stringify(body);
+			res.writeHead(status, {
+				'Content-Type': 'application/json',
+				'Content-Length': Buffer.byteLength(payload)
+			});
+			res.end(payload);
+		};
+
+		if (req.headers.authorization !== `Bearer ${options.token}`) {
+			sendJson(401, { error: 'unauthorized' });
+			return;
+		}
+		const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+		if (req.method !== 'POST' || (pathname !== '/stop' && pathname !== '/start')) {
+			sendJson(404, { error: 'not_found' });
+			return;
+		}
+
+		const action = pathname === '/stop' ? options.onStop : options.onStart;
+		runExclusive(action)
+			.then(() => {
+				sendJson(200, { status: pathname === '/stop' ? 'stopped' : 'running' });
+			})
+			.catch((error: unknown) => {
+				sendJson(500, { error: error instanceof Error ? error.message : String(error) });
+			});
+	});
+
+	await new Promise<void>((resolvePromise, rejectPromise) => {
+		server.once('error', rejectPromise);
+		server.listen(0, '127.0.0.1', () => {
+			server.off('error', rejectPromise);
+			resolvePromise();
+		});
+	});
+
+	const address = server.address() as AddressInfo;
+	return {
+		url: `http://127.0.0.1:${address.port}`,
+		close: () =>
+			new Promise<void>((resolvePromise) => {
+				server.close(() => resolvePromise());
+			})
+	};
 }
 
 const PG_IDENTIFIER_RE = /^[a-z_][a-z0-9_]*$/i;
@@ -1491,7 +1576,8 @@ export async function runStandardE2e(
 	let activeForegroundChild: ChildProcess | null = null;
 	// Playwright processes (serial run or shards), tracked apart from other steps for `onSignal`.
 	const activePlaywrightProcs = new Set<ChildProcess>();
-	const apiProcs: ChildProcess[] = [];
+	const apiProcs = new Set<ChildProcess>();
+	const apiControlServers: ApiControlServer[] = [];
 	const apiLogEntries: Array<{ label?: string; path: string }> = [];
 	const createdShardDbs: string[] = [];
 	let parallelTmpDir: string | null = null;
@@ -1580,45 +1666,70 @@ export async function runStandardE2e(
 			});
 		});
 
-	const startApiProcess = async (
+	const createApiController = (
 		apiBinPath: string,
 		shardConfig: StandardE2eConfig,
 		logPath: string,
 		label?: string
-	): Promise<ChildProcess> => {
-		const logFd = openSync(logPath, 'w');
-		let apiExitStatus: string | null = null;
-		let proc: ChildProcess;
-		console.log(
-			`[test:e2e:standard] Starting Rust API${label ? ` (${label})` : ''} on ${shardConfig.apiBaseUrl}...`
-		);
-		try {
-			proc = spawn(apiBinPath, [], {
-				cwd: apiDir,
-				env: buildApiEnv(baseEnv, shardConfig),
-				stdio: ['ignore', logFd, logFd]
-			});
-		} finally {
-			closeSync(logFd);
-		}
-		apiProcs.push(proc);
-		apiLogEntries.push({ label, path: logPath });
-		proc.once('error', (error) => {
-			apiExitStatus = `spawn error: ${error.message}`;
-		});
-		proc.once('exit', (code, signal) => {
-			apiExitStatus = signal ? `signal ${signal}` : `code ${code}`;
-		});
+	) => {
+		let currentProc: ChildProcess | null = null;
+		let logRegistered = false;
 
-		await waitForApiHealth({
-			url: `${shardConfig.apiBaseUrl}/healthz`,
-			getExitStatus: () => apiExitStatus,
-			isAborted: () => receivedSignal !== null
-		});
-		console.log(
-			`[test:e2e:standard] Rust API${label ? ` (${label})` : ''} healthy at ${shardConfig.apiBaseUrl}/healthz.`
-		);
-		return proc;
+		const stop = async () => {
+			if (!currentProc) return;
+			const proc = currentProc;
+			currentProc = null;
+			apiProcs.delete(proc);
+			await stopChildProcess(proc, API_SHUTDOWN_TIMEOUT_MS);
+		};
+
+		const start = async () => {
+			if (currentProc && currentProc.exitCode === null) {
+				return;
+			}
+			const logFd = openSync(logPath, logRegistered ? 'a' : 'w');
+			let apiExitStatus: string | null = null;
+			let proc: ChildProcess;
+			console.log(
+				`[test:e2e:standard] Starting Rust API${label ? ` (${label})` : ''} on ${shardConfig.apiBaseUrl}...`
+			);
+			try {
+				proc = spawn(apiBinPath, [], {
+					cwd: apiDir,
+					env: buildApiEnv(baseEnv, shardConfig),
+					stdio: ['ignore', logFd, logFd]
+				});
+			} finally {
+				closeSync(logFd);
+			}
+			if (!logRegistered) {
+				apiLogEntries.push({ label, path: logPath });
+				logRegistered = true;
+			}
+			currentProc = proc;
+			apiProcs.add(proc);
+			proc.once('error', (error) => {
+				apiExitStatus = `spawn error: ${error.message}`;
+				if (currentProc === proc) currentProc = null;
+				apiProcs.delete(proc);
+			});
+			proc.once('exit', (code, signal) => {
+				apiExitStatus = signal ? `signal ${signal}` : `code ${code}`;
+				if (currentProc === proc) currentProc = null;
+				apiProcs.delete(proc);
+			});
+
+			await waitForApiHealth({
+				url: `${shardConfig.apiBaseUrl}/healthz`,
+				getExitStatus: () => apiExitStatus,
+				isAborted: () => receivedSignal !== null
+			});
+			console.log(
+				`[test:e2e:standard] Rust API${label ? ` (${label})` : ''} healthy at ${shardConfig.apiBaseUrl}/healthz.`
+			);
+		};
+
+		return { start, stop };
 	};
 
 	const onSignal = (signal: NodeJS.Signals) => {
@@ -1662,8 +1773,10 @@ export async function runStandardE2e(
 			[...activePlaywrightProcs].map((child) => stopChildProcess(child, 5_000, 'SIGINT'))
 		);
 		activePlaywrightProcs.clear();
-		await Promise.all(apiProcs.map((proc) => stopChildProcess(proc, API_SHUTDOWN_TIMEOUT_MS)));
-		apiProcs.length = 0;
+		await Promise.all(apiControlServers.map((server) => server.close()));
+		apiControlServers.length = 0;
+		await Promise.all([...apiProcs].map((proc) => stopChildProcess(proc, API_SHUTDOWN_TIMEOUT_MS)));
+		apiProcs.clear();
 
 		if (runFailed) {
 			for (const entry of apiLogEntries) {
@@ -1713,7 +1826,15 @@ export async function runStandardE2e(
 		}
 
 		const apiLogPath = join(tmpdir(), `standard-e2e-api-${process.pid}-${Date.now()}.log`);
-		await startApiProcess(apiBinPath, config, apiLogPath);
+		const apiController = createApiController(apiBinPath, config, apiLogPath);
+		await apiController.start();
+		const controlToken = randomBytes(16).toString('hex');
+		const controlServer = await createApiControlServer({
+			token: controlToken,
+			onStop: apiController.stop,
+			onStart: apiController.start
+		});
+		apiControlServers.push(controlServer);
 
 		// Delete stale E2E JSON report before running Playwright
 		rmSync(e2eReportPath, { force: true });
@@ -1723,7 +1844,10 @@ export async function runStandardE2e(
 		);
 		const pwRes = await runPlaywright(
 			['test', ...options.playwrightArgs],
-			buildPlaywrightEnv(baseEnv, config)
+			buildPlaywrightEnv(baseEnv, config, {
+				apiControlUrl: controlServer.url,
+				apiControlToken: controlToken
+			})
 		);
 
 		if (receivedSignal) {
@@ -2016,12 +2140,28 @@ export async function runStandardE2e(
 			);
 		}
 
-		// 9. Start isolated Rust API processes and wait for /healthz on all shards
-		await Promise.all(
-			shards.map((shard) => startApiProcess(apiBinPath, shard.config, shard.logPath, shard.label))
+		// 9. Start isolated Rust API processes and control servers for all groups
+		const shardControls = await Promise.all(
+			shards.map(async (shard) => {
+				const controller = createApiController(
+					apiBinPath,
+					shard.config,
+					shard.logPath,
+					shard.label
+				);
+				await controller.start();
+				const token = randomBytes(16).toString('hex');
+				const server = await createApiControlServer({
+					token,
+					onStop: controller.stop,
+					onStart: controller.start
+				});
+				apiControlServers.push(server);
+				return { shard, server, token };
+			})
 		);
 
-		// 10. Run every shard in parallel
+		// 10. Run every group in parallel
 		const hasRecordedTimes = [...expectedInventory.testCounts.keys()].some((key) =>
 			Object.hasOwn(recordedTimes, key)
 		);
@@ -2031,13 +2171,15 @@ export async function runStandardE2e(
 			}) for ${expectedInventory.total} test(s)...`
 		);
 		const shardResults = await Promise.all(
-			shards.map(async (shard) => ({
+			shardControls.map(async ({ shard, server, token }) => ({
 				shard,
 				...(await runPlaywright(
 					['test', `--test-list=${shard.testListPath}`, ...options.playwrightArgs],
 					buildPlaywrightEnv(baseEnv, shard.config, {
 						outputDir: shard.outputDir,
-						blobReportDir: shard.blobDir
+						blobReportDir: shard.blobDir,
+						apiControlUrl: server.url,
+						apiControlToken: token
 					})
 				))
 			}))

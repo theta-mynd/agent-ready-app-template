@@ -11,6 +11,7 @@ import {
 	buildPlaywrightEnv,
 	buildShardDatabaseInitStatements,
 	countExecutedStandardTests,
+	createApiControlServer,
 	DEFAULT_API_PORT,
 	DEFAULT_E2E_PORT,
 	DEFAULT_POSTGRES_PORT,
@@ -1219,5 +1220,89 @@ describe('time-balanced parallel grouping', () => {
 			'smoke.spec.ts\nnested/a.spec.ts\n'
 		);
 		expect(formatPlaywrightTestList([])).toBe('');
+	});
+});
+
+describe('createApiControlServer and buildPlaywrightEnv control wiring', () => {
+	it('passes MIGRATOR_DATABASE_URL and API control env vars and clears stale values', () => {
+		const config = {
+			postgresPort: 5432,
+			apiPort: 8080,
+			e2ePort: 4173,
+			apiBaseUrl: 'http://127.0.0.1:8080',
+			internalApiJwtSecret: 's'.repeat(32),
+			authDatabaseUrl: 'postgres://auth_user:p@127.0.0.1:5432/shard_1',
+			migratorDatabaseUrl: 'postgres://migrator:p@127.0.0.1:5432/shard_1',
+			appDatabaseUrl: 'postgres://app_user:p@127.0.0.1:5432/shard_1'
+		};
+
+		const withControl = buildPlaywrightEnv(
+			{ E2E_API_CONTROL_URL: 'http://127.0.0.1:1', E2E_API_CONTROL_TOKEN: 'old' },
+			config,
+			{ apiControlUrl: 'http://127.0.0.1:9999', apiControlToken: 'tok-123' }
+		);
+		expect(withControl.MIGRATOR_DATABASE_URL).toBe(config.migratorDatabaseUrl);
+		expect(withControl.E2E_API_CONTROL_URL).toBe('http://127.0.0.1:9999');
+		expect(withControl.E2E_API_CONTROL_TOKEN).toBe('tok-123');
+
+		const withoutControl = buildPlaywrightEnv(
+			{ E2E_API_CONTROL_URL: 'http://127.0.0.1:1', E2E_API_CONTROL_TOKEN: 'old' },
+			config
+		);
+		expect(withoutControl.MIGRATOR_DATABASE_URL).toBe(config.migratorDatabaseUrl);
+		expect(withoutControl.E2E_API_CONTROL_URL).toBeUndefined();
+		expect(withoutControl.E2E_API_CONTROL_TOKEN).toBeUndefined();
+	});
+
+	it('requires bearer auth, rejects unknown routes, and serializes /stop and /start', async () => {
+		const events: string[] = [];
+		const server = await createApiControlServer({
+			token: 'secret-token',
+			onStop: async () => {
+				events.push('stop:begin');
+				await new Promise((r) => setTimeout(r, 20));
+				events.push('stop:end');
+			},
+			onStart: async () => {
+				events.push('start:begin');
+				await new Promise((r) => setTimeout(r, 10));
+				events.push('start:end');
+			}
+		});
+
+		try {
+			const unauth = await fetch(`${server.url}/stop`, { method: 'POST' });
+			expect(unauth.status).toBe(401);
+
+			const wrongToken = await fetch(`${server.url}/stop`, {
+				method: 'POST',
+				headers: { Authorization: 'Bearer wrong' }
+			});
+			expect(wrongToken.status).toBe(401);
+
+			const notFound = await fetch(`${server.url}/other`, {
+				method: 'POST',
+				headers: { Authorization: 'Bearer secret-token' }
+			});
+			expect(notFound.status).toBe(404);
+
+			const [stopRes, startRes] = await Promise.all([
+				fetch(`${server.url}/stop`, {
+					method: 'POST',
+					headers: { Authorization: 'Bearer secret-token' }
+				}),
+				fetch(`${server.url}/start`, {
+					method: 'POST',
+					headers: { Authorization: 'Bearer secret-token' }
+				})
+			]);
+			expect(stopRes.status).toBe(200);
+			expect(await stopRes.json()).toEqual({ status: 'stopped' });
+			expect(startRes.status).toBe(200);
+			expect(await startRes.json()).toEqual({ status: 'running' });
+			expect(events).toEqual(['stop:begin', 'stop:end', 'start:begin', 'start:end']);
+		} finally {
+			await server.close();
+		}
 	});
 });
