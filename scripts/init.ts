@@ -2859,6 +2859,10 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			'apps/web/src/lib/server/standard',
 			'Remove Standard BFF adapter (Connect RPC client, internal JWT, PG auth pool)'
 		);
+		addDelete(
+			'apps/web/src/lib/server/tenant-clients.ts',
+			'Remove Standard-only tenant API client helper'
+		);
 		addDelete('apps/web/src/lib/gen', 'Remove generated Connect RPC / Protobuf stubs');
 		addDelete('apps/web/tests/server/standard', 'Remove Standard-only BFF unit tests');
 		addDelete(
