@@ -15,7 +15,8 @@ describe('internal-jwt', () => {
 			user: {
 				id: 'user-123',
 				email: 'alice@example.com',
-				name: 'Alice Example'
+				name: 'Alice Example',
+				emailVerified: true
 			},
 			tenantId: 'tenant-abc',
 			secret: TEST_SECRET,
@@ -30,6 +31,7 @@ describe('internal-jwt', () => {
 			aud: INTERNAL_JWT_AUDIENCE,
 			sub: 'user-123',
 			email: 'alice@example.com',
+			email_verified: true,
 			name: 'Alice Example',
 			tid: 'tenant-abc',
 			iat: now,
@@ -56,6 +58,7 @@ describe('internal-jwt', () => {
 			aud: 'agent-ready-app-api',
 			sub: 'user-456',
 			email: 'bob@example.com',
+			email_verified: false,
 			iat: now,
 			exp: now + 30
 		});

@@ -29,19 +29,59 @@ export interface ApiCaller {
 	id: string;
 	email: string;
 	name?: string | null;
+	emailVerified?: boolean | null;
 }
+
+export type TenantRoleName = 'owner' | 'admin' | 'member';
 
 export interface TenantSummary {
 	id: string;
 	name: string;
 	slug: string;
-	role: 'owner' | 'admin' | 'member' | 'unspecified';
+	role: TenantRoleName | 'unspecified';
 	isPersonal: boolean;
 	createdAt: string;
 }
 
+export interface TenantMember {
+	userId: string;
+	email: string;
+	displayName: string;
+	role: TenantRoleName | 'unspecified';
+	createdAt: string;
+}
+
+export interface TenantInvitation {
+	id: string;
+	tenantId: string;
+	email: string;
+	role: TenantRoleName | 'unspecified';
+	invitedByUserId: string;
+	createdAt: string;
+}
+
+export interface TenantMembersLoadResult {
+	activeTenant: TenantSummary | null;
+	members: TenantMember[];
+	invitations: TenantInvitation[];
+	forbidden: boolean;
+	connectionError: string | null;
+}
+
+export interface ActiveTenantResolution {
+	activeTenant: TenantSummary | null;
+	tenants: TenantSummary[];
+	resolved: boolean;
+	error?: string | null;
+}
+
+export interface InvitedAccessCheckResult {
+	allowed: boolean;
+	tenants: TenantSummary[];
+}
+
 export interface ActiveTenantContext {
-	activeTenant: TenantSummary;
+	activeTenant: TenantSummary | null;
 	tenants: TenantSummary[];
 }
 
@@ -78,17 +118,60 @@ export type BackendHealthResponse =
 			authDb: 'configured' | 'unconfigured';
 	  };
 
+/**
+ * In the changes below, `shownTenantId` is the tenant of the screen that the change was made on (empty in
+ * Light mode, which has no tenants). Standard mode refuses the change with the reason
+ * `active_tenant_changed` when another tenant is active by now.
+ */
 export interface BackendAdapter {
 	readonly variant: ArchitectureVariant;
 	readonly authMode: BackendAuthMode;
 	createAuthSessionStore(config: ServerConfig): Promise<AuthSessionStore>;
 	getHealth(config: ServerConfig): BackendHealthResponse;
 	getLightDatastoreStatus(config: ServerConfig): LightDatastoreStatus;
-	resolveOptionalActiveTenant(
+	resolveTenantShellContext(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		config: ServerConfig,
+		prefetchedTenants?: TenantSummary[]
+	): Promise<ActiveTenantResolution>;
+	checkInvitedUserAccess(user: ApiCaller, config: ServerConfig): Promise<InvitedAccessCheckResult>;
+	loadTenantMembers(
 		user: ApiCaller,
 		preferredTenantId: string | null | undefined,
 		config: ServerConfig
-	): Promise<TenantSummary | null>;
+	): Promise<TenantMembersLoadResult>;
+	inviteTenantMember(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
+		email: string,
+		role: TenantRoleName,
+		config: ServerConfig
+	): Promise<TenantInvitation>;
+	revokeTenantInvitation(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
+		invitationId: string,
+		config: ServerConfig
+	): Promise<void>;
+	updateTenantMemberRole(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
+		targetUserId: string,
+		role: TenantRoleName,
+		config: ServerConfig
+	): Promise<TenantMember>;
+	removeTenantMember(
+		user: ApiCaller,
+		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
+		targetUserId: string,
+		config: ServerConfig
+	): Promise<void>;
+	findErrorReason(err: unknown): string | undefined;
 	loadTodos(
 		user: ApiCaller | null,
 		preferredTenantId: string | null | undefined,
@@ -98,6 +181,7 @@ export interface BackendAdapter {
 		user: ApiCaller,
 		title: string,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<TodoItem>;
 	toggleTodo(
@@ -105,6 +189,7 @@ export interface BackendAdapter {
 		id: string,
 		completed: boolean,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<void>;
 	updateTodoTitle(
@@ -112,12 +197,14 @@ export interface BackendAdapter {
 		id: string,
 		title: string,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<void>;
 	deleteTodo(
 		user: ApiCaller,
 		id: string,
 		preferredTenantId: string | null | undefined,
+		shownTenantId: string,
 		config: ServerConfig
 	): Promise<void>;
 	verifyTenantSwitch(

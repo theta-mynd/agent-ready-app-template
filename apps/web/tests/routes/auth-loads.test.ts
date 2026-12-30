@@ -20,7 +20,7 @@ const getServerConfigMock = vi.hoisted(() =>
 const getAuthMock = vi.hoisted(() => vi.fn());
 const resolveSignedInCognitoSubjectMock = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
 
-const resolveOptionalActiveTenantMock = vi.hoisted(() => vi.fn());
+const resolveTenantShellContextMock = vi.hoisted(() => vi.fn());
 const getLightDatastoreStatusMock = vi.hoisted(() =>
 	vi.fn(() => ({
 		provider: 'firestore' as 'firestore' | 'dsql',
@@ -41,7 +41,7 @@ vi.mock('#lib/server/auth.js', () => ({
 
 vi.mock('#lib/server/backend.js', () => ({
 	getLightDatastoreStatus: getLightDatastoreStatusMock,
-	resolveOptionalActiveTenant: resolveOptionalActiveTenantMock
+	resolveTenantShellContext: resolveTenantShellContextMock
 }));
 
 import { load as layoutLoad } from '../../src/routes/(app)/+layout.server.js';
@@ -71,7 +71,11 @@ describe('route server load guards', () => {
 		});
 		getAuthMock.mockResolvedValue({ api: {} });
 		resolveSignedInCognitoSubjectMock.mockResolvedValue(null);
-		resolveOptionalActiveTenantMock.mockResolvedValue(null);
+		resolveTenantShellContextMock.mockResolvedValue({
+			activeTenant: null,
+			tenants: [],
+			resolved: false
+		});
 		getLightDatastoreStatusMock.mockReturnValue({
 			provider: 'firestore',
 			mode: 'emulator',
@@ -144,6 +148,8 @@ describe('route server load guards', () => {
 			architectureVariant: 'light',
 			lightDatastoreProvider: 'firestore',
 			activeTenant: null,
+			tenants: [],
+			hasNoTenant: false,
 			canManagePasskeys: false
 		});
 	});
@@ -171,19 +177,68 @@ describe('route server load guards', () => {
 			isPersonal: true,
 			createdAt: '2026-01-01T00:00:00.000Z'
 		};
-		resolveOptionalActiveTenantMock.mockResolvedValueOnce(tenant);
+		resolveTenantShellContextMock.mockResolvedValueOnce({
+			activeTenant: tenant,
+			tenants: [tenant],
+			resolved: true
+		});
 
 		const user = { id: 'u1', email: 'dev@example.com', name: 'Dev' };
 		const cookies = { get: vi.fn(() => 't-1') };
 		await expect(
-			layoutLoad({ locals: { user }, cookies } as unknown as Parameters<typeof layoutLoad>[0])
+			layoutLoad({
+				locals: { user },
+				cookies,
+				url: new URL('http://localhost/')
+			} as unknown as Parameters<typeof layoutLoad>[0])
 		).resolves.toEqual({
 			user,
 			architectureVariant: 'standard',
 			lightDatastoreProvider: 'firestore',
 			activeTenant: tenant,
+			tenants: [tenant],
+			hasNoTenant: false,
 			canManagePasskeys: false
 		});
+	});
+
+	it('(app) layout load redirects to /no-tenant when resolved Standard user has no tenants', async () => {
+		getServerConfigMock.mockReturnValue({
+			architectureVariant: 'standard',
+			apiConfigured: true,
+			enableE2ePasswordAuth: false,
+			googleOAuthConfigured: true,
+			cognitoConfigured: false,
+			cognitoPasskeyManagementEnabled: false,
+			cognitoClientId: '',
+			cognitoClientSecret: '',
+			cognitoDomain: '',
+			cognitoRegion: '',
+			cognitoUserPoolId: '',
+			microsoftConfigured: false
+		});
+		resolveTenantShellContextMock.mockResolvedValue({
+			activeTenant: null,
+			tenants: [],
+			resolved: true
+		});
+		const user = { id: 'u1', email: 'dev@example.com', name: 'Dev' };
+
+		await expect(
+			layoutLoad({
+				locals: { user },
+				url: new URL('http://localhost/todos')
+			} as unknown as Parameters<typeof layoutLoad>[0])
+		).rejects.toMatchObject({ status: 302, location: '/no-tenant' });
+
+		for (const allowedPath of ['/no-tenant', '/licenses', '/account/passkey']) {
+			await expect(
+				layoutLoad({
+					locals: { user },
+					url: new URL(`http://localhost${allowedPath}`)
+				} as unknown as Parameters<typeof layoutLoad>[0])
+			).resolves.toMatchObject({ hasNoTenant: true, tenants: [], activeTenant: null });
+		}
 	});
 
 	it('(app) layout load enables canManagePasskeys only when gated on and Cognito sub resolves', async () => {

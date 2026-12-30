@@ -4,12 +4,14 @@ import type { ServerConfig } from '#lib/server/env.js';
 
 const {
 	assertMockScreensAllowedMock,
+	checkInvitedUserAccessMock,
 	getAuthMock,
 	getServerConfigMock,
 	getSessionMock,
 	svelteKitHandlerMock
 } = vi.hoisted(() => ({
 	assertMockScreensAllowedMock: vi.fn(),
+	checkInvitedUserAccessMock: vi.fn(),
 	getAuthMock: vi.fn(),
 	getServerConfigMock: vi.fn<() => ServerConfig>(),
 	getSessionMock: vi.fn(),
@@ -27,7 +29,8 @@ vi.mock('#lib/server/env.js', async (importOriginal) => {
 });
 vi.mock('#lib/server/backend.js', () => ({
 	getBackendAuthMode: (config: ServerConfig) =>
-		config.architectureVariant === 'standard' ? 'postgres-db' : 'stateless'
+		config.architectureVariant === 'standard' ? 'postgres-db' : 'stateless',
+	checkInvitedUserAccess: checkInvitedUserAccessMock
 }));
 vi.mock('#lib/server/auth.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/server/auth.js')>();
@@ -515,6 +518,92 @@ describe('hooks.server handle', () => {
 			);
 		});
 		expect(() => init()).toThrow(/ENABLE_MOCK_SCREENS/);
+	});
+
+	it('checks invited user access in Standard mode and fails closed on API outage', async () => {
+		const standardConfig = makeConfig({
+			architectureVariant: 'standard',
+			apiConfigured: true,
+			apiBaseUrl: 'http://localhost:8080'
+		});
+		getServerConfigMock.mockReturnValue(standardConfig);
+
+		// Verified + invited -> allowed and prefetchedTenants populated.
+		const invitedTenant = {
+			id: 't-org',
+			name: 'Acme',
+			slug: 'acme',
+			role: 'member' as const,
+			isPersonal: false,
+			createdAt: '2026-01-01T00:00:00.000Z'
+		};
+		getSessionMock.mockResolvedValueOnce({
+			user: { id: 'u-inv', email: 'invited@example.com', emailVerified: true, name: 'Invited' },
+			session: { id: 's-inv' }
+		});
+		checkInvitedUserAccessMock.mockResolvedValueOnce({ allowed: true, tenants: [invitedTenant] });
+		const allowedEvent = makeEvent('/');
+		const allowedRes = await handle({
+			event: allowedEvent as unknown as Parameters<Handle>[0]['event'],
+			resolve
+		});
+		expect(allowedRes.status).toBe(200);
+		expect(allowedEvent.locals.isAuthorized).toBe(true);
+		expect(allowedEvent.locals.prefetchedTenants).toEqual([invitedTenant]);
+
+		// Verified + not invited -> redirects to /unauthorized.
+		getSessionMock.mockResolvedValueOnce({
+			user: { id: 'u-no', email: 'stranger@example.com', emailVerified: true, name: 'Stranger' },
+			session: { id: 's-no' }
+		});
+		checkInvitedUserAccessMock.mockResolvedValueOnce({ allowed: false, tenants: [] });
+		await expect(
+			handle({
+				event: makeEvent('/') as unknown as Parameters<Handle>[0]['event'],
+				resolve
+			})
+		).rejects.toMatchObject({ status: 302, location: '/unauthorized' });
+
+		// Unverified -> skips API check and redirects to /unauthorized.
+		checkInvitedUserAccessMock.mockClear();
+		getSessionMock.mockResolvedValueOnce({
+			user: { id: 'u-unv', email: 'invited@example.com', emailVerified: false, name: 'Unverified' },
+			session: { id: 's-unv' }
+		});
+		await expect(
+			handle({
+				event: makeEvent('/') as unknown as Parameters<Handle>[0]['event'],
+				resolve
+			})
+		).rejects.toMatchObject({ status: 302, location: '/unauthorized' });
+		expect(checkInvitedUserAccessMock).not.toHaveBeenCalled();
+
+		// API outage -> fails closed with 503 (never grants access or falsely shows /unauthorized).
+		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		getSessionMock.mockResolvedValueOnce({
+			user: { id: 'u-out', email: 'invited@example.com', emailVerified: true, name: 'Invited' },
+			session: { id: 's-out' }
+		});
+		checkInvitedUserAccessMock.mockRejectedValueOnce(new Error('API down'));
+		const outageRes = await handle({
+			event: makeEvent('/') as unknown as Parameters<Handle>[0]['event'],
+			resolve
+		});
+		expect(outageRes.status).toBe(503);
+		errSpy.mockRestore();
+
+		// Allowlisted user -> skips invited check API call entirely.
+		checkInvitedUserAccessMock.mockClear();
+		getSessionMock.mockResolvedValueOnce({
+			user: { id: 'u-alw', email: 'allowed@example.com', emailVerified: true, name: 'Allowed' },
+			session: { id: 's-alw' }
+		});
+		const allowlistedRes = await handle({
+			event: makeEvent('/') as unknown as Parameters<Handle>[0]['event'],
+			resolve
+		});
+		expect(allowlistedRes.status).toBe(200);
+		expect(checkInvitedUserAccessMock).not.toHaveBeenCalled();
 	});
 
 	it('logs an ignored NATIVE_DEEP_LINK_SCHEME once at startup without stopping the server', async () => {

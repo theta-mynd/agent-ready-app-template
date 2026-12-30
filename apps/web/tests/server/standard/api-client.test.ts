@@ -27,10 +27,15 @@ import {
 	deleteApiTodo,
 	findApiErrorReason,
 	getActiveTenant,
+	inviteApiMember,
+	listApiMembers,
 	listApiTodos,
+	removeApiMember,
 	resolveActiveTenantContext,
 	resolveRemainingTimeoutMs,
+	revokeApiInvitation,
 	toggleApiTodo,
+	updateApiMemberRole,
 	updateApiTodo
 } from '#lib/server/standard/api-client.js';
 
@@ -72,7 +77,7 @@ describe('createApiAuthInterceptor', () => {
 		getGcpIdTokenMock.mockResolvedValueOnce('gcp-oidc-token-xyz');
 		const config = makeStandardConfig();
 		const interceptor = createApiAuthInterceptor(
-			{ id: 'user-7', email: 'dev@example.com', name: 'Dev User' },
+			{ id: 'user-7', email: 'dev@example.com', name: 'Dev User', emailVerified: true },
 			'tenant-42',
 			config
 		);
@@ -91,6 +96,7 @@ describe('createApiAuthInterceptor', () => {
 		const claims = verifyInternalUserToken(userToken, config.internalApiJwtSecret);
 		expect(claims.sub).toBe('user-7');
 		expect(claims.email).toBe('dev@example.com');
+		expect(claims.email_verified).toBe(true);
 		expect(claims.name).toBe('Dev User');
 		expect(claims.tid).toBe('tenant-42');
 	});
@@ -318,7 +324,7 @@ describe('API deadlines and request budgets', () => {
 		});
 	});
 
-	it('propagates shrinking Connect-Timeout-Ms across sequential calls in resolveActiveTenantContext', async () => {
+	it('propagates shrinking Connect-Timeout-Ms across listTenants-first resolution', async () => {
 		let now = 100_000;
 		const seen: Array<{ url: string; timeoutHeader: string | null }> = [];
 		const fetchMock = asFetch(async (input, init) => {
@@ -326,20 +332,15 @@ describe('API deadlines and request budgets', () => {
 			const headers = new Headers(init?.headers);
 			seen.push({ url, timeoutHeader: headers.get('Connect-Timeout-Ms') });
 
-			if (url.endsWith('/GetActiveTenant')) {
-				now += 4_000;
-				return makeJsonResponse({ code: 'not_found', message: 'tenant not found' }, 404);
+			if (url.endsWith('/ListTenants')) {
+				now += 6_000;
+				return makeJsonResponse({ tenants: [] });
 			}
 			if (url.endsWith('/EnsurePersonalTenant')) {
-				now += 5_000;
+				now += 4_000;
 				return makeJsonResponse({
 					tenant: makeTenantJson('t-personal', 'Personal'),
 					created: true
-				});
-			}
-			if (url.endsWith('/ListTenants')) {
-				return makeJsonResponse({
-					tenants: [makeTenantJson('t-personal', 'Personal')]
 				});
 			}
 			throw new Error(`Unexpected URL: ${url}`);
@@ -354,13 +355,173 @@ describe('API deadlines and request budgets', () => {
 			fetch: fetchMock
 		});
 
-		expect(context.activeTenant.id).toBe('t-personal');
-		expect(seen).toHaveLength(3);
+		expect(context.activeTenant?.id).toBe('t-personal');
+		expect(seen).toHaveLength(2);
 		expect(DEFAULT_API_REQUEST_BUDGET_MS).toBe(15_000);
 		// Call 1: min(10s per-call cap, 15s budget) = 10000
-		// Call 2: min(10s per-call cap, 15s - 4s = 11s remaining) = 10000
-		// Call 3: min(10s per-call cap, 15s - 9s = 6s remaining) = 6000
-		expect(seen.map((s) => Number(s.timeoutHeader))).toEqual([10_000, 10_000, 6_000]);
+		// Call 2: min(10s per-call cap, 15s - 6s = 9s remaining) = 9000
+		expect(seen.map((s) => Number(s.timeoutHeader))).toEqual([10_000, 9_000]);
+	});
+
+	it('returns empty tenant context when EnsurePersonalTenant fails with personal_tenant_disabled', async () => {
+		const encodedReason = Buffer.from(
+			toBinary(ErrorReasonSchema, create(ErrorReasonSchema, { reason: 'personal_tenant_disabled' }))
+		)
+			.toString('base64')
+			.replace(/=+$/, '');
+		const fetchMock = asFetch(async (input) => {
+			const url = String(input);
+			if (url.endsWith('/ListTenants')) {
+				return makeJsonResponse({ tenants: [] });
+			}
+			if (url.endsWith('/EnsurePersonalTenant')) {
+				return makeJsonResponse(
+					{
+						code: 'permission_denied',
+						message: 'automatic personal tenant creation is disabled',
+						details: [{ type: 'common.v1.ErrorReason', value: encodedReason }]
+					},
+					403
+				);
+			}
+			throw new Error(`Unexpected URL: ${url}`);
+		});
+
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const context = await resolveActiveTenantContext(caller, null, config, { fetch: fetchMock });
+		expect(context).toEqual({ activeTenant: null, tenants: [] });
+	});
+
+	it('uses prefetchedTenants without calling ListTenants again and selects preferred tenant', async () => {
+		const fetchMock = asFetch(async () => {
+			throw new Error('should not call fetch when prefetchedTenants are non-empty');
+		});
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const t1 = {
+			id: 't-1',
+			name: 'Personal',
+			slug: 'personal-1',
+			role: 'owner' as const,
+			isPersonal: true,
+			createdAt: '2026-01-01T00:00:00.000Z'
+		};
+		const t2 = {
+			id: 't-2',
+			name: 'Acme Corp',
+			slug: 'acme-corp',
+			role: 'admin' as const,
+			isPersonal: false,
+			createdAt: '2026-01-02T00:00:00.000Z'
+		};
+
+		const context = await resolveActiveTenantContext(caller, 't-2', config, {
+			prefetchedTenants: [t1, t2],
+			fetch: fetchMock
+		});
+		expect(context.activeTenant).toEqual(t2);
+		expect(context.tenants).toEqual([t1, t2]);
+	});
+
+	it('calls member management RPC wrappers cleanly', async () => {
+		const config = makeStandardConfig({
+			apiBaseUrl: 'http://localhost:8081',
+			apiAudience: ''
+		});
+		const fetchMock = asFetch(async (input, init) => {
+			const url = String(input);
+			const rawBody = init?.body ? await new Response(init.body).text() : '';
+			const body = rawBody ? JSON.parse(rawBody) : {};
+			if (url.endsWith('/ListMembers')) {
+				return makeJsonResponse({
+					members: [
+						{
+							userId: 'u-1',
+							email: 'owner@example.com',
+							displayName: 'Owner',
+							role: 'TENANT_ROLE_OWNER',
+							createdAt: '2026-01-01T00:00:00.000Z'
+						}
+					],
+					invitations: [
+						{
+							id: 'inv-1',
+							tenantId: body.tenantId,
+							email: 'new@example.com',
+							role: 'TENANT_ROLE_MEMBER',
+							invitedByUserId: 'u-1',
+							createdAt: '2026-01-02T00:00:00.000Z'
+						}
+					]
+				});
+			}
+			if (url.endsWith('/InviteMember')) {
+				expect(body).toEqual({
+					tenantId: 't-1',
+					email: 'new@example.com',
+					role: 'TENANT_ROLE_ADMIN'
+				});
+				return makeJsonResponse({
+					invitation: {
+						id: 'inv-2',
+						tenantId: 't-1',
+						email: 'new@example.com',
+						role: 'TENANT_ROLE_ADMIN',
+						invitedByUserId: 'u-1',
+						createdAt: '2026-01-02T00:00:00.000Z'
+					}
+				});
+			}
+			if (url.endsWith('/RevokeInvitation')) {
+				expect(body).toEqual({ tenantId: 't-1', invitationId: 'inv-2' });
+				return makeJsonResponse({});
+			}
+			if (url.endsWith('/UpdateMemberRole')) {
+				expect(body).toEqual({
+					tenantId: 't-1',
+					userId: 'u-2',
+					role: 'TENANT_ROLE_OWNER'
+				});
+				return makeJsonResponse({
+					member: {
+						userId: 'u-2',
+						email: 'b@example.com',
+						displayName: 'Bob',
+						role: 'TENANT_ROLE_OWNER',
+						createdAt: '2026-01-02T00:00:00.000Z'
+					}
+				});
+			}
+			if (url.endsWith('/RemoveMember')) {
+				expect(body).toEqual({ tenantId: 't-1', userId: 'u-2' });
+				return makeJsonResponse({});
+			}
+			throw new Error(`Unexpected URL: ${url}`);
+		});
+
+		const listed = await listApiMembers(caller, 't-1', config, { fetch: fetchMock });
+		expect(listed.members[0]?.role).toBe('owner');
+		expect(listed.invitations[0]?.role).toBe('member');
+
+		const invited = await inviteApiMember(caller, 't-1', 'new@example.com', 'admin', config, {
+			fetch: fetchMock
+		});
+		expect(invited.id).toBe('inv-2');
+		expect(invited.role).toBe('admin');
+
+		await revokeApiInvitation(caller, 't-1', 'inv-2', config, { fetch: fetchMock });
+
+		const updated = await updateApiMemberRole(caller, 't-1', 'u-2', 'owner', config, {
+			fetch: fetchMock
+		});
+		expect(updated.role).toBe('owner');
+
+		await removeApiMember(caller, 't-1', 'u-2', config, { fetch: fetchMock });
 	});
 
 	it('skips subsequent RPCs when the shared request budget is exhausted', async () => {
@@ -369,16 +530,9 @@ describe('API deadlines and request budgets', () => {
 		const fetchMock = asFetch(async (input) => {
 			const url = String(input);
 			calledUrls.push(url);
-			if (url.endsWith('/GetActiveTenant')) {
-				now += 8_000;
-				return makeJsonResponse({ code: 'not_found', message: 'missing' }, 404);
-			}
-			if (url.endsWith('/EnsurePersonalTenant')) {
-				now += 7_000;
-				return makeJsonResponse({
-					tenant: makeTenantJson('t-personal', 'Personal'),
-					created: true
-				});
+			if (url.endsWith('/ListTenants')) {
+				now += 15_000;
+				return makeJsonResponse({ tenants: [] });
 			}
 			throw new Error(`Unexpected call after budget exhaustion: ${url}`);
 		});
@@ -398,11 +552,11 @@ describe('API deadlines and request budgets', () => {
 			message: API_TIMEOUT_ERROR_MESSAGE
 		});
 
-		expect(calledUrls).toHaveLength(2);
-		expect(calledUrls.some((url) => url.endsWith('/ListTenants'))).toBe(false);
+		expect(calledUrls).toHaveLength(1);
+		expect(calledUrls[0]).toMatch(/\/ListTenants$/);
 	});
 
-	it('does not fall back to ensurePersonalTenant when getActiveTenant times out', async () => {
+	it('does not fall back to ensurePersonalTenant when listTenants times out', async () => {
 		const calledUrls: string[] = [];
 		const fetchMock = asFetch(async (input) => {
 			calledUrls.push(String(input));
@@ -422,7 +576,7 @@ describe('API deadlines and request budgets', () => {
 		});
 
 		expect(calledUrls).toHaveLength(1);
-		expect(calledUrls[0]).toMatch(/\/GetActiveTenant$/);
+		expect(calledUrls[0]).toMatch(/\/ListTenants$/);
 	});
 
 	it('maps Code.DeadlineExceeded to ApiUnavailableError across all Todo RPC wrappers', async () => {

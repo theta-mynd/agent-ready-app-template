@@ -40,6 +40,19 @@ describe('buildNav', () => {
 		]);
 	});
 
+	it('includes Members link in Settings only for Standard owners/admins', () => {
+		expect(buildNav('light', 'firestore', true).navMain[2]?.items?.map((i) => i.url)).toEqual([
+			'#auth'
+		]);
+		expect(buildNav('standard', 'dsql', false).navMain[2]?.items?.map((i) => i.url)).toEqual([
+			'#auth'
+		]);
+		expect(buildNav('standard', 'dsql', true).navMain[2]?.items?.map((i) => i.url)).toEqual([
+			'/settings/members',
+			'#auth'
+		]);
+	});
+
 	it('accepts plain-text titles for added screens', () => {
 		workspaceItems.push({ title: 'Orders', url: '/orders' });
 		try {

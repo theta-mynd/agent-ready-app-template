@@ -280,12 +280,18 @@ function lightBackendTs(cloud: CloudProvider): string {
 	return `import { getServerConfig, type ServerConfig } from './env.js';
 import { lightBackend } from './light/index.js';
 import type {
+	ActiveTenantResolution,
 	ApiCaller,
 	AuthSessionStore,
 	BackendAdapter,
 	BackendAuthMode,
 	BackendHealthResponse,
+	InvitedAccessCheckResult,
 	LightDatastoreStatus,
+	TenantInvitation,
+	TenantMember,
+	TenantMembersLoadResult,
+	TenantRoleName,
 	TenantSummary
 } from './types.js';
 
@@ -316,12 +322,108 @@ export function getLightDatastoreStatus(
 	return getBackendAdapter(config).getLightDatastoreStatus(config);
 }
 
-export function resolveOptionalActiveTenant(
+export function resolveTenantShellContext(
+	user: ApiCaller,
+	preferredTenantId?: string | null,
+	config: ServerConfig = getServerConfig(),
+	prefetchedTenants?: TenantSummary[]
+): Promise<ActiveTenantResolution> {
+	return getBackendAdapter(config).resolveTenantShellContext(
+		user,
+		preferredTenantId,
+		config,
+		prefetchedTenants
+	);
+}
+
+export function checkInvitedUserAccess(
+	user: ApiCaller,
+	config: ServerConfig = getServerConfig()
+): Promise<InvitedAccessCheckResult> {
+	return getBackendAdapter(config).checkInvitedUserAccess(user, config);
+}
+
+export function loadTenantMembers(
 	user: ApiCaller,
 	preferredTenantId?: string | null,
 	config: ServerConfig = getServerConfig()
-): Promise<TenantSummary | null> {
-	return getBackendAdapter(config).resolveOptionalActiveTenant(user, preferredTenantId, config);
+): Promise<TenantMembersLoadResult> {
+	return getBackendAdapter(config).loadTenantMembers(user, preferredTenantId, config);
+}
+
+export function inviteTenantMember(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	email: string,
+	role: TenantRoleName,
+	config: ServerConfig = getServerConfig()
+): Promise<TenantInvitation> {
+	return getBackendAdapter(config).inviteTenantMember(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		email,
+		role,
+		config
+	);
+}
+
+export function revokeTenantInvitation(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	invitationId: string,
+	config: ServerConfig = getServerConfig()
+): Promise<void> {
+	return getBackendAdapter(config).revokeTenantInvitation(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		invitationId,
+		config
+	);
+}
+
+export function updateTenantMemberRole(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	targetUserId: string,
+	role: TenantRoleName,
+	config: ServerConfig = getServerConfig()
+): Promise<TenantMember> {
+	return getBackendAdapter(config).updateTenantMemberRole(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		targetUserId,
+		role,
+		config
+	);
+}
+
+export function removeTenantMember(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	targetUserId: string,
+	config: ServerConfig = getServerConfig()
+): Promise<void> {
+	return getBackendAdapter(config).removeTenantMember(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		targetUserId,
+		config
+	);
+}
+
+export function findBackendErrorReason(
+	err: unknown,
+	config: ServerConfig = getServerConfig()
+): string | undefined {
+	return getBackendAdapter(config).findErrorReason(err);
 }
 
 export function formatBackendError(err: unknown, config: ServerConfig = getServerConfig()): string {
@@ -334,12 +436,18 @@ function standardBackendTs(cloud: CloudProvider): string {
 	return `import { getServerConfig, type ServerConfig } from './env.js';
 import { standardBackend } from './standard/index.js';
 import type {
+	ActiveTenantResolution,
 	ApiCaller,
 	AuthSessionStore,
 	BackendAdapter,
 	BackendAuthMode,
 	BackendHealthResponse,
+	InvitedAccessCheckResult,
 	LightDatastoreStatus,
+	TenantInvitation,
+	TenantMember,
+	TenantMembersLoadResult,
+	TenantRoleName,
 	TenantSummary
 } from './types.js';
 
@@ -374,12 +482,108 @@ export function getLightDatastoreStatus(
 	return getBackendAdapter(config).getLightDatastoreStatus(config);
 }
 
-export function resolveOptionalActiveTenant(
+export function resolveTenantShellContext(
+	user: ApiCaller,
+	preferredTenantId?: string | null,
+	config: ServerConfig = getServerConfig(),
+	prefetchedTenants?: TenantSummary[]
+): Promise<ActiveTenantResolution> {
+	return getBackendAdapter(config).resolveTenantShellContext(
+		user,
+		preferredTenantId,
+		config,
+		prefetchedTenants
+	);
+}
+
+export function checkInvitedUserAccess(
+	user: ApiCaller,
+	config: ServerConfig = getServerConfig()
+): Promise<InvitedAccessCheckResult> {
+	return getBackendAdapter(config).checkInvitedUserAccess(user, config);
+}
+
+export function loadTenantMembers(
 	user: ApiCaller,
 	preferredTenantId?: string | null,
 	config: ServerConfig = getServerConfig()
-): Promise<TenantSummary | null> {
-	return getBackendAdapter(config).resolveOptionalActiveTenant(user, preferredTenantId, config);
+): Promise<TenantMembersLoadResult> {
+	return getBackendAdapter(config).loadTenantMembers(user, preferredTenantId, config);
+}
+
+export function inviteTenantMember(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	email: string,
+	role: TenantRoleName,
+	config: ServerConfig = getServerConfig()
+): Promise<TenantInvitation> {
+	return getBackendAdapter(config).inviteTenantMember(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		email,
+		role,
+		config
+	);
+}
+
+export function revokeTenantInvitation(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	invitationId: string,
+	config: ServerConfig = getServerConfig()
+): Promise<void> {
+	return getBackendAdapter(config).revokeTenantInvitation(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		invitationId,
+		config
+	);
+}
+
+export function updateTenantMemberRole(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	targetUserId: string,
+	role: TenantRoleName,
+	config: ServerConfig = getServerConfig()
+): Promise<TenantMember> {
+	return getBackendAdapter(config).updateTenantMemberRole(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		targetUserId,
+		role,
+		config
+	);
+}
+
+export function removeTenantMember(
+	user: ApiCaller,
+	preferredTenantId: string | null | undefined,
+	shownTenantId: string,
+	targetUserId: string,
+	config: ServerConfig = getServerConfig()
+): Promise<void> {
+	return getBackendAdapter(config).removeTenantMember(
+		user,
+		preferredTenantId,
+		shownTenantId,
+		targetUserId,
+		config
+	);
+}
+
+export function findBackendErrorReason(
+	err: unknown,
+	config: ServerConfig = getServerConfig()
+): string | undefined {
+	return getBackendAdapter(config).findErrorReason(err);
 }
 
 export function formatBackendError(err: unknown, config: ServerConfig = getServerConfig()): string {
@@ -436,8 +640,42 @@ export const lightBackend: BackendAdapter = {
 		return getFirestoreStatus(config);
 	},
 
-	async resolveOptionalActiveTenant() {
-		return null;
+	async resolveTenantShellContext() {
+		return { activeTenant: null, tenants: [], resolved: false };
+	},
+
+	async checkInvitedUserAccess() {
+		return { allowed: false, tenants: [] };
+	},
+
+	async loadTenantMembers() {
+		return {
+			activeTenant: null,
+			members: [],
+			invitations: [],
+			forbidden: true,
+			connectionError: null
+		};
+	},
+
+	async inviteTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async revokeTenantInvitation() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async updateTenantMemberRole() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async removeTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	findErrorReason() {
+		return undefined;
 	},
 
 	async loadTodos(
@@ -487,6 +725,7 @@ export const lightBackend: BackendAdapter = {
 		user: ApiCaller,
 		title: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<TodoItem> {
 		return createFirestoreTodo(user.id, title, config);
@@ -497,6 +736,7 @@ export const lightBackend: BackendAdapter = {
 		id: string,
 		completed: boolean,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		await toggleFirestoreTodo(user.id, id, completed, config);
@@ -507,6 +747,7 @@ export const lightBackend: BackendAdapter = {
 		id: string,
 		title: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		await updateFirestoreTodoTitle(user.id, id, title, config);
@@ -516,6 +757,7 @@ export const lightBackend: BackendAdapter = {
 		user: ApiCaller,
 		id: string,
 		_preferredTenantId: string | null | undefined,
+		_shownTenantId: string,
 		config: ServerConfig
 	): Promise<void> {
 		await deleteFirestoreTodo(user.id, id, config);
@@ -590,8 +832,42 @@ export const lightBackend: BackendAdapter = {
 		return getDsqlStatus();
 	},
 
-	async resolveOptionalActiveTenant() {
-		return null;
+	async resolveTenantShellContext() {
+		return { activeTenant: null, tenants: [], resolved: false };
+	},
+
+	async checkInvitedUserAccess() {
+		return { allowed: false, tenants: [] };
+	},
+
+	async loadTenantMembers() {
+		return {
+			activeTenant: null,
+			members: [],
+			invitations: [],
+			forbidden: true,
+			connectionError: null
+		};
+	},
+
+	async inviteTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async revokeTenantInvitation() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async updateTenantMemberRole() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async removeTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	findErrorReason() {
+		return undefined;
 	},
 
 	async loadTodos(
@@ -714,8 +990,42 @@ export const lightBackend: BackendAdapter = {
 		return getCosmosStatus();
 	},
 
-	async resolveOptionalActiveTenant() {
-		return null;
+	async resolveTenantShellContext() {
+		return { activeTenant: null, tenants: [], resolved: false };
+	},
+
+	async checkInvitedUserAccess() {
+		return { allowed: false, tenants: [] };
+	},
+
+	async loadTenantMembers() {
+		return {
+			activeTenant: null,
+			members: [],
+			invitations: [],
+			forbidden: true,
+			connectionError: null
+		};
+	},
+
+	async inviteTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async revokeTenantInvitation() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async updateTenantMemberRole() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	async removeTenantMember() {
+		throw new Error('Member management is only available in Standard architecture mode.');
+	},
+
+	findErrorReason() {
+		return undefined;
 	},
 
 	async loadTodos(

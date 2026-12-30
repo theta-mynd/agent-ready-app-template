@@ -2,10 +2,23 @@ import { type Timestamp, timestampDate } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient, type Interceptor } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-web';
 import { ErrorReasonSchema } from '#lib/gen/common/v1/error_pb.js';
-import { type Tenant, TenantRole, TenantService } from '#lib/gen/tenant/v1/tenant_pb.js';
+import {
+	type TenantInvitation as ProtoTenantInvitation,
+	type TenantMember as ProtoTenantMember,
+	type Tenant,
+	TenantRole,
+	TenantService
+} from '#lib/gen/tenant/v1/tenant_pb.js';
 import { type Todo, TodoService } from '#lib/gen/todo/v1/todo_pb.js';
 import { getServerConfig, type ServerConfig } from '../env.js';
-import type { ActiveTenantContext, ApiCaller, TenantSummary } from '../types.js';
+import type {
+	ActiveTenantContext,
+	ApiCaller,
+	TenantInvitation,
+	TenantMember,
+	TenantRoleName,
+	TenantSummary
+} from '../types.js';
 import { getGcpIdToken } from './gcp-id-token.js';
 import { signInternalUserToken } from './internal-jwt.js';
 
@@ -37,6 +50,7 @@ export interface ApiCallOptions {
 	signal?: AbortSignal;
 	nowMs?: () => number;
 	fetch?: typeof fetch;
+	prefetchedTenants?: TenantSummary[];
 }
 
 export class ApiUnavailableError extends Error {
@@ -135,6 +149,17 @@ function formatTenantRole(role: TenantRole): TenantSummary['role'] {
 	}
 }
 
+function toProtoTenantRole(role: TenantRoleName): TenantRole {
+	switch (role) {
+		case 'owner':
+			return TenantRole.OWNER;
+		case 'admin':
+			return TenantRole.ADMIN;
+		case 'member':
+			return TenantRole.MEMBER;
+	}
+}
+
 function mapTenant(tenant: Tenant): TenantSummary {
 	return {
 		id: tenant.id,
@@ -143,6 +168,27 @@ function mapTenant(tenant: Tenant): TenantSummary {
 		role: formatTenantRole(tenant.role),
 		isPersonal: tenant.isPersonal,
 		createdAt: formatTimestamp(tenant.createdAt)
+	};
+}
+
+function mapTenantMember(member: ProtoTenantMember): TenantMember {
+	return {
+		userId: member.userId,
+		email: member.email,
+		displayName: member.displayName,
+		role: formatTenantRole(member.role),
+		createdAt: formatTimestamp(member.createdAt)
+	};
+}
+
+function mapTenantInvitation(invitation: ProtoTenantInvitation): TenantInvitation {
+	return {
+		id: invitation.id,
+		tenantId: invitation.tenantId,
+		email: invitation.email,
+		role: formatTenantRole(invitation.role),
+		invitedByUserId: invitation.invitedByUserId,
+		createdAt: formatTimestamp(invitation.createdAt)
 	};
 }
 
@@ -191,9 +237,13 @@ export function createApiAuthInterceptor(
 	};
 }
 
+/**
+ * `tenantId` must be the `id` of a tenant from `resolveActiveTenantContext`. With `null` the API picks a
+ * tenant by itself, so pass it only to calls that do not read or change the data of a tenant.
+ */
 export function createApiClients(
 	caller: ApiCaller,
-	tenantId?: string | null,
+	tenantId: string | null,
 	config: ServerConfig = getServerConfig(),
 	options: Pick<ApiCallOptions, 'timeoutMs' | 'fetch'> = {}
 ) {
@@ -288,49 +338,138 @@ export async function resolveActiveTenantContext(
 		options?.deadlineMs ?? createRequestDeadline(DEFAULT_API_REQUEST_BUDGET_MS, options?.nowMs);
 	const sharedOptions: ApiCallOptions = { ...options, deadlineMs };
 	const trimmedPreferred = preferredTenantId?.trim() || '';
-	let activeTenant: TenantSummary;
 
-	if (trimmedPreferred) {
-		try {
-			activeTenant = await getActiveTenant(caller, trimmedPreferred, config, sharedOptions);
-		} catch (err) {
-			if (
-				err instanceof ConnectError &&
-				(err.code === Code.NotFound ||
-					err.code === Code.PermissionDenied ||
-					err.code === Code.InvalidArgument)
-			) {
-				const ensured = await ensurePersonalTenant(
-					caller,
-					caller.name ?? undefined,
-					config,
-					sharedOptions
-				);
-				activeTenant = ensured.tenant;
-			} else {
-				throw err;
-			}
-		}
-	} else {
+	const tenants = options?.prefetchedTenants ?? (await listTenants(caller, config, sharedOptions));
+	if (tenants.length > 0) {
+		const activeTenant =
+			(trimmedPreferred ? tenants.find((t) => t.id === trimmedPreferred) : undefined) ?? tenants[0];
+		return { activeTenant, tenants };
+	}
+
+	try {
 		const ensured = await ensurePersonalTenant(
 			caller,
 			caller.name ?? undefined,
 			config,
 			sharedOptions
 		);
-		activeTenant = ensured.tenant;
+		return {
+			activeTenant: ensured.tenant,
+			tenants: [ensured.tenant]
+		};
+	} catch (err) {
+		if (err instanceof ConnectError && findApiErrorReason(err) === 'personal_tenant_disabled') {
+			return {
+				activeTenant: null,
+				tenants: []
+			};
+		}
+		throw err;
 	}
+}
 
-	const tenants = await listTenants(caller, config, sharedOptions);
-	const mergedTenants =
-		tenants.length > 0 && tenants.some((t) => t.id === activeTenant.id)
-			? tenants
-			: [activeTenant, ...tenants.filter((t) => t.id !== activeTenant.id)];
-
+export async function listApiMembers(
+	caller: ApiCaller,
+	tenantId: string,
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
+): Promise<{ members: TenantMember[]; invitations: TenantInvitation[] }> {
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		tenant.listMembers({ tenantId }, buildCallOptions(timeoutMs, options))
+	);
 	return {
-		activeTenant,
-		tenants: mergedTenants
+		members: response.members.map(mapTenantMember),
+		invitations: response.invitations.map(mapTenantInvitation)
 	};
+}
+
+export async function inviteApiMember(
+	caller: ApiCaller,
+	tenantId: string,
+	email: string,
+	role: TenantRoleName,
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
+): Promise<TenantInvitation> {
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		tenant.inviteMember(
+			{ tenantId, email, role: toProtoTenantRole(role) },
+			buildCallOptions(timeoutMs, options)
+		)
+	);
+	if (!response.invitation) {
+		throw new ApiUnavailableError('API did not return the created invitation.');
+	}
+	return mapTenantInvitation(response.invitation);
+}
+
+export async function revokeApiInvitation(
+	caller: ApiCaller,
+	tenantId: string,
+	invitationId: string,
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
+): Promise<void> {
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	await runApiCall(() =>
+		tenant.revokeInvitation({ tenantId, invitationId }, buildCallOptions(timeoutMs, options))
+	);
+}
+
+export async function updateApiMemberRole(
+	caller: ApiCaller,
+	tenantId: string,
+	userId: string,
+	role: TenantRoleName,
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
+): Promise<TenantMember> {
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	const response = await runApiCall(() =>
+		tenant.updateMemberRole(
+			{ tenantId, userId, role: toProtoTenantRole(role) },
+			buildCallOptions(timeoutMs, options)
+		)
+	);
+	if (!response.member) {
+		throw new ApiUnavailableError('API did not return the updated member.');
+	}
+	return mapTenantMember(response.member);
+}
+
+export async function removeApiMember(
+	caller: ApiCaller,
+	tenantId: string,
+	userId: string,
+	config: ServerConfig = getServerConfig(),
+	options?: ApiCallOptions
+): Promise<void> {
+	const timeoutMs = resolveRemainingTimeoutMs(options);
+	const { tenant } = createApiClients(caller, tenantId, config, {
+		timeoutMs,
+		fetch: options?.fetch
+	});
+	await runApiCall(() =>
+		tenant.removeMember({ tenantId, userId }, buildCallOptions(timeoutMs, options))
+	);
 }
 
 export async function listApiTodos(

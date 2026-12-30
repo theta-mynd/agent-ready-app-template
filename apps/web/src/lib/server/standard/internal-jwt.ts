@@ -9,6 +9,7 @@ export interface InternalUserTokenClaims {
 	aud: typeof INTERNAL_JWT_AUDIENCE;
 	sub: string;
 	email: string;
+	email_verified?: boolean;
 	name?: string;
 	tid?: string;
 	iat: number;
@@ -20,6 +21,7 @@ export interface SignInternalUserTokenInput {
 		id: string;
 		email: string;
 		name?: string | null;
+		emailVerified?: boolean | null;
 	};
 	tenantId?: string | null;
 	secret: string;
@@ -72,6 +74,7 @@ export function signInternalUserToken(input: SignInternalUserTokenInput): string
 		aud: INTERNAL_JWT_AUDIENCE,
 		sub,
 		email,
+		email_verified: input.user.emailVerified === true,
 		iat,
 		exp
 	};
@@ -156,6 +159,9 @@ export function verifyInternalUserToken(
 	if (record.name !== undefined && typeof record.name !== 'string') {
 		throw new Error('Invalid internal JWT name claim.');
 	}
+	if (record.email_verified !== undefined && typeof record.email_verified !== 'boolean') {
+		throw new Error('Invalid internal JWT email_verified claim.');
+	}
 	if (record.tid !== undefined && typeof record.tid !== 'string') {
 		throw new Error('Invalid internal JWT tid claim.');
 	}
@@ -177,6 +183,9 @@ export function verifyInternalUserToken(
 		iat: record.iat,
 		exp: record.exp
 	};
+	if (record.email_verified !== undefined) {
+		verified.email_verified = record.email_verified;
+	}
 	if (record.name !== undefined) {
 		verified.name = record.name;
 	}

@@ -11,7 +11,14 @@ const { getServerConfigMock, adapterMock, getBackendAdapterMock, formatBackendEr
 			createAuthSessionStore: vi.fn(),
 			getHealth: vi.fn(),
 			getLightDatastoreStatus: vi.fn(),
-			resolveOptionalActiveTenant: vi.fn(),
+			resolveTenantShellContext: vi.fn(),
+			checkInvitedUserAccess: vi.fn(),
+			loadTenantMembers: vi.fn(),
+			inviteTenantMember: vi.fn(),
+			revokeTenantInvitation: vi.fn(),
+			updateTenantMemberRole: vi.fn(),
+			removeTenantMember: vi.fn(),
+			findErrorReason: vi.fn(),
 			loadTodos: vi.fn(),
 			createTodo: vi.fn(),
 			toggleTodo: vi.fn(),
@@ -36,6 +43,7 @@ vi.mock('#lib/server/env.js', () => ({
 
 vi.mock('#lib/server/backend.js', () => ({
 	getBackendAdapter: getBackendAdapterMock,
+	findBackendErrorReason: (err: unknown) => adapterMock.findErrorReason(err),
 	formatBackendError: formatBackendErrorMock
 }));
 
@@ -124,7 +132,8 @@ describe('todos +page.server.ts', () => {
 
 		const res = await load({
 			locals: { user: { id: 'user-1', email: 'user@example.com' } },
-			cookies: { get: () => 'tenant-1' }
+			cookies: { get: () => 'tenant-1' },
+			parent: async () => ({})
 		} as unknown as Parameters<typeof load>[0]);
 
 		expect(res).toEqual(expected);
@@ -159,13 +168,16 @@ describe('todos +page.server.ts', () => {
 			updatedAt: 'now'
 		});
 		const ok = await actions.create(
-			makeActionEvent({ title: '  Buy milk  ' }) as unknown as Parameters<typeof actions.create>[0]
+			makeActionEvent({ title: '  Buy milk  ', tenantId: 'tenant-shown' }) as unknown as Parameters<
+				typeof actions.create
+			>[0]
 		);
 		expect(ok).toEqual({ action: 'create', ok: true });
 		expect(adapterMock.createTodo).toHaveBeenCalledWith(
 			expect.objectContaining({ id: 'user-1' }),
 			'Buy milk',
 			null,
+			'tenant-shown',
 			expect.any(Object)
 		);
 
@@ -179,9 +191,11 @@ describe('todos +page.server.ts', () => {
 	it('handles toggle, update, delete, and path-traversal ID validation', async () => {
 		vi.mocked(adapterMock.toggleTodo).mockResolvedValueOnce(undefined);
 		const toggleOk = await actions.toggle(
-			makeActionEvent({ id: 't1', completed: 'true' }) as unknown as Parameters<
-				typeof actions.toggle
-			>[0]
+			makeActionEvent({
+				id: 't1',
+				completed: 'true',
+				tenantId: 'tenant-shown'
+			}) as unknown as Parameters<typeof actions.toggle>[0]
 		);
 		expect(toggleOk).toEqual({ action: 'toggle', ok: true });
 		expect(adapterMock.toggleTodo).toHaveBeenCalledWith(
@@ -189,6 +203,7 @@ describe('todos +page.server.ts', () => {
 			't1',
 			true,
 			null,
+			'tenant-shown',
 			expect.any(Object)
 		);
 
@@ -206,11 +221,21 @@ describe('todos +page.server.ts', () => {
 
 		vi.mocked(adapterMock.updateTodoTitle).mockResolvedValueOnce(undefined);
 		const updateOk = await actions.update(
-			makeActionEvent({ id: 't1', title: 'Updated' }) as unknown as Parameters<
-				typeof actions.update
-			>[0]
+			makeActionEvent({
+				id: 't1',
+				title: 'Updated',
+				tenantId: 'tenant-shown'
+			}) as unknown as Parameters<typeof actions.update>[0]
 		);
 		expect(updateOk).toEqual({ action: 'update', ok: true });
+		expect(adapterMock.updateTodoTitle).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'user-1' }),
+			't1',
+			'Updated',
+			null,
+			'tenant-shown',
+			expect.any(Object)
+		);
 
 		const badDelete = await actions.delete(
 			makeActionEvent({ id: 'a/b' }) as unknown as Parameters<typeof actions.delete>[0]
@@ -219,9 +244,42 @@ describe('todos +page.server.ts', () => {
 
 		vi.mocked(adapterMock.deleteTodo).mockResolvedValueOnce(undefined);
 		const deleteOk = await actions.delete(
-			makeActionEvent({ id: 't1' }) as unknown as Parameters<typeof actions.delete>[0]
+			makeActionEvent({ id: 't1', tenantId: 'tenant-shown' }) as unknown as Parameters<
+				typeof actions.delete
+			>[0]
 		);
 		expect(deleteOk).toEqual({ action: 'delete', ok: true });
+		expect(adapterMock.deleteTodo).toHaveBeenCalledWith(
+			expect.objectContaining({ id: 'user-1' }),
+			't1',
+			null,
+			'tenant-shown',
+			expect.any(Object)
+		);
+	});
+
+	it('tells a changed workspace and a missing task apart from a backend failure', async () => {
+		const cases: Array<[string | undefined, number]> = [
+			['active_tenant_changed', 409],
+			['not_found', 404],
+			[undefined, 503]
+		];
+		for (const [reason, status] of cases) {
+			vi.mocked(adapterMock.createTodo).mockRejectedValueOnce(new Error('refused'));
+			vi.mocked(adapterMock.toggleTodo).mockRejectedValueOnce(new Error('refused'));
+			vi.mocked(adapterMock.updateTodoTitle).mockRejectedValueOnce(new Error('refused'));
+			vi.mocked(adapterMock.deleteTodo).mockRejectedValueOnce(new Error('refused'));
+			vi.mocked(adapterMock.findErrorReason).mockReturnValue(reason);
+			const event = () =>
+				makeActionEvent({ id: 't1', title: 'Task', completed: 'true' }) as unknown as Parameters<
+					typeof actions.create
+				>[0];
+			for (const action of ['create', 'toggle', 'update', 'delete'] as const) {
+				const result = await actions[action](event() as never);
+				expect(isActionFailure(result) && result.status, `${action} ${reason}`).toBe(status);
+			}
+		}
+		vi.mocked(adapterMock.findErrorReason).mockReset();
 	});
 
 	it('gates switchTenant to Standard mode and persists active_tenant_id cookie', async () => {

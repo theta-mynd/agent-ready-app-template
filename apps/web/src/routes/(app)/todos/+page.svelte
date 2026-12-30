@@ -21,7 +21,6 @@ let { data, form }: PageProps = $props();
 
 let newTitle = $state('');
 let creating = $state(false);
-let switchingTenantId = $state<string | null>(null);
 let editingId = $state<string | null>(null);
 let editingTitle = $state('');
 let pendingActions = $state<Record<string, 'toggle' | 'update' | 'delete'>>({});
@@ -59,6 +58,7 @@ function cancelEditing() {
 	editingTitle = '';
 }
 
+// These handlers refresh the page after a refused change, too: most refusals mean that it is outdated.
 const handleCreate: SubmitFunction = ({ cancel }) => {
 	if (creating) {
 		cancel();
@@ -67,7 +67,7 @@ const handleCreate: SubmitFunction = ({ cancel }) => {
 	creating = true;
 	return async ({ result, update }) => {
 		try {
-			await update();
+			await update({ refreshAll: true });
 			if (result.type === 'success') {
 				newTitle = '';
 			}
@@ -76,23 +76,6 @@ const handleCreate: SubmitFunction = ({ cancel }) => {
 		}
 	};
 };
-
-function handleSwitchTenant(tenantId: string): SubmitFunction {
-	return ({ cancel }) => {
-		if (switchingTenantId) {
-			cancel();
-			return;
-		}
-		switchingTenantId = tenantId;
-		return async ({ update }) => {
-			try {
-				await update();
-			} finally {
-				switchingTenantId = null;
-			}
-		};
-	};
-}
 
 function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): SubmitFunction {
 	return ({ cancel }) => {
@@ -103,7 +86,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 		pendingActions[id] = kind;
 		return async ({ result, update }) => {
 			try {
-				await update();
+				await update({ refreshAll: true });
 				if (kind === 'update' && result.type === 'success') {
 					cancelEditing();
 				}
@@ -118,6 +101,12 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 <svelte:head>
 	<title>{m.todos_page_title({ appName: m.app_name() })}</title>
 </svelte:head>
+
+{#snippet shownTenantField()}
+	{#if data.activeTenant}
+		<input type="hidden" name="tenantId" value={data.activeTenant.id}>
+	{/if}
+{/snippet}
 
 {#snippet stableSubmitLabel(
 	pending: boolean,
@@ -197,41 +186,6 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 			</div>
 		</Card.Header>
 		<Card.Content class="flex flex-col gap-4">
-			{#if isStandard && data.tenants.length > 1}
-				<div
-					class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-3"
-				>
-					<span class="text-xs font-medium text-muted-foreground"
-						>{m.todos_workspace_tenant()}</span
-					>
-					<div class="flex flex-wrap items-center gap-1.5">
-						{#each data.tenants as tenant (tenant.id)}
-							{@const isActive = data.activeTenant?.id === tenant.id}
-							<form
-								method="POST"
-								action="?/switchTenant"
-								use:enhance={handleSwitchTenant(tenant.id)}
-							>
-								<input type="hidden" name="tenantId" value={tenant.id}>
-								<Button
-									type="submit"
-									size="sm"
-									variant={isActive ? 'secondary' : 'outline'}
-									disabled={isActive || switchingTenantId !== null}
-								>
-									{#if switchingTenantId === tenant.id}
-										<Spinner data-icon="inline-start" />
-									{:else}
-										<Building2Icon data-icon="inline-start" />
-									{/if}
-									{tenant.name}
-								</Button>
-							</form>
-						{/each}
-					</div>
-				</div>
-			{/if}
-
 			{#if isBackendUnconfigured}
 				<Alert.Root>
 					<CircleAlertIcon />
@@ -270,6 +224,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 			{/if}
 
 			<form method="POST" action="?/create" class="flex gap-2" use:enhance={handleCreate}>
+				{@render shownTenantField()}
 				<Input
 					name="title"
 					placeholder={isStandard
@@ -334,6 +289,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 									class="flex flex-1 items-center gap-2"
 									use:enhance={handleRowAction(todo.id, 'update')}
 								>
+									{@render shownTenantField()}
 									<input type="hidden" name="id" value={todo.id}>
 									<Input
 										name="title"
@@ -370,6 +326,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 										action="?/toggle"
 										use:enhance={handleRowAction(todo.id, 'toggle')}
 									>
+										{@render shownTenantField()}
 										<input type="hidden" name="id" value={todo.id}>
 										<input type="hidden" name="completed" value={String(!todo.completed)}>
 										<Button
@@ -420,6 +377,7 @@ function handleRowAction(id: string, kind: 'toggle' | 'update' | 'delete'): Subm
 										action="?/delete"
 										use:enhance={handleRowAction(todo.id, 'delete')}
 									>
+										{@render shownTenantField()}
 										<input type="hidden" name="id" value={todo.id}>
 										<Button
 											type="submit"
