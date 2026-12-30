@@ -30,6 +30,7 @@ export class EdgeStack extends Stack {
       prefix: config.prefix,
       scope: 'CLOUDFRONT',
       rateLimitPer5Min: config.waf.rateLimitPer5Min,
+      maxBodyBytes: config.waf.maxBodyBytes,
       allowedCountries: config.waf.allowedCountries,
       logRetention: config.logRetention,
       removalPolicy: config.removalPolicy,

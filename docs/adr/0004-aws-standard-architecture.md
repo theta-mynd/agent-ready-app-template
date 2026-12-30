@@ -27,7 +27,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "claude-code/claude-opus-5-6"
-  at: "2026-12-24T14:20:00+09:00"
+  at: "2026-12-30T09:02:00+09:00"
 verified:
   - by: "human:theta"
     at: "2026-11-29T20:41:00+09:00"
@@ -60,6 +60,10 @@ sources:
   - id: aws-waf-pricing
     resource: https://aws.amazon.com/waf/pricing/
     title: "AWS WAF Pricing"
+    author: "team:aws-docs"
+  - id: aws-waf-body-inspection
+    resource: https://docs.aws.amazon.com/waf/latest/developerguide/web-acl-setting-body-inspection-limit.html
+    title: "Considerations for Managing Body Inspection in AWS WAF"
     author: "team:aws-docs"
   - id: better-auth-postgres
     resource: https://www.better-auth.com/docs/adapters/postgresql
@@ -122,7 +126,7 @@ sources:
 
 | Layer | Technology / Service | Rationale |
 | :--- | :--- | :--- |
-| **Edge, WAF & Headers** | **Amazon CloudFront** + **AWS WAF (`us-east-1`)** + **CloudFront Functions (`cloudfront-js-2.0`)** + managed `SecurityHeadersPolicy` | WAF evaluates real viewer IPs at the edge with `cookie` and `authorization` header redaction (`DataProtectionConfig` + `RedactedFields`). CloudFront Functions inject `x-client-ip`, `x-viewer-host`, and `x-viewer-proto` (overwriting viewer headers) for SvelteKit CSRF checks and rate limiting. Supports Pay-as-you-go or CloudFront Flat-Rate Pricing Plans (`Free` / `Pro`).[^cloudfront-flat-rate] |
+| **Edge, WAF & Headers** | **Amazon CloudFront** + **AWS WAF (`us-east-1`)** + **CloudFront Functions (`cloudfront-js-2.0`)** + managed `SecurityHeadersPolicy` | WAF evaluates real viewer IPs at the edge with `cookie` and `authorization` header redaction (`DataProtectionConfig` + `RedactedFields`). `AWSManagedRulesCommonRuleSet`'s `SizeRestrictions_BODY` (8 KB) is overridden to `Count` and replaced by a configurable `MaxRequestBodySize` rule (`waf.maxBodyBytes`, default **16 KB** = CloudFront WAF's free inspection ceiling; up to 64 KB via `AssociationConfig` at extra cost with pay-as-you-go pricing, since Flat-Rate `Free` / `Pro` cap body inspection at 16 KB, or `none` to enforce higher limits in the app).[^aws-waf-body-inspection][^cloudfront-flat-rate] Upload larger files directly to object storage (e.g., S3 presigned URLs). CloudFront Functions inject `x-client-ip`, `x-viewer-host`, and `x-viewer-proto` (overwriting viewer headers) for SvelteKit CSRF checks and rate limiting. Supports Pay-as-you-go or CloudFront Flat-Rate Pricing Plans (`Free` / `Pro`).[^cloudfront-flat-rate] |
 | **Private Ingress** | **CloudFront VPC Origin** -> **Internal ALB** (`PRIVATE_WITH_EGRESS` subnet, zero Public IP) | CloudFront VPC Origins support ALB, NLB, and EC2 (not ECS tasks directly), so an internal ALB bridges CloudFront to `apps/web`.[^cloudfront-vpc-origins] ALB SG accepts only the regional CloudFront managed prefix list (`pl-58a04531` in `ap-northeast-1`), tightened post-deploy to `CloudFront-VPCOrigins-Service-SG`. Uses `origin.<domain>` ACM HTTPS (TLS 1.3) in `prod` and VPC-internal HTTP in domainless `dev`. |
 | **Networking (`NetworkStack`)** | **3-tier VPC** across 2 AZs (`public`: NAT Gateway only + IGW; `app`: `PRIVATE_WITH_EGRESS`; `db`: `PRIVATE_ISOLATED`) + **S3 Gateway Endpoint (`$0`)** + VPC Flow Logs | IGW is required by CloudFront VPC Origins (not used for public ingress). NAT Gateway provides outbound access to Cognito/Google OAuth, ECR, Secrets Manager, and CloudWatch Logs while avoiding costly multi-AZ Interface VPC Endpoints; the free S3 Gateway Endpoint keeps ECR image layer downloads off NAT. **Tokyo AZ note:** exclude AZ ID `apne1-az3` (unsupported by CloudFront VPC Origins). |
 | **Compute (`apps/web`, `apps/api`)** | **ECS Fargate (ARM64 / Graviton)** with `readonlyRootFilesystem: true`, `ContainerInsights.ENHANCED`, and deployment circuit breaker with rollback | Runs the exact `apps/web` (`adapter-bun`, port `3000`) and `apps/api` (Rust distroless, port `8080`) container images with strong Graviton price-performance and zero host OS patching.[^ecs-pricing] |
@@ -277,6 +281,7 @@ End-to-end deployment, interactive browser verification, and clean reverse-order
 [^aurora-serverless-v2-zero]: Scaling to 0 Capacity (Auto-Pause) with Amazon Aurora Serverless v2
 [^aurora-pricing]: Amazon Aurora Pricing
 [^aws-waf-pricing]: AWS WAF Pricing
+[^aws-waf-body-inspection]: Considerations for Managing Body Inspection in AWS WAF
 [^better-auth-postgres]: Better Auth PostgreSQL Database Adapter
 [^connect-rpc]: Connect RPC Protocol & Documentation
 [^postgres-rls]: PostgreSQL Row Security Policies (RLS)

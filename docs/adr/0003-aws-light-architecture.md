@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini-4"
-  at: "2026-12-01T16:25:00+09:00"
+  at: "2026-12-30T09:10:00+09:00"
 verified:
   - by: "human:theta"
     at: "2026-11-29T20:41:00+09:00"
@@ -53,6 +53,10 @@ sources:
   - id: aws-waf-pricing
     resource: https://aws.amazon.com/waf/pricing/
     title: "AWS WAF Pricing"
+    author: "team:aws-docs"
+  - id: aws-waf-body-inspection
+    resource: https://docs.aws.amazon.com/waf/latest/developerguide/web-acl-setting-body-inspection-limit.html
+    title: "Considerations for Managing Body Inspection in AWS WAF"
     author: "team:aws-docs"
   - id: aurora-dsql-pricing
     resource: https://aws.amazon.com/rds/aurora/dsql/pricing/
@@ -100,7 +104,7 @@ sources:
 | :--- | :--- | :--- |
 | **Edge / CDN** | **Amazon CloudFront** + **CloudFront Functions (`cloudfront-js-2.0`, `viewer-request`)** + managed `SecurityHeadersPolicy` | Always Free tier covers 1 TB transfer, 10M requests, and 2M CloudFront Functions invocations/month (`$0`).[^cloudfront-pricing] CloudFront Functions inject single-value `x-client-ip`, `x-viewer-host`, and `x-viewer-proto` (overwriting viewer-supplied values) for SvelteKit CSRF checks and rate-limit IP extraction — **no Lambda@Edge required**. |
 | **Origin Locking (OAC)** | **CloudFront OAC** (`originType: lambda`, `signingBehavior: always-amz-auth`, SigV4) + Web Function Resource-Based Policy | Lambda Web Functions natively accept `UNSIGNED-PAYLOAD` on `POST`/`PUT`/`PATCH` under `always-amz-auth` while preserving the viewer `Authorization` header (unlike legacy Lambda Function URL OAC, which required `x-amz-content-sha256` payload hashing).[^lambda-web-functions-oac] The resource policy allows only `cloudfront.amazonaws.com` scoped to `aws:SourceArn` and explicitly denies all other callers. |
-| **WAF / CloudFront Pricing Mode** | Configurable `wafMode`: **`none` (default, Pay-as-you-go `$0`)** \| `flat-rate-free` (`$0/mo` with WAF) \| `pay-as-you-go` (WAF in `us-east-1`) | Pay-as-you-go AWS WAF adds a fixed monthly charge (`$5/Web ACL + $1/rule`, changing Feb 1, 2027 to `~$7.30/mo` per protected resource), which consumes most of the `<$10/mo` budget.[^aws-waf-pricing] Defaulting to `none` keeps Light reliably `<$10/mo` even on new AWS Free Tier accounts; enabling `flat-rate-free` attaches `AWS::PricingPlanManager::Subscription` (`PlanTier: FREE`, `$0/mo`, up to 5 WAF rules, no overages).[^cloudfront-flat-rate] |
+| **WAF / CloudFront Pricing Mode** | Configurable `wafMode`: **`none` (default, Pay-as-you-go `$0`)** \| `flat-rate-free` (`$0/mo` with WAF) \| `pay-as-you-go` (WAF in `us-east-1`) | Pay-as-you-go AWS WAF adds a fixed monthly charge (`$5/Web ACL + $1/rule`, changing Feb 1, 2027 to `~$7.30/mo` per protected resource), which consumes most of the `<$10/mo` budget.[^aws-waf-pricing] Defaulting to `none` keeps Light reliably `<$10/mo` even on new AWS Free Tier accounts; enabling `flat-rate-free` attaches `AWS::PricingPlanManager::Subscription` (`PlanTier: FREE`, `$0/mo`, up to 5 WAF rules, no overages).[^cloudfront-flat-rate] Under `pay-as-you-go`, `AWSManagedRulesCommonRuleSet`'s `SizeRestrictions_BODY` (8 KB) is overridden to `Count` and replaced by a configurable `MaxRequestBodySize` rule (`waf.maxBodyBytes`, default **16 KB** = CloudFront WAF's free inspection ceiling; up to 64 KB via `AssociationConfig` at extra cost, or `none` to enforce higher limits in the app).[^aws-waf-body-inspection] Under `flat-rate-free`, which has no managed body-inspecting rules, `waf.maxBodyBytes` defaults to **`none`** (opt-in up to 16 KB). Larger files should be uploaded directly to object storage (e.g., S3 presigned URLs). |
 | **Compute (`apps/web`)** | **AWS Lambda Web Functions** (`AWS::Lambda::WebFunction`, `ap-northeast-1`, `nodejs26.x` ARM64, `endpointType: HomeRegion`, `authType: IamAuth`) | Native HTTP server runtime that handles up to 64 concurrent requests per execution environment, scales to zero when idle, and bills per request + active CPU time (I/O waits incur zero CPU charges) + memory.[^lambda-web-functions-overview][^lambda-pricing] Deployed as an `@sveltejs/adapter-node` zip bundle in a versioned S3 code bucket with fast startup (`AWS_LAMBDA_HTTP_ENDPOINT`) and 1s `SIGTERM` shutdown.[^lambda-web-functions-best-practices] |
 | **Web App / BFF & UI** | **Svelte 5 + SvelteKit 3** (`@sveltejs/adapter-node` bundle for Lambda Web Functions) + **shadcn-svelte** (`sidebar-07` / `login-03`) + `mode-watcher` | Preserves the exact SvelteKit `load()` / form `actions` BFF architecture and UI baseline from [ADR-0001](./0001-light-architecture.md). |
 | **Authentication** | **Better Auth (Stateless JWE Cookie mode)** + **Amazon Cognito Managed Login v2** (Essentials, MFA required: TOTP + Passkey) + optional **Google OAuth 2.0** | Maintains exact Light session parity with [ADR-0001](./0001-light-architecture.md) (encrypted HttpOnly stateless cookies -> **0 DB reads** per session check). Cognito Essentials includes 10,000 MAU free with self-signup disabled (admin-created users). `/login` toggles Cognito and/or Google OAuth buttons dynamically from environment variables. |
@@ -225,6 +229,7 @@ End-to-end deployment, interactive browser verification, and clean stack teardow
 [^cloudfront-pricing]: Amazon CloudFront Pricing, Always Free Tier, and Flat-Rate Pricing Plans
 [^cloudfront-flat-rate]: Amazon CloudFront Flat-Rate Pricing Plans
 [^aws-waf-pricing]: AWS WAF Pricing
+[^aws-waf-body-inspection]: Considerations for Managing Body Inspection in AWS WAF
 [^aurora-dsql-pricing]: Amazon Aurora DSQL Pricing & Always Free Tier
 [^aurora-dsql-compat]: Amazon Aurora DSQL PostgreSQL Compatibility & Migration Guide
 [^roadmap-aws-issue]: Roadmap: Add AWS architecture support (Light & Standard with AWS CDK)

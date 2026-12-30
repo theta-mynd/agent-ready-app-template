@@ -272,6 +272,7 @@ describe('wafMode variants (flat-rate-free vs pay-as-you-go)', () => {
       expect(rule.Statement).not.toHaveProperty('ManagedRuleGroupStatement');
       expect(rule.Statement).not.toHaveProperty('RuleGroupReferenceStatement');
     }
+    expect(webAcl.Properties.AssociationConfig).toBeUndefined();
 
     // Dual-layer redaction of cookie and authorization
     expect(webAcl.Properties.DataProtectionConfig).toEqual({
@@ -292,18 +293,81 @@ describe('wafMode variants (flat-rate-free vs pay-as-you-go)', () => {
     expect(sub.Properties.ResourceArns).toHaveLength(2);
   });
 
-  it('pay-as-you-go includes AWS Managed Rule Groups and omits PricingPlanManager Subscription', () => {
+  it('pay-as-you-go includes AWS Managed Rule Groups, overrides SizeRestrictions_BODY to Count, enforces MaxRequestBodySize, and omits PricingPlanManager Subscription', () => {
     const { stacks } = synth({ wafMode: 'pay-as-you-go' });
     const edge = stacks.AgentReadyLightDevEdge;
     const web = stacks.AgentReadyLightDevWeb;
 
     const [[, webAcl]] = resources(edge, 'AWS::WAFv2::WebACL');
-    const names = (webAcl.Properties.Rules as { Name: string }[]).map((r) => r.Name);
+    const rules = webAcl.Properties.Rules as {
+      Name: string;
+      Action?: Record<string, unknown>;
+      Statement: {
+        ManagedRuleGroupStatement?: {
+          Name: string;
+          RuleActionOverrides?: { Name: string; ActionToUse: Record<string, unknown> }[];
+        };
+        SizeConstraintStatement?: Record<string, unknown>;
+      };
+    }[];
+    const names = rules.map((r) => r.Name);
     expect(names).toContain('AWSManagedRulesAmazonIpReputationList');
     expect(names).toContain('AWSManagedRulesCommonRuleSet');
     expect(names).toContain('AWSManagedRulesKnownBadInputsRuleSet');
     expect(names).toContain('RateLimitPerIp');
+    expect(names).toContain('MaxRequestBodySize');
+
+    const commonRule = rules.find((r) => r.Name === 'AWSManagedRulesCommonRuleSet');
+    expect(commonRule?.Statement.ManagedRuleGroupStatement?.RuleActionOverrides).toEqual([
+      { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
+    ]);
+
+    const sizeRule = rules.find((r) => r.Name === 'MaxRequestBodySize');
+    expect(sizeRule?.Action).toEqual({ Block: {} });
+    expect(sizeRule?.Statement.SizeConstraintStatement).toEqual({
+      FieldToMatch: { Body: { OversizeHandling: 'MATCH' } },
+      ComparisonOperator: 'GT',
+      Size: 16_384,
+      TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+    });
+    expect(webAcl.Properties.AssociationConfig).toBeUndefined();
     web.resourceCountIs('AWS::PricingPlanManager::Subscription', 0);
+  });
+
+  it('supports wafMaxBodyBytes overrides, allows opt-in up to 16 KB on flat-rate-free, rejects > 16 KB on flat-rate-free, and allows none', () => {
+    expect(() => synth({ wafMode: 'flat-rate-free', wafMaxBodyBytes: '16385' })).toThrow(/16384/);
+    expect(() => synth({ wafMode: 'flat-rate-free', wafMaxBodyBytes: '32768' })).toThrow(/16384/);
+    expect(() => synth({ wafMode: 'pay-as-you-go', wafMaxBodyBytes: '65537' })).toThrow(/65536/);
+    expect(() => synth({ wafMode: 'pay-as-you-go', wafMaxBodyBytes: 'abc' })).toThrow(/wafMaxBodyBytes/);
+
+    const { stacks: flatRateOptIn } = synth({ wafMode: 'flat-rate-free', wafMaxBodyBytes: '16384' });
+    const [[, flatRateOptInAcl]] = resources(flatRateOptIn.AgentReadyLightDevEdge, 'AWS::WAFv2::WebACL');
+    const flatRateOptInRules = flatRateOptInAcl.Properties.Rules as {
+      Name: string;
+      Statement: Record<string, unknown>;
+    }[];
+    expect(flatRateOptInRules.length).toBeLessThanOrEqual(5);
+    expect(flatRateOptInRules.find((r) => r.Name === 'MaxRequestBodySize')?.Statement).toEqual({
+      SizeConstraintStatement: {
+        FieldToMatch: { Body: { OversizeHandling: 'MATCH' } },
+        ComparisonOperator: 'GT',
+        Size: 16_384,
+        TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+      },
+    });
+    expect(flatRateOptInAcl.Properties.AssociationConfig).toBeUndefined();
+
+    const { stacks: expanded } = synth({ wafMode: 'pay-as-you-go', wafMaxBodyBytes: '32768' });
+    const [[, expandedAcl]] = resources(expanded.AgentReadyLightDevEdge, 'AWS::WAFv2::WebACL');
+    expect(expandedAcl.Properties.AssociationConfig).toEqual({
+      RequestBody: { CLOUDFRONT: { DefaultSizeInspectionLimit: 'KB_32' } },
+    });
+
+    const { stacks: disabled } = synth({ wafMode: 'pay-as-you-go', wafMaxBodyBytes: 'none' });
+    const [[, disabledAcl]] = resources(disabled.AgentReadyLightDevEdge, 'AWS::WAFv2::WebACL');
+    const disabledNames = (disabledAcl.Properties.Rules as { Name: string }[]).map((r) => r.Name);
+    expect(disabledNames).not.toContain('MaxRequestBodySize');
+    expect(disabledAcl.Properties.AssociationConfig).toBeUndefined();
   });
 });
 

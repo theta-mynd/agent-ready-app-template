@@ -11,7 +11,7 @@ CloudFront + AWS WAF (`us-east-1`) + VPC Origin -> Internal ALB -> ECS Fargate A
 | :--- | :--- | :--- |
 | `<Prefix>Network` | `ap-northeast-1` | 3-tier VPC across 2 AZs (`public` / `app` `PRIVATE_WITH_EGRESS` / `db` `PRIVATE_ISOLATED`), IGW (required by VPC Origin), NAT Gateway(s), free S3 Gateway Endpoint, CloudWatch VPC Flow Logs |
 | `<Prefix>Data` | `ap-northeast-1` | Aurora PostgreSQL 18 Serverless v2 (`rds.force_ssl = 1`, encrypted, IAM auth), 4 Secrets Manager role secrets (`db/master`, `db/migrator`, `db/auth_user`, `db/app_user`), immutable ECR repositories (`app`, `api`, scan-on-push, keep 30 images) |
-| `<Prefix>Edge` | `us-east-1` | CloudFront-scoped AWS WAFv2 Web ACL (AWS Managed Rules + per-IP rate limit + `cookie`/`authorization` header redaction in both `DataProtectionConfig` and `RedactedFields`), ACM certificates (`<domain>` and `auth.<domain>` when custom domain is set) |
+| `<Prefix>Edge` | `us-east-1` | CloudFront-scoped AWS WAFv2 Web ACL (AWS Managed Rules with `SizeRestrictions_BODY` set to `Count`, custom `MaxRequestBodySize` rule defaulting to 16 KB, per-IP rate limit, and `cookie`/`authorization` header redaction in both `DataProtectionConfig` and `RedactedFields`), ACM certificates (`<domain>` and `auth.<domain>` when custom domain is set) |
 | `<Prefix>Auth` | `ap-northeast-1` | Amazon Cognito User Pool (Essentials, self-signup disabled, MFA required: TOTP + Passkey `MULTI_FACTOR_WITH_USER_VERIFICATION`), Managed Login v2 prefix domain when no custom domain is set |
 | `<Prefix>Service` | `ap-northeast-1` | ECS Cluster (`ContainerInsights.ENHANCED`, Service Connect `<prefix>.internal`), Internal ALB (`internetFacing: false`, CloudFront-only SG), CloudFront Distribution + VPC Origin + viewer-request CloudFront Function (`x-client-ip`, `x-viewer-host`, `x-viewer-proto`) + optional Flat-Rate `AWS::PricingPlanManager::Subscription`, Cognito App Client (`aws.cognito.signin.user.admin` + `/account/passkey` & `/account/passkey/callback` + `COGNITO_PASSKEY_MANAGEMENT_ENABLED=true`) + `auth.<domain>` custom domain, `app` & `api` ARM64 Fargate services (`readonlyRootFilesystem: true`, circuit breaker rollback), one-off `db-bootstrap` & `api-migrate` Fargate tasks |
 | `<Prefix>Budget` | `ap-northeast-1` | Monthly AWS Budgets cost alert (`$100` dev / `$350` prod; optional email notifications at 50% / 75% / 100%) |
@@ -86,6 +86,14 @@ bun run nag     # Summarize cdk.out/validation-report.json (fails on any violati
 # Synthesize prod (requires custom domain; fails without domain or with enableE2ePasswordAuth=true)
 bun run synth -- -c env=prod -c domainName=app.example.com -c hostedZoneId=Z0000000EXAMPLE -c zoneName=example.com
 ```
+
+### Request Body Size Limit (`waf.maxBodyBytes` / `-c wafMaxBodyBytes`)
+
+- `AWSManagedRulesCommonRuleSet`'s `SizeRestrictions_BODY` (8 KB) is overridden to `Count` so Japanese form submissions and normal payloads are not blocked at 8 KB.
+- The template enforces its own `MaxRequestBodySize` rule configured via `waf.maxBodyBytes` in `lib/config.ts` or `-c wafMaxBodyBytes=<bytes|none>` (default: `16384`, matching CloudFront WAF's free 16 KB body inspection limit).
+- Values up to `65536` (64 KB) emit `AssociationConfig` (`KB_32` / `KB_48` / `KB_64`) at extra WAF inspection cost. This needs pay-as-you-go pricing (`flatRatePlan=none`): the Flat-Rate `free` and `pro` plans cap body inspection at 16 KB, so synth rejects larger values.
+- Pass `-c wafMaxBodyBytes=none` (or `0`) to disable the WAF body-size block and enforce a higher limit at the web server (`BODY_SIZE_LIMIT`, 512 KB by default). WAF then inspects only the first 16 KB of each body.
+- For larger file uploads, send files directly from the browser to object storage (for example, S3 presigned URLs) rather than routing them through CloudFront WAF and the web server.
 
 ---
 

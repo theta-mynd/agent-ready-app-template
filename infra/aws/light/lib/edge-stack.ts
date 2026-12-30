@@ -29,6 +29,7 @@ export class LightEdgeStack extends Stack {
         scope: 'CLOUDFRONT',
         wafMode: config.wafMode,
         rateLimitPer5Min: config.waf.rateLimitPer5Min,
+        maxBodyBytes: config.waf.maxBodyBytes,
         allowedCountries: config.waf.allowedCountries,
         logRetention: config.logRetention,
         removalPolicy: config.removalPolicy,
