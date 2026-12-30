@@ -36,8 +36,9 @@ export interface LightEnvConfig {
      * Defaults to 16,384 (16 KB, CloudFront WAF's free inspection ceiling) when `wafMode` is
      * `pay-as-you-go`, and to `undefined` (`none`) when `wafMode` is `flat-rate-free` (which has
      * no managed body-inspecting rules; opt in up to 16,384 bytes via `waf.maxBodyBytes` or
-     * `-c wafMaxBodyBytes`). Leave undefined to disable WAF body-size blocking and enforce the
-     * web server's own limit (`BODY_SIZE_LIMIT`).
+     * `-c wafMaxBodyBytes`). Leaving this undefined keeps those defaults: to disable WAF body-size
+     * blocking on `pay-as-you-go` and rely on the web server's own limit (`BODY_SIZE_LIMIT`), set
+     * the `wafMaxBodyBytes` context value to `none` (`-c` flag or `context` in `cdk.json`).
      */
     readonly maxBodyBytes?: number;
     /** Optional ISO 3166-1 alpha-2 country allowlist for WAF geo-match rule. */
