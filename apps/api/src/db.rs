@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use sqlx::migrate::Migrator;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -8,6 +9,9 @@ use crate::proto::datetime_to_proto_timestamp;
 use crate::proto::tenant::v1::{Tenant, TenantRole};
 
 pub const MAX_TODO_TITLE_CHARS: usize = 200;
+
+/// SQL migrations embedded at compile time from `apps/api/migrations/`.
+pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct TenantRecord {
@@ -91,7 +95,7 @@ pub fn role_str_to_proto(role: &str) -> TenantRole {
 }
 
 pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-    sqlx::migrate!("./migrations").run(pool).await
+    MIGRATOR.run(pool).await
 }
 
 pub async fn ensure_personal_tenant(
