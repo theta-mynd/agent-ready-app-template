@@ -24,7 +24,8 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
-	rmSync
+	rmSync,
+	writeFileSync
 } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -61,12 +62,15 @@ Options:
   --no-db          Skip Docker Compose PostgreSQL start/stop (for CI or externally managed DB)
   --no-migrate     Skip \`cargo build\` + \`--migrate-only\` (builds the API binary only if missing)
   --parallel <n>   Opt-in parallel run across <n> isolated groups (default: 1, serial).
-                   Each group uses Playwright --shard=<i>/<n>, its own PostgreSQL database,
-                   its own Rust API process/port, its own web server port, and its own
-                   outputDir/blob report, then merges and verifies test-reports/e2e.json.
+                   Balances spec files across groups by recorded duration from
+                   test-reports/e2e-times.json (falling back to test count before the
+                   first run), passing each group a Playwright --test-list file. Each
+                   group uses its own PostgreSQL database, its own Rust API process/port,
+                   its own web server port, and its own outputDir/blob report, then
+                   merges and verifies test-reports/e2e.json.
                    The temporary databases are always migrated, also with --no-migrate.
                    Cannot be combined with Playwright's --shard, --reporter, --output,
-                   or --last-failed.
+                   --last-failed, or --test-list.
   -h, --help       Show this help message and exit 0
 
 Any other arguments (or everything after \`--\`) are forwarded to \`playwright test\`.
@@ -162,7 +166,13 @@ export function parseParallel(raw: string | undefined, source = '--parallel'): n
  * Playwright options the parallel runner sets itself for every group. A forwarded copy would override
  * them (no blob report, one shared output directory) or select different tests than `--list` reported.
  */
-const PARALLEL_RESERVED_PLAYWRIGHT_OPTIONS = ['--shard', '--reporter', '--output', '--last-failed'];
+const PARALLEL_RESERVED_PLAYWRIGHT_OPTIONS = [
+	'--shard',
+	'--reporter',
+	'--output',
+	'--last-failed',
+	'--test-list'
+];
 
 /**
  * Returns the forwarded Playwright options that cannot be combined with `--parallel`.
@@ -807,12 +817,17 @@ export async function assertPortAvailable(
 	}
 }
 
+export const DEFAULT_E2E_TIMES_RELATIVE_PATH = 'test-reports/e2e-times.json';
+
 interface PlaywrightJsonResult {
 	status?: string;
+	duration?: number;
 }
 
 interface PlaywrightJsonTest {
 	projectName?: string;
+	/** `skipped` when `test.skip(condition)` or `test.fixme()` already applied while loading the file. */
+	expectedStatus?: string;
 	status?: string;
 	results?: PlaywrightJsonResult[];
 }
@@ -857,18 +872,25 @@ function normalizeSpecFilePath(file: string | undefined): string {
 	return (file ?? '').replace(/\\/g, '/');
 }
 
-/**
- * Extracts a canonical test inventory from a Playwright JSON report (compatible with both
- * `playwright test --list --reporter=json` and merged `test-reports/e2e.json`).
- */
-export function extractPlaywrightTestInventory(report: unknown): PlaywrightTestInventory {
-	const testCounts = new Map<string, number>();
-	const specFiles = new Set<string>();
-	const unexecuted: string[] = [];
-	let total = 0;
+function isValidDuration(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
 
+export interface ParallelSpecGroup {
+	specFiles: string[];
+	estimatedWeight: number;
+}
+
+/**
+ * Calls `visit` for every test in a Playwright JSON report (`playwright test --list --reporter=json`
+ * or merged `test-reports/e2e.json`) with a key that is the same in both kinds of report.
+ */
+function forEachPlaywrightTest(
+	report: unknown,
+	visit: (entry: { key: string; specFile: string; test: PlaywrightJsonTest }) => void
+): void {
 	if (!report || typeof report !== 'object') {
-		return { testCounts, specFiles, total, unexecuted };
+		return;
 	}
 
 	const walkSuites = (
@@ -889,20 +911,12 @@ export function extractPlaywrightTestInventory(report: unknown): PlaywrightTestI
 			if (Array.isArray(suite.specs)) {
 				for (const spec of suite.specs) {
 					const specFile = normalizeSpecFilePath(spec.file) || suiteFile;
-					if (specFile) {
-						specFiles.add(specFile);
-					}
 					const specTitle = spec.title ?? '';
 					const tests = Array.isArray(spec.tests) ? spec.tests : [];
-					for (const testEntry of tests) {
-						const projectName = testEntry.projectName ?? '';
+					for (const test of tests) {
+						const projectName = test.projectName ?? '';
 						const key = JSON.stringify([specFile, projectName, ...nextTitlePath, specTitle]);
-						total += 1;
-						testCounts.set(key, (testCounts.get(key) ?? 0) + 1);
-						const results = Array.isArray(testEntry.results) ? testEntry.results : [];
-						if (results.length === 0) {
-							unexecuted.push(key);
-						}
+						visit({ key, specFile, test });
 					}
 				}
 			}
@@ -912,6 +926,170 @@ export function extractPlaywrightTestInventory(report: unknown): PlaywrightTestI
 	};
 
 	walkSuites((report as PlaywrightJsonReport).suites, '', []);
+}
+
+/**
+ * Extracts per-test execution durations (ms) keyed by the same canonical key used by
+ * `extractPlaywrightTestInventory`. Skipped results are ignored; non-skipped results are summed.
+ * Failed tests are left out: a crash (0 ms) or a timeout does not tell how long the test takes.
+ */
+export function extractPlaywrightTestDurations(report: unknown): Record<string, number> {
+	const durations: Record<string, number> = {};
+	forEachPlaywrightTest(report, ({ key, test }) => {
+		if (test.status === 'unexpected') return;
+		const measured = (Array.isArray(test.results) ? test.results : [])
+			.filter((result) => result.status !== 'skipped')
+			.map((result) => result.duration)
+			.filter(isValidDuration);
+		if (measured.length > 0) {
+			durations[key] = measured.reduce((sum, duration) => sum + duration, 0);
+		}
+	});
+	return durations;
+}
+
+/**
+ * Reads recorded E2E test durations from `timesPath`, returning `{}` when missing or invalid.
+ */
+export function readE2eTestTimes(timesPath: string): Record<string, number> {
+	if (!existsSync(timesPath)) {
+		return {};
+	}
+	try {
+		const parsed = JSON.parse(readFileSync(timesPath, 'utf8')) as unknown;
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return {};
+		}
+		const times: Record<string, number> = {};
+		for (const [key, value] of Object.entries(parsed)) {
+			if (isValidDuration(value)) {
+				times[key] = value;
+			}
+		}
+		return times;
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * Merges durations extracted from `report` onto existing timings at `timesPath` and writes a
+ * sorted-key JSON file.
+ */
+export function writeE2eTestTimes(timesPath: string, report: unknown): void {
+	const extracted = extractPlaywrightTestDurations(report);
+	if (Object.keys(extracted).length === 0) {
+		return;
+	}
+	const merged: Record<string, number> = {
+		...readE2eTestTimes(timesPath),
+		...extracted
+	};
+	const sorted: Record<string, number> = {};
+	for (const key of Object.keys(merged).sort()) {
+		sorted[key] = merged[key];
+	}
+	mkdirSync(dirname(timesPath), { recursive: true });
+	writeFileSync(timesPath, `${JSON.stringify(sorted, null, 2)}\n`, 'utf8');
+}
+
+/**
+ * Formats spec file paths (relative to Playwright `testDir`) for `--test-list=<file>`.
+ */
+export function formatPlaywrightTestList(specFiles: readonly string[]): string {
+	const lines = specFiles.map((file) => normalizeSpecFilePath(file)).filter(Boolean);
+	return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+}
+
+/**
+ * Distributes spec files across up to `groupCount` groups using longest-processing-time-first
+ * (LPT) greedy balancing. Uses recorded durations when any test in `expectedReport` has a saved
+ * time (scoring unmeasured tests as the average of known ones); otherwise balances by test count.
+ * Tests that `--list` already reports as skipped weigh nothing. Spec files are never split, and
+ * every returned group is non-empty.
+ */
+export function planParallelSpecGroups(options: {
+	expectedReport: unknown;
+	groupCount: number;
+	recordedTimes?: Readonly<Record<string, number>>;
+}): ParallelSpecGroup[] {
+	const { expectedReport, groupCount, recordedTimes = {} } = options;
+	const runnableByFile = new Map<string, string[]>();
+	forEachPlaywrightTest(expectedReport, ({ key, specFile, test }) => {
+		if (!specFile) return;
+		const keys = runnableByFile.get(specFile) ?? [];
+		if (test.expectedStatus !== 'skipped') {
+			keys.push(key);
+		}
+		runnableByFile.set(specFile, keys);
+	});
+
+	if (runnableByFile.size === 0 || groupCount <= 0) {
+		return [];
+	}
+
+	const knownTimes = [...runnableByFile.values()]
+		.flat()
+		.map((key) => recordedTimes[key])
+		.filter(isValidDuration);
+	// Without any recorded time every test weighs 1, which balances the groups by test count.
+	const defaultWeight =
+		knownTimes.length > 0
+			? Math.max(knownTimes.reduce((sum, time) => sum + time, 0) / knownTimes.length, 1)
+			: 1;
+
+	const weightedFiles = [...runnableByFile.entries()]
+		.map(([specFile, keys]) => ({
+			specFile,
+			weight: keys.reduce((sum, key) => {
+				const time = recordedTimes[key];
+				return sum + (isValidDuration(time) ? time : defaultWeight);
+			}, 0)
+		}))
+		.sort((a, b) => b.weight - a.weight || a.specFile.localeCompare(b.specFile));
+
+	const effectiveGroups = Math.min(groupCount, weightedFiles.length);
+	const groups: ParallelSpecGroup[] = Array.from({ length: effectiveGroups }, () => ({
+		specFiles: [],
+		estimatedWeight: 0
+	}));
+
+	for (const entry of weightedFiles) {
+		// Equal weights go to the group with fewer files, so files that weigh 0 still fill empty groups.
+		const target = groups.reduce((best, group) =>
+			group.estimatedWeight < best.estimatedWeight ||
+			(group.estimatedWeight === best.estimatedWeight &&
+				group.specFiles.length < best.specFiles.length)
+				? group
+				: best
+		);
+		target.specFiles.push(entry.specFile);
+		target.estimatedWeight += entry.weight;
+	}
+
+	return groups;
+}
+
+/**
+ * Extracts a canonical test inventory from a Playwright JSON report (compatible with both
+ * `playwright test --list --reporter=json` and merged `test-reports/e2e.json`).
+ */
+export function extractPlaywrightTestInventory(report: unknown): PlaywrightTestInventory {
+	const testCounts = new Map<string, number>();
+	const specFiles = new Set<string>();
+	const unexecuted: string[] = [];
+	let total = 0;
+
+	forEachPlaywrightTest(report, ({ key, specFile, test }) => {
+		if (specFile) {
+			specFiles.add(specFile);
+		}
+		total += 1;
+		testCounts.set(key, (testCounts.get(key) ?? 0) + 1);
+		if (!Array.isArray(test.results) || test.results.length === 0) {
+			unexecuted.push(key);
+		}
+	});
 	return { testCounts, specFiles, total, unexecuted };
 }
 
@@ -1257,6 +1435,7 @@ export async function runStandardE2e(
 	const webDir = join(repoRoot, 'apps/web');
 	const apiDir = join(repoRoot, 'apps/api');
 	const e2eReportPath = join(webDir, 'test-reports/e2e.json');
+	const e2eTimesPath = join(webDir, DEFAULT_E2E_TIMES_RELATIVE_PATH);
 	const baseEnv = overrides.env ?? process.env;
 
 	// 1. Prerequisites & configuration
@@ -1708,7 +1887,13 @@ export async function runStandardE2e(
 			throw new Error('Playwright --list found 0 tests; check any forwarded filter arguments.');
 		}
 
-		const effectiveParallel = Math.min(options.parallel, expectedInventory.specFiles.size);
+		const recordedTimes = readE2eTestTimes(e2eTimesPath);
+		const plannedGroups = planParallelSpecGroups({
+			expectedReport,
+			groupCount: options.parallel,
+			recordedTimes
+		});
+		const effectiveParallel = plannedGroups.length;
 		if (effectiveParallel < options.parallel) {
 			console.log(
 				`[test:e2e:standard] Capping parallel groups from ${options.parallel} to ${effectiveParallel} (${expectedInventory.specFiles.size} matching spec file(s)).`
@@ -1721,7 +1906,7 @@ export async function runStandardE2e(
 			return await runSerialExecution(apiBinPath);
 		}
 
-		// 7. Allocate distinct ports & temporary workspace for every shard
+		// 7. Allocate distinct ports & temporary workspace for every group
 		const { apiPorts, e2ePorts } = await allocateParallelPorts({
 			count: effectiveParallel,
 			baseApiPort: config.apiPort,
@@ -1731,6 +1916,7 @@ export async function runStandardE2e(
 
 		const blobsRoot = join(parallelTmpDir, 'blobs');
 		const logsRoot = join(parallelTmpDir, 'logs');
+		const testListsRoot = join(parallelTmpDir, 'test-lists');
 		// Traces and error contexts stay in the serial run's output directory after exit. Merging extracts
 		// attachments into `mergedBlobDir`, and the merged e2e.json refers to them by path.
 		const resultsRoot = join(webDir, '.svelte-kit/test-results');
@@ -1738,6 +1924,7 @@ export async function runStandardE2e(
 		rmSync(resultsRoot, { recursive: true, force: true });
 		mkdirSync(mergedBlobDir, { recursive: true });
 		mkdirSync(logsRoot, { recursive: true });
+		mkdirSync(testListsRoot, { recursive: true });
 
 		const baseDbName = parseDatabaseName(config.migratorDatabaseUrl);
 		const migratorRole = parseDatabaseRole(config.migratorDatabaseUrl, 'migrator');
@@ -1752,19 +1939,23 @@ export async function runStandardE2e(
 			config: StandardE2eConfig;
 			outputDir: string;
 			blobDir: string;
+			testListPath: string;
 			logPath: string;
 		}
 
 		const shards: ShardPlan[] = [];
 		for (let i = 1; i <= effectiveParallel; i += 1) {
+			const group = plannedGroups[i - 1];
 			const dbName = makeShardDatabaseName(baseDbName, runToken, i);
 			const outputDir = join(resultsRoot, `shard-${i}`);
 			const blobDir = join(blobsRoot, `shard-${i}`);
+			const testListPath = join(testListsRoot, `group-${i}.txt`);
 			mkdirSync(outputDir, { recursive: true });
 			mkdirSync(blobDir, { recursive: true });
+			writeFileSync(testListPath, formatPlaywrightTestList(group.specFiles), 'utf8');
 			shards.push({
 				index: i,
-				label: `shard ${i}/${effectiveParallel}`,
+				label: `group ${i}/${effectiveParallel}`,
 				dbName,
 				config: {
 					...config,
@@ -1777,6 +1968,7 @@ export async function runStandardE2e(
 				},
 				outputDir,
 				blobDir,
+				testListPath,
 				logPath: join(logsRoot, `api-shard-${i}.log`)
 			});
 		}
@@ -1830,14 +2022,19 @@ export async function runStandardE2e(
 		);
 
 		// 10. Run every shard in parallel
+		const hasRecordedTimes = [...expectedInventory.testCounts.keys()].some((key) =>
+			Object.hasOwn(recordedTimes, key)
+		);
 		console.log(
-			`[test:e2e:standard] Running ${effectiveParallel} parallel Playwright shard(s) for ${expectedInventory.total} test(s)...`
+			`[test:e2e:standard] Running ${effectiveParallel} parallel Playwright group(s) (${
+				hasRecordedTimes ? 'time-balanced from e2e-times.json' : 'balanced by test count'
+			}) for ${expectedInventory.total} test(s)...`
 		);
 		const shardResults = await Promise.all(
 			shards.map(async (shard) => ({
 				shard,
 				...(await runPlaywright(
-					['test', `--shard=${shard.index}/${effectiveParallel}`, ...options.playwrightArgs],
+					['test', `--test-list=${shard.testListPath}`, ...options.playwrightArgs],
 					buildPlaywrightEnv(baseEnv, shard.config, {
 						outputDir: shard.outputDir,
 						blobReportDir: shard.blobDir
@@ -1910,6 +2107,17 @@ export async function runStandardE2e(
 			rmSync(e2eReportPath, { force: true });
 			console.error(`[test:e2e:standard] Error: ${parallelVerification.reason}`);
 			return 1;
+		}
+
+		try {
+			const mergedReport = JSON.parse(readFileSync(e2eReportPath, 'utf8')) as unknown;
+			writeE2eTestTimes(e2eTimesPath, mergedReport);
+		} catch (error) {
+			console.warn(
+				`[test:e2e:standard] Warning: failed to update ${DEFAULT_E2E_TIMES_RELATIVE_PATH}: ${
+					error instanceof Error ? error.message : String(error)
+				}`
+			);
 		}
 
 		const failedShard = shardResults.find((res) => res.code !== 0);
