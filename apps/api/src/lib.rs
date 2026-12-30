@@ -6,6 +6,7 @@ pub mod db;
 pub mod env_file;
 pub mod proto;
 pub mod service;
+// arat:module:api-mods
 
 use std::sync::Arc;
 
@@ -29,6 +30,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub jwt_verifier: Arc<JwtVerifier>,
     pub auto_create_personal_tenant: bool,
+    // arat:module:api-state-fields
 }
 
 #[derive(Serialize)]
@@ -110,6 +112,7 @@ pub fn build_router(state: AppState) -> Router {
             "/todo.v1.TodoService/DeleteTodo",
             post(service::todo::delete_todo),
         )
+        // arat:module:api-rpc-routes
         .layer(middleware::from_fn_with_state(
             state.jwt_verifier.clone(),
             auth::require_user_token,

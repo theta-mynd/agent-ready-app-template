@@ -42,7 +42,7 @@ Standard アーキテクチャは単一のデータストアとして **PostgreS
 
 ```text
 modules/<id>/
-  module.json          # マニフェスト: id, supportedClouds, requires, files, patches, env, compose, ci, docs
+  module.json          # マニフェスト（スキーマバージョン 1）: id, title, description, supportedVariants, supportedClouds, requires, monthlyCost, docsPath, files, patches, postInstallCommands
   files/               # 対象リポジトリへコピーするテンプレート（crate 名・アプリスラッグを置換）
     apps/api/src/<id>.rs
     apps/api/tests/<id>_integration.rs
@@ -60,12 +60,12 @@ modules/<id>/
   - `--variant=standard` のみ許可し、`--variant=light` および `--target=desktop-local` では明示エラーで拒否する。
   - 各モジュールの `supportedClouds`（`orchestration` のようなクラウド非依存モジュールは `["gcp", "aws", "azure"]`、初期の AWS 専用モジュールである `files` や `kvs` は `["aws"]`）に対して検証する。
 - **後付け導入:** `scripts/add.ts` を追加し、`bunx github:theta-mynd/agent-ready-app-template add <module> [--dir <path>] [--dry-run] [--yes]`（または展開済み Release アーカイブから `bun <archive>/scripts/add.ts <module>`）で実行できるようにする。
-  - `package.json` の `bin` は `scripts/scaffold.ts` であり、現状は `add` を拒否する（`Unknown option: add`）。先頭の `add` を `scripts/add.ts` へ渡す処理が必要。
-  - `init.ts` で初期化した Standard リポジトリのルート `package.json` にも、`bunx github:theta-mynd/agent-ready-app-template add`（利用可能な場合は固定タグ）を呼び出す `"add"` スクリプトを配置し、`bun run add files` のように呼び出せるようにする。`scaffold.ts` で生成したプロジェクトにはルート `package.json` がないため、代わりに `AGENTS.md` へ `bunx` コマンド全体を記載する。
+  - `package.json` の `bin` は `scripts/scaffold.ts` であり、先頭の `add` を `scripts/add.ts` へ渡す。
+  - `init.ts` で初期化した Standard リポジトリのルート `package.json` にも、`bunx github:theta-mynd/agent-ready-app-template add` を呼び出す `"add"` スクリプトを配置し、`bun run add files` のように呼び出せるようにする。`scaffold.ts` で生成したプロジェクトにはルート `package.json` がないため、すべての Standard プロジェクトの `AGENTS.md` のマネージドエリアに `bunx` コマンド全体を記載する。バージョンを固定する場合は `#vX.Y.Z` を付ける。
   - `--dry-run` はファイル変更を一切行わずに、新規作成・アンカーパッチ・適用済みスキップ・手動適用フォールバックの内容をプレビューする。
 - **プロジェクトメタデータと既存プロジェクト検出:**
   - `init.ts` / `scaffold.ts` は `{ templateVersion, variant, cloud, name, modules }` を記録した `.arat.json` を書き出す。
-  - `.arat.json` がない既存プロジェクト（`v0.11.x` / `v0.12.0` 由来など）でも、`add.ts` が `apps/api/Cargo.toml` から crate 名、`infra/` からクラウド種別を推定（`--cloud` / `--name` で上書き可）して動作する。これらのプロジェクトにはアンカーもないため、`add.ts` はモジュールのファイルを作成し、共有ファイルの編集はすべて手動適用になる（2.3 のルール 2）。
+  - `.arat.json` がない既存プロジェクト（`v0.11.x` / `v0.12.0` 由来など）でも、`add.ts` が `apps/api/Cargo.toml` から crate 名、`infra/` からクラウド種別を検出（`--cloud` / `--name` で上書き可）して動作する。クラウドは推測しない。`infra/` がどのクラウドにも一致しない場合は `--cloud` が必須であり、複数に一致する場合（`init` 前のこのリポジトリ）は処理を中止する。これらのプロジェクトにはアンカーもないため、`add.ts` はモジュールのファイルを作成し、共有ファイルの編集はすべて手動適用になる（2.3 のルール 2）。
 - **識別子とパスのリライト:** コピーファイルおよびパッチ断片は `scripts/init.ts` と同じ決定的ヘルパーで `agent_ready_app_api`・`agent-ready-app`・CDK の `prefix` / `stackPrefix` を置換する。派生プロジェクトでは `infra/aws/standard/` の内容が `infra/` 直下に置かれる（`promoteInfraDirectory`）ため、`files/` とアンカーのパスにも同じ対応付けを適用する。
 
 ### 2.3 アンカーベースの冪等パッチ適用と推測しないフォールバック
@@ -73,8 +73,8 @@ modules/<id>/
 共有統合ファイルに、オプションモジュール差し込み用の控えめなコメントアンカーを配置します。
 
 - **API（`apps/api/`）:** `Cargo.toml`・`src/lib.rs`（`AppState`・`build_router`）・`src/main.rs`・`src/config.rs`・`.env.example`・`tests/common/mod.rs`（`TestApp` が `AppState` を独自に構築するため、新しいフィールドがここにないと結合テストが 1 つもコンパイルできない）。新しい `.proto` ファイルにアンカーは不要（`build.rs` と `buf.yaml` が `proto/` 以下をすべて対象にする）。
-- **ローカル & CI:** `compose.yaml`（Docker Compose および Windows `wslc run` コメント）・`.github/workflows/rust-api-ci.yml`・`.github/workflows/web-app-ci.yml`（`standard-e2e` のサービスコンテナ）・`apps/web/scripts/test-e2e-standard.ts`（`postgres` だけを起動・停止する。5 章の論点を参照）。
-- **IaC（`infra/aws/standard/`）:** `lib/app.ts`（スタックを組み立てる。`bin/app.ts` は呼び出すだけ）・`lib/config.ts`・`lib/service-stack.ts`、モジュールがゲートウェイエンドポイントを必要とする場合（`kvs`）は `lib/network-stack.ts`。
+- **ローカル & CI:** `compose.yaml`（Docker Compose および Windows `wslc run` コメント）・`.github/workflows/rust-api-ci.yml`・`.github/workflows/web-app-ci.yml`（`standard-e2e` のサービスコンテナ）。`apps/web/scripts/test-e2e-standard.ts` にアンカーは不要。派生プロジェクトでは `compose.yaml` の全サービス（`postgres` と導入済みモジュールのサービスだけ）を起動する。このリポジトリでは `--profile standard` で `firestore-emulator` も選択されるため、`postgres` だけを起動する。
+- **IaC（`infra/aws/standard/`）:** `lib/app.ts`（スタックを組み立てる。`bin/app.ts` は呼び出すだけ）・`lib/config.ts`・`lib/service-stack.ts`、モジュールがゲートウェイエンドポイントを必要とする場合（`kvs`）は `lib/network-stack.ts`、スタックの一覧を厳密に検査する `test/stacks.test.ts`。
 - **Web（`apps/web/`、モジュールが必要とする場合のみ）:** `.env.example`・`src/env.ts`（`vite dev` はここで宣言した変数だけを `$app/env/private` に渡す）・`src/lib/server/standard/api-client.ts`（モジュールが追加する RPC のクライアント）・`src/lib/server/security-headers.ts`（`files` のバケット用の CSP）。
 
 次のファイルは、このリポジトリにアンカーを置くだけでは足りません。
@@ -86,7 +86,7 @@ modules/<id>/
 
 パッチ適用のルール:
 
-1. **冪等性:** 挿入スニペットは言語に応じたコメント形式のマーカー（例: `// arat:module:<id>:start` 〜 `// arat:module:<id>:end`）で囲み、2 回目の `add <module>` 実行は**差分ゼロ（no-op）**とする。
+1. **冪等性:** 1 つのモジュールが同じファイルの複数のアンカーにパッチを適用できるよう、挿入スニペットはモジュールとスロットの名前を含むマーカー（例: `// arat:module:<id>:start <slot>` 〜 `// arat:module:<id>:end <slot>`。コメント形式は言語に応じる）で囲み、2 回目の `add <module>` 実行は**差分ゼロ（no-op）**とする。
 2. **乖離時に推測しない:** 対象ファイルが移動・削除・リファクタリングされてアンカーが見つからない場合、`add.ts` は曖昧な正規表現や AST 推測を行わない。安全なファイル作成と一致したアンカーへのパッチのみ適用し、未一致箇所については正確なファイルパスと適用スニペットを表示する。最後に構造化した要約を出力し、手動編集が残る場合は専用の非ゼロ終了コードを返す。
 3. **ユーザー編集を上書きしない:** モジュールが作成するファイルが既に別の内容（マーカーブロックの外側）で存在する場合は、`--force` がない限りスキップして競合を報告する。
 
@@ -125,13 +125,15 @@ modules/<id>/
   3. 別の一時 Standard プロジェクトへ後付け **`add <id>`** を実行し、再実行で差分ゼロ（冪等性）になること、アンカー削除時に推測せず手動適用案内を出力することを確認。
   4. 表示された再生成コマンドを実行してから、`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・ローカル代替コンテナに対する結合テスト、ライセンス表記と TypeScript スタブの検査、Web フックを持つモジュールの検証、AWS モジュールの `cdk` lint/check/test を実行。
 
+基盤の PR（`#434`）は、手順 1〜3 をテスト用モジュールで検証します（`Scripts CI` の `bun run test:modules`）。手順 4 を含む実際のモジュールの検証は、最初のモジュール（`#439`）で追加します。
+
 ---
 
 ## 3. 段階的モジュールロードマップとクラウド対応範囲
 
 | 順序 | Issue | モジュール ID | ストア / パターン | クラウド範囲 | 最低月額コスト（東京） | ステータス |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **0** | [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) | *(フレームワーク)* | `modules/`・アンカー・`scripts/add.ts`・`--with`・`.arat.json`・検証 CI | 基盤（全 Standard クラウド） | `$0` | 提案中（本 ADR） |
+| **0** | [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) | *(フレームワーク)* | `modules/`・アンカー・`scripts/add.ts`・`--with`・`.arat.json`・検証 CI | 基盤（全 Standard クラウド） | `$0` | 実装済み |
 | **1 (Pilot 1)** | [#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) | `orchestration` | PostgreSQL 18 上の冪等クロスドメイン Saga（`FORCE RLS`、2 テーブル） | クラウド非依存（`gcp` / `aws` / `azure`） | 固定費 `$0`（既存 PG） | 計画済み |
 | **2 (Pilot 2)** | [#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) | `files` | Amazon S3 署名付き `PUT`（チェックサム＋`If-None-Match`）・`app.files` FK・日次 GC・ローカル `versity/versitygw` | 初期は `aws` | 固定費 `$0`（`~$0.025/GB・月`＋リクエスト） | 計画済み |
 | **3** | [#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) | `kvs` | Amazon DynamoDB オンデマンド（tenant+kind PK・TTL＋読取時期限検査・強整合読取）・ローカル `amazon/dynamodb-local` | 初期は `aws` | 固定費 `$0`（`~$0.72/M` 書込、`~$0.14/M` 読取） | 計画済み |
@@ -166,11 +168,9 @@ modules/<id>/
   - Standard の主要ファイル（2.3 の一覧）と `scripts/init.ts` 内の文字列に、小さく明瞭なアンカーコメントを維持する必要がある。
   - 本 ADR の実装前に生成したプロジェクトにはアンカーがない。`add` はファイルを作成し、それ以外の編集内容を表示する。
   - `modules/**` やアンカーファイル変更時のモジュール検証 CI 実行時間が増える（パスフィルターで限定）。
-- **実装 PR で確定する論点:**
-  - `modules/*/module.json` および `.arat.json` の厳密な JSON スキーマ（`#434` 基盤 PR で確定）。
+- **各モジュールの PR で確定する論点:**
   - `orchestration`（`#439`）の未完了処理を、GCP Standard と Azure の `dev` で何が再開するか。同じ ID の次のリクエストだけにするか、定期実行のトリガー（とその費用）も加えるか。
   - テナントを横断するジョブ（`orchestration` のバックグラウンド処理、`files` の日次クリーンアップ）が対象行を見つける方法。API は `FORCE RLS` の対象である `app_user` で接続する。案の 1 つは、メンバーシップ用ヘルパーと同様にテナント ID だけを返す `SECURITY DEFINER` 関数を用意し、処理自体はテナントごとに RLS の下で行う方法。
-  - `test-e2e-standard.ts` にアンカーを置く代わりに、`compose.yaml` の全サービスを起動するか。派生プロジェクトの `compose.yaml` には `postgres` と導入済みモジュールのサービスしかない。このリポジトリでは `--profile standard` で `firestore-emulator` も選択されるため、引き続き `postgres` を指定する必要がある。
   - `files`（`#435`）に再利用可能な `shadcn-svelte` ファイルアップロードコンポーネント（`apps/web/src/lib/components/`）を同梱するか。
   - S3 の CORS＋`If-None-Match`＋`x-amz-checksum-sha256`＋`ListBucket` 挙動（`#435`）および DynamoDB PITR＋VPC Gateway Endpoint（`#436`）の実 AWS 検証。
   - `#434`・`#439`・`#435`・`#436` の実績を踏まえた Aurora DSQL（`#437`）の再評価。

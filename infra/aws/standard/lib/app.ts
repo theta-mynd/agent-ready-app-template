@@ -10,6 +10,7 @@ import { GithubOidcStack } from './github-oidc-stack.ts';
 import { NetworkStack } from './network-stack.ts';
 import { markStackEnvironment, PasswordLoginGuard } from './password-login-guard.ts';
 import { ServiceStack } from './service-stack.ts';
+// arat:module:cdk-app-imports
 
 /** Placeholder image tag used strictly for offline synth validation; deploys always pass a commit SHA. */
 export const UNSET_IMAGE_TAG = 'unset';
@@ -35,6 +36,7 @@ export function buildApp(app: App): App {
   const serviceStackName = `${config.stackPrefix}Service`;
   const imageTag = (context('imageTag') as string | undefined) ?? UNSET_IMAGE_TAG;
   const jobImageTag = (context('jobImageTag') as string | undefined) ?? imageTag;
+  // arat:module:cdk-app-constructs
   const service = new ServiceStack(app, serviceStackName, {
     env,
     config,
@@ -46,12 +48,14 @@ export function buildApp(app: App): App {
     webAclArn: edge.webAclArn,
     viewerCertificate: edge.certificate,
     authCertificate: edge.authCertificate,
+    // arat:module:cdk-service-props
   });
 
   const budget = new BudgetStack(app, `${config.stackPrefix}Budget`, { env, config });
 
   const githubOidcName = `${config.stackPrefix}GithubOidc`;
   const stacks: Stack[] = [network, data, edge, auth, service, budget];
+  // arat:module:cdk-app-stacks
   if (!isPlaceholderRepository(config.github.repository)) {
     stacks.push(
       new GithubOidcStack(app, githubOidcName, {

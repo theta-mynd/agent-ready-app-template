@@ -39,4 +39,5 @@ export const variables = defineEnvVars({
 	API_BASE_URL: { schema: optionalString },
 	API_AUDIENCE: { schema: optionalString },
 	INTERNAL_API_JWT_SECRET: { schema: optionalString }
+	// arat:module:web-env-vars
 });

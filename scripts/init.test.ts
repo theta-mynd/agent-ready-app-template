@@ -411,6 +411,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			const stdEnvExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
 			expect(stdEnvExample).toContain('ENABLE_MOCK_SCREENS=false');
 			expect(stdEnvExample).toContain('# NATIVE_DEEP_LINK_SCHEME=demostdapp');
@@ -740,6 +742,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			const lightEnvExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
 			expect(lightEnvExample).toContain('ENABLE_MOCK_SCREENS=false');
 			expect(lightEnvExample).toContain('# NATIVE_DEEP_LINK_SCHEME=demolight');
@@ -868,6 +872,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/tests/server/light/cosmos.test.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/gen'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/api'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'proto'))).toBe(false);
@@ -1112,6 +1118,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/api/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/certs/rds-global-bundle.pem'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/api/certs/rds-global-bundle.pem'))).toBe(true);
@@ -1280,6 +1288,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/gen'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/api'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'proto'))).toBe(false);
@@ -1463,6 +1473,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/api/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/certs/azure-pg-root-ca.pem'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/api/certs/azure-pg-root-ca.pem'))).toBe(true);
@@ -1622,6 +1634,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/light'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/standard'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/src/lib/server/tenant-clients.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, '.arat.json'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'modules'))).toBe(false);
 			// Rust API & proto kept as reference, while TS stub sync workflow is still pruned in Light
 			expect(existsSync(join(tempRoot, 'apps/api/Cargo.toml'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'proto/todo/v1/todo.proto'))).toBe(true);

@@ -275,12 +275,15 @@ impl TestApp {
             .await
             .unwrap_or_else(|err| panic!("connect to {test_db} as app_user (NOBYPASSRLS): {err}"));
 
+        // arat:module:api-test-setup
+
         let router = build_router(AppState {
             pool: pool.clone(),
             jwt_verifier: Arc::new(
                 JwtVerifier::new(TEST_JWT_SECRET).expect("valid test JWT verifier"),
             ),
             auto_create_personal_tenant,
+            // arat:module:api-test-state-init
         });
 
         Self {

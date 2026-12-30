@@ -114,6 +114,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # arat:module:ci-e2e-services
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,6 +193,7 @@ jobs:
         working-directory: apps/web
         env:
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
+          # arat:module:ci-e2e-test-env
         run: bun run test:e2e:standard -- --no-db --no-migrate --no-build
 
   docker-build:

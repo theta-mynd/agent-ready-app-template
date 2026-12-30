@@ -10,6 +10,7 @@ import {
 	TenantService
 } from '#lib/gen/tenant/v1/tenant_pb.js';
 import { type Todo, TodoService } from '#lib/gen/todo/v1/todo_pb.js';
+// arat:module:web-api-client-imports
 import { getServerConfig, type ServerConfig } from '../env.js';
 import type {
 	ActiveTenantContext,
@@ -260,6 +261,7 @@ export function createApiClients(
 	return {
 		tenant: createClient(TenantService, transport),
 		todo: createClient(TodoService, transport)
+		// arat:module:web-api-clients
 	};
 }
 

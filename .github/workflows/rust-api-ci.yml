@@ -61,6 +61,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # arat:module:ci-api-services
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,4 +142,5 @@ jobs:
           DATABASE_URL: postgres://app_user:local-dev-app-password@127.0.0.1:5432/app
           MIGRATOR_DATABASE_URL: postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
+          # arat:module:ci-api-test-env
         run: cargo test --all-targets

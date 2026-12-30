@@ -58,17 +58,37 @@ Do **not** use this skill for bugs caused by project-specific features or custom
 `;
 }
 
-export function managedAgentsSection(): string {
+export interface ManagedAgentsSectionOptions {
+	/** Standard projects: also say how to add an optional module (see ADR-0009). */
+	optionalModules?: boolean;
+}
+
+export function managedAgentsSection(options: ManagedAgentsSectionOptions = {}): string {
+	const optionalModules = options.optionalModules
+		? `
+
+## Optional Modules
+
+Optional modules of the Standard architecture can be added later. \`.arat.json\` records the installed ones; keep it and the \`arat:module:*\` comments, which mark where a module plugs in.
+
+\`\`\`bash
+bunx github:${UPSTREAM_REPO} add --list
+bunx github:${UPSTREAM_REPO} add <module> --dry-run
+\`\`\``
+		: '';
 	return `${MANAGED_BLOCK_START}
 ## Upstream Template Feedback (\`agent-ready-app-template\`)
 
 This repository includes components derived from [\`${UPSTREAM_REPO}\`](${UPSTREAM_REPO_URL}).
-If you find a template-originated bug, typo, broken link, or IaC/CLI issue while working in this repository, use the \`${UPSTREAM_FEEDBACK_SKILL_NAME}\` skill ([${UPSTREAM_FEEDBACK_SKILL_PATH}](./${UPSTREAM_FEEDBACK_SKILL_PATH})) to draft and (with explicit user approval) report a sanitized upstream GitHub Issue.
+If you find a template-originated bug, typo, broken link, or IaC/CLI issue while working in this repository, use the \`${UPSTREAM_FEEDBACK_SKILL_NAME}\` skill ([${UPSTREAM_FEEDBACK_SKILL_PATH}](./${UPSTREAM_FEEDBACK_SKILL_PATH})) to draft and (with explicit user approval) report a sanitized upstream GitHub Issue.${optionalModules}
 ${MANAGED_BLOCK_END}`;
 }
 
-export function upsertManagedAgentsSection(existingContent: string | null): string {
-	const block = managedAgentsSection();
+export function upsertManagedAgentsSection(
+	existingContent: string | null,
+	options: ManagedAgentsSectionOptions = {}
+): string {
+	const block = managedAgentsSection(options);
 
 	if (existingContent === null || existingContent.trim().length === 0) {
 		return `# Agent Guidelines\n\n${block}\n`;

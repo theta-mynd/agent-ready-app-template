@@ -49,6 +49,7 @@
 #       -v "$PWD/docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro" \
 #       postgres:18-alpine \
 #       postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
+# arat:module:compose-wslc
 
 services:
   firestore-emulator:
@@ -125,6 +126,9 @@ services:
       timeout: 5s
       retries: 10
 
+  # arat:module:compose-services
+
 volumes:
   postgres-dsql-data:
   postgres-data:
+  # arat:module:compose-volumes

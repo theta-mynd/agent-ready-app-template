@@ -167,6 +167,21 @@ describe('scripts/scaffold CLI parsing & validation', () => {
 			assertValidScaffoldFlagCombination('desktop-local', { platforms: 'desktop' })
 		).toThrow('--platforms');
 		expect(() =>
+			assertValidScaffoldFlagCombination('desktop-local', { withModules: 'files' })
+		).toThrow('--with cannot be combined with --target=desktop-local');
+		expect(() =>
+			assertValidScaffoldFlagCombination('native', { withModules: 'files' })
+		).toThrow('--with cannot be combined with --target=native');
+		expect(() =>
+			assertValidScaffoldFlagCombination('web', { variant: 'light', withModules: 'files' })
+		).toThrow('--with can only be used with --variant=standard');
+		expect(() =>
+			assertValidScaffoldFlagCombination('web', { variant: 'standard', withModules: 'files' })
+		).not.toThrow();
+		const addListRes = runCmd(['bun', 'scripts/scaffold.ts', 'add', '--list'], REPO_ROOT);
+		expect(addListRes.exitCode).toBe(0);
+		expect(addListRes.stdout).toContain('optional modules');
+		expect(() =>
 			assertValidScaffoldFlagCombination('web', { platforms: 'desktop' })
 		).toThrow('--platforms can only be used with --target=native or --target=both');
 		expect(() =>

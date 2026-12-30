@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-30T23:50:00+09:00"
+  at: "2026-12-31T00:45:18+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -101,7 +101,7 @@ Each optional module lives under `modules/<id>/` at the template repository root
 
 ```text
 modules/<id>/
-  module.json          # Manifest: id, supportedClouds, requires, files, patches, env, compose, ci, docs
+  module.json          # Manifest (schema version 1): id, title, description, supportedVariants, supportedClouds, requires, monthlyCost, docsPath, files, patches, postInstallCommands
   files/               # Template files copied into the target repository (rewritten for app slug / crate name)
     apps/api/src/<id>.rs
     apps/api/tests/<id>_integration.rs
@@ -119,12 +119,12 @@ modules/<id>/
   - Allowed only for `--variant=standard` (rejected with a clear error on `--variant=light` and `--target=desktop-local`).
   - Validated against each module's `supportedClouds` list (`["gcp", "aws", "azure"]` for cloud-agnostic modules like `orchestration`; `["aws"]` for initial AWS-only modules like `files` and `kvs`).
 - **Post-scaffold:** Add `scripts/add.ts` (invocable as `bunx github:theta-mynd/agent-ready-app-template add <module> [--dir <path>] [--dry-run] [--yes]`, or from an extracted Release archive via `bun <archive>/scripts/add.ts <module>`).
-  - The `bin` of `package.json` is `scripts/scaffold.ts`, which rejects `add` today (`Unknown option: add`). It has to pass a leading `add` on to `scripts/add.ts`.
-  - Standard repositories initialized via `init.ts` also receive an `"add"` helper script in root `package.json` pointing to `bunx github:theta-mynd/agent-ready-app-template add` (or pinned tag when available) so developers have a memorable command (`bun run add files`). A project created by `scaffold.ts` has no root `package.json`, so its `AGENTS.md` shows the full `bunx` command instead.
+  - The `bin` of `package.json` is `scripts/scaffold.ts`, which passes a leading `add` on to `scripts/add.ts`.
+  - Standard repositories initialized via `init.ts` also receive an `"add"` helper script in root `package.json` pointing to `bunx github:theta-mynd/agent-ready-app-template add` so developers have a memorable command (`bun run add files`). A project created by `scaffold.ts` has no root `package.json`, so the managed section in the `AGENTS.md` of every Standard project shows the full `bunx` command. Append `#vX.Y.Z` to pin a version.
   - `--dry-run` previews every file creation, anchor patch, already-applied no-op, and missing-anchor manual edit without modifying disk.
 - **Project metadata & legacy detection:**
   - `init.ts` and `scaffold.ts` write a small `.arat.json` recording `{ templateVersion, variant, cloud, name, modules }`.
-  - When `.arat.json` is absent (e.g., projects scaffolded from `v0.11.x` or `v0.12.0`), `add.ts` infers the crate name from `apps/api/Cargo.toml`, the cloud provider from `infra/` (accepting explicit `--cloud` / `--name` overrides), and proceeds without failing. These projects have no anchors, either: `add.ts` creates the files of the module, and every edit of a shared file is a manual edit (2.3, rule 2).
+  - When `.arat.json` is absent (e.g., projects scaffolded from `v0.11.x` or `v0.12.0`), `add.ts` infers the crate name from `apps/api/Cargo.toml`, the cloud provider from `infra/` (accepting explicit `--cloud` / `--name` overrides), and proceeds without failing. It does not guess the cloud: when `infra/` matches no cloud, `--cloud` is required, and when it matches several (this repository before `init`), it stops. These projects have no anchors, either: `add.ts` creates the files of the module, and every edit of a shared file is a manual edit (2.3, rule 2).
 - **Identifier and path rewriting:** Copied files and patch snippets rewrite template placeholders (`agent_ready_app_api`, `agent-ready-app`, CDK `prefix` / `stackPrefix`) using the same deterministic helpers as `scripts/init.ts`. A derived project has `infra/aws/standard/` directly under `infra/` (`promoteInfraDirectory`), so the same mapping applies to the paths of `files/` and of the anchors.
 
 ### 2.3 Anchor-Based Idempotent Patching & Non-Guessing Fallback
@@ -132,8 +132,8 @@ modules/<id>/
 Shared integration files carry unobtrusive comment anchors where optional modules plug in:
 
 - **API (`apps/api/`):** `Cargo.toml`, `src/lib.rs` (`AppState`, `build_router`), `src/main.rs`, `src/config.rs`, `.env.example`, and `tests/common/mod.rs` (`TestApp` builds `AppState` by itself, so no integration test compiles while a new field is missing there). New `.proto` files need no anchor: `build.rs` and `buf.yaml` pick up everything under `proto/`.
-- **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml`, `.github/workflows/web-app-ci.yml` (the service containers of `standard-e2e`), and `apps/web/scripts/test-e2e-standard.ts` (starts and stops only `postgres`; see the open points in section 5).
-- **IaC (`infra/aws/standard/`):** `lib/app.ts` (assembles the stacks; `bin/app.ts` only calls it), `lib/config.ts`, `lib/service-stack.ts`, and `lib/network-stack.ts` when a module needs a gateway endpoint (`kvs`).
+- **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml`, and `.github/workflows/web-app-ci.yml` (the service containers of `standard-e2e`). `apps/web/scripts/test-e2e-standard.ts` needs no anchor: in a derived project it starts every service of `compose.yaml`, which has only `postgres` and the services of the modules. In this repository, `--profile standard` also selects `firestore-emulator`, so it starts only `postgres` here.
+- **IaC (`infra/aws/standard/`):** `lib/app.ts` (assembles the stacks; `bin/app.ts` only calls it), `lib/config.ts`, `lib/service-stack.ts`, `lib/network-stack.ts` when a module needs a gateway endpoint (`kvs`), and `test/stacks.test.ts`, which checks the exact list of stacks.
 - **Web (`apps/web/`, only when needed by a module):** `.env.example`, `src/env.ts` (`vite dev` passes only the variables declared there to `$app/env/private`), `src/lib/server/standard/api-client.ts` (the client of the RPCs that the module adds), and `src/lib/server/security-headers.ts` (CSP for the bucket of `files`).
 
 Some files need more than an anchor in this repository:
@@ -145,7 +145,7 @@ Some files need more than an anchor in this repository:
 
 Patching rules:
 
-1. **Idempotency:** Every inserted snippet is wrapped in module markers (e.g., `// arat:module:<id>:start` ... `// arat:module:<id>:end` or language-appropriate comment syntax). Re-running `add <module>` checks existing markers and produces **zero diff**.
+1. **Idempotency:** Every inserted snippet is wrapped in markers that name the module and the slot (e.g., `// arat:module:<id>:start <slot>` ... `// arat:module:<id>:end <slot>` or language-appropriate comment syntax), because one module can patch several anchors of the same file. Re-running `add <module>` checks existing markers and produces **zero diff**.
 2. **No guessing on drift:** If a target file was moved, deleted, or refactored so the expected anchor is absent, `add.ts` does **not** run fuzzy regexes or AST guesses. It applies all safe file creations and matched patches, records the unmatched edit, prints the exact file path and snippet to apply manually, and returns a structured summary (with a distinct non-zero exit code when manual edits remain) so a human or coding agent can finish the wiring cleanly.
 3. **Never overwrite user edits:** If a destination file created by the module already exists with different content (outside a marker block), skip it and report the conflict unless `--force` is passed.
 
@@ -184,13 +184,15 @@ Because unselected modules are not part of the default build, CI must exercise t
   3. Initializes a separate temporary Standard project, installs the module via post-scaffold **`add <id>`**, re-runs **`add <id>`** to verify zero diff (idempotency), and removes one anchor to verify non-guessing manual fallback output.
   4. Runs the printed regeneration commands, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, module integration tests (against the local substitute container), the license notice and TypeScript stub checks, web checks when the module ships UI/CSP hooks, and `cdk` lint/check/test for AWS modules.
 
+The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:modules` in `Scripts CI`). The checks of real modules, including step 4, come with the first one (`#439`).
+
 ---
 
 ## 3. Phased Module Roadmap & Cloud Scope
 
 | Order | Issue | Module ID | Store / Pattern | Cloud Scope | Lowest Monthly Cost (Tokyo) | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **0** | [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) | *(framework)* | `modules/`, anchors, `scripts/add.ts`, `--with`, `.arat.json`, CI verifier | Framework (all Standard clouds) | `$0` | Proposed (this ADR) |
+| **0** | [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) | *(framework)* | `modules/`, anchors, `scripts/add.ts`, `--with`, `.arat.json`, CI verifier | Framework (all Standard clouds) | `$0` | Implemented |
 | **1 (Pilot 1)** | [#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) | `orchestration` | Idempotent cross-domain saga in PostgreSQL 18 (`FORCE RLS`, 2 tables)[^issue-439] | Cloud-agnostic (`gcp`, `aws`, `azure`) | `$0` fixed (existing PG) | Planned |
 | **2 (Pilot 2)** | [#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) | `files` | Amazon S3 presigned `PUT` (checksum + `If-None-Match`), `app.files` FK, daily GC, local `versity/versitygw`[^issue-435] | `aws` initially | `$0` fixed (`~$0.025/GB-mo` + requests) | Planned |
 | **3** | [#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) | `kvs` | Amazon DynamoDB on-demand (tenant+kind PK, TTL + read-time expiry filter, strong reads), local `amazon/dynamodb-local`[^issue-436] | `aws` initially | `$0` fixed (`~$0.72/M` W, `~$0.14/M` R) | Planned |
@@ -225,11 +227,9 @@ Because unselected modules are not part of the default build, CI must exercise t
   - Standard template files (the list in 2.3) and the strings in `scripts/init.ts` must carry small, well-commented anchor markers.
   - Projects created before this ADR is implemented have no anchors. For them, `add` creates the files and prints the other edits.
   - Running per-module CI verification increases CI minutes when `modules/**` or anchor files change (mitigated by path filters).
-- **Open points to finalize during implementation PRs:**
-  - Exact JSON schema of `modules/*/module.json` and `.arat.json` (in `#434` framework PR).
+- **Open points to finalize in the PRs of the modules:**
   - What continues unfinished work of `orchestration` (`#439`) on GCP Standard and in Azure `dev`: only the next request with the same ID, or also a scheduled trigger, with its cost.
   - How a job that looks across tenants (the background task of `orchestration`, the daily cleanup of `files`) finds its rows. The API connects as `app_user`, which is subject to `FORCE RLS`. One way is a `SECURITY DEFINER` function that returns only tenant IDs, like the membership helpers, with the work itself done per tenant under RLS.
-  - Whether `test-e2e-standard.ts` starts every service of `compose.yaml` instead of carrying an anchor. In a derived project, `compose.yaml` has only `postgres` and the services of its modules. In this repository, `--profile standard` also selects `firestore-emulator`, so the script has to keep naming `postgres` here.
   - Whether `files` (`#435`) should ship a reusable `shadcn-svelte` file-upload component under `apps/web/src/lib/components/` inside `modules/files/files/`.
   - Live AWS verification of S3 CORS + `If-None-Match` + `x-amz-checksum-sha256` + `ListBucket` behavior (`#435`) and DynamoDB PITR + VPC Gateway Endpoint (`#436`).
   - Re-evaluation of Aurora DSQL (`#437`) after `#434`, `#439`, `#435`, and `#436` are proven.

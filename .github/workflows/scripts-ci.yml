@@ -5,6 +5,7 @@ on:
     branches: ["main"]
     paths:
       - "scripts/**"
+      - "modules/**"
       - "package.json"
       - ".bun-version"
       - "apps/web/Dockerfile"
@@ -21,12 +22,22 @@ on:
       - "apps/native/src-tauri/capabilities/default.json"
       - "apps/native/src-tauri/gen/android/**"
       - "apps/native/src-tauri/gen/apple/**"
+      # Files with `arat:module:*` anchors: test:modules checks them in generated Standard projects.
+      - "apps/api/Cargo.toml"
+      - "apps/api/.env.example"
+      - "apps/web/.env.example"
+      - "apps/web/src/env.ts"
+      - "apps/web/src/lib/server/security-headers.ts"
+      - "apps/web/src/lib/server/standard/api-client.ts"
+      - "infra/aws/standard/lib/**"
+      - "infra/aws/standard/test/stacks.test.ts"
       - "compose.yaml"
       - "docker/**"
       - ".github/workflows/**"
   pull_request:
     paths:
       - "scripts/**"
+      - "modules/**"
       - "package.json"
       - ".bun-version"
       - "apps/web/Dockerfile"
@@ -43,6 +54,15 @@ on:
       - "apps/native/src-tauri/capabilities/default.json"
       - "apps/native/src-tauri/gen/android/**"
       - "apps/native/src-tauri/gen/apple/**"
+      # Files with `arat:module:*` anchors: test:modules checks them in generated Standard projects.
+      - "apps/api/Cargo.toml"
+      - "apps/api/.env.example"
+      - "apps/web/.env.example"
+      - "apps/web/src/env.ts"
+      - "apps/web/src/lib/server/security-headers.ts"
+      - "apps/web/src/lib/server/standard/api-client.ts"
+      - "infra/aws/standard/lib/**"
+      - "infra/aws/standard/test/stacks.test.ts"
       - "compose.yaml"
       - "docker/**"
       - ".github/workflows/**"
@@ -115,6 +135,9 @@ jobs:
           if (failed) process.exit(1);
           console.log("All third-party GitHub Actions in .github/workflows/ are pinned to 40-character commit SHAs.");
           '
+
+      - name: Run Optional Modules Framework Tests
+        run: bun run test:modules
 
       - name: Run Scaffold CLI Tests
         run: bun run test:scaffold

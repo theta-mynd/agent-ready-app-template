@@ -22,6 +22,7 @@ pub struct AppConfig {
     pub port: u16,
     pub database_max_connections: u32,
     pub auto_create_personal_tenant: bool,
+    // arat:module:api-config-fields
 }
 
 impl AppConfig {
@@ -104,12 +105,15 @@ impl AppConfig {
             _ => DEFAULT_AUTO_CREATE_PERSONAL_TENANT,
         };
 
+        // arat:module:api-config-parse
+
         Ok(Self {
             database_url,
             internal_api_jwt_secret,
             port,
             database_max_connections,
             auto_create_personal_tenant,
+            // arat:module:api-config-init
         })
     }
 }
