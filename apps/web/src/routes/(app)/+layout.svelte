@@ -19,6 +19,13 @@ const pageTitles = $derived<Record<string, string>>({
 	'/account/passkey': m.nav_user_passkeys()
 });
 
+// The skeleton takes the place of the page only when another page is coming. A navigation within a page (its query: a
+// page number, a filter) keeps what the user has typed, opened and selected there.
+const nextPage = $derived(
+	navigating.to && navigating.to.url.pathname !== navigating.from?.url.pathname
+		? navigating.complete
+		: null
+);
 const activePathname = $derived(navigating.to?.url.pathname ?? page.url.pathname);
 
 const currentTitle = $derived.by(() => {
@@ -58,7 +65,7 @@ const currentTitle = $derived.by(() => {
 		</header>
 
 		<div class="flex flex-1 flex-col gap-4 p-4 pt-0">
-			{#await navigating.complete}
+			{#await nextPage}
 				<div
 					class="flex flex-1 flex-col gap-4"
 					role="status"

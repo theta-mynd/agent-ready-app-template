@@ -119,6 +119,19 @@ test.describe(`${ARCHITECTURE_TITLE} architecture smoke tests`, () => {
 		await expect(page).toHaveURL(/\/licenses$/);
 		await expect(appShell.breadcrumbItem('Licenses')).toBeVisible();
 
+		// Changing only the URL query must keep the mounted page and its input state intact.
+		const licenseSearch = page.locator('input[type="search"]');
+		await licenseSearch.fill('svelte');
+		await page.evaluate(() => {
+			const link = document.createElement('a');
+			link.href = '/licenses?page=2';
+			link.textContent = 'Query navigation check';
+			document.querySelector('main')?.append(link);
+		});
+		await page.getByRole('link', { name: 'Query navigation check' }).click();
+		await expect(page).toHaveURL(/\/licenses\?page=2$/);
+		await expect(licenseSearch).toHaveValue('svelte');
+
 		await appShell.selectTheme('Dark');
 		await expect(appShell.html).toHaveClass(/\bdark\b/);
 
