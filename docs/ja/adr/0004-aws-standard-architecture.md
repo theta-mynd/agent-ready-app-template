@@ -108,7 +108,7 @@ Browser / Tauri
 
 - **Layer 1（ネットワーク境界）:** ワークロード・DB すべて Public IP なし。`AlbSecurityGroup`（CloudFront のみ）→ `apps/web` → `ApiSecurityGroup`（`apps/web` SG のみ）→ `DbSecurityGroup`（`apps/web`/`apps/api`/`Job` SG のみ）の最小許可。
 - **Layer 2（サービス間分離）:** ECS Service Connect（`<prefix>.internal`）+ SG で隔離。GCP メタデータ OIDC トークン取得（`getGcpIdToken`）は AWS 環境では自動的にスキップされるため、`apps/web` の Connect RPC クライアントをそのまま利用可能。
-- **Layer 3（署名付きユーザー表明 & テナント所属確認）:** [ADR-0002](./0002-standard-architecture.md) と完全同一（60 秒 TTL HMAC-SHA256 `x-app-user-token` + `app.tenant_memberships` 検証）。
+- **Layer 3（署名付きユーザー表明 & テナント所属確認）:** [ADR-0002](./0002-standard-architecture.md) と完全同一（60 秒 TTL HMAC-SHA256 `x-app-user-token` の `sub` / `email` / fail-closed `email_verified` / 任意 `tid` 検証、認証済み招待受諾、`app.tenant_memberships` 検証）。組織テナント（`api-migrate` タスクでの `--create-tenant`）、メンバー・招待管理 RPC、および CDK の `autoCreatePersonalTenant` 設定（`AUTO_CREATE_PERSONAL_TENANT`、既定 `true`）も [ADR-0002](./0002-standard-architecture.md) に準拠。
 - **Layer 4（PostgreSQL スキーマ・ロール・FORCE RLS 分離）:** `dbadmin`（`db-bootstrap` 専用）、`migrator`（`api-migrate` 専用）、`auth_user`（`auth.*` DML のみ）、`app_user`（`app.*` DML のみ、`NOBYPASSRLS`）の 4 ロール分離と `set_config('app.current_tenant_id', $1, true)` による fail-closed RLS をそのまま適用。
 
 ---

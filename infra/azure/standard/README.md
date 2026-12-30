@@ -154,6 +154,15 @@ az deployment group create \
     apiContainerImage="${ACR_LOGIN_SERVER}/api:${TAG}"
 ```
 
+**Optional — Organization tenants (`autoCreatePersonalTenant`):** Defaults to `true` (`AUTO_CREATE_PERSONAL_TENANT=true` on the `api` Container App). Set `autoCreatePersonalTenant = false` in your `.bicepparam` for organization-only B2B deployments where users without a tenant see `/no-tenant` until invited. Create an organization tenant by triggering the `api-migrate` Container Apps Job with overridden args:
+
+```bash
+az containerapp job start \
+  --resource-group "$RG" \
+  --name "$API_MIGRATE_JOB" \
+  --args "--create-tenant" "Acme Corp" "--owner" "alice@example.com"
+```
+
 Verify the public `/api/health` endpoint:
 
 ```bash

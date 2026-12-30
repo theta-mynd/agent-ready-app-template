@@ -161,6 +161,12 @@ variable "allowed_domains" {
   default     = ""
 }
 
+variable "auto_create_personal_tenant" {
+  description = "Automatically create a personal tenant workspace on first sign-in in apps/api (set false for organization-only B2B deployments)."
+  type        = bool
+  default     = true
+}
+
 variable "app_url" {
   description = "Public HTTPS base URL of the app (e.g. Cloud Run *.run.app URL or custom domain). Sets PUBLIC_APP_URL and BETTER_AUTH_URL."
   type        = string

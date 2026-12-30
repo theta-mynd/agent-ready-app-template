@@ -108,7 +108,7 @@ Browser / Tauri
 
 - **Layer 1（ネットワーク境界）:** PostgreSQL は `publicNetworkAccess: 'Disabled'`（NSG で `snet-aca` からの TCP `5432` のみ許可）。`apps/api` は `external: false` により環境外から HTTP `404` で遮断。
 - **Layer 2（サービス間隔離）:** 同一 Container Apps Environment 内の組み込み Envoy（`http://api`）のみで通信（任意で `INTERNAL_API_KEY` を重畳可能）。
-- **Layer 3（ユーザー表明とテナント所属検証）:** `apps/web` が `INTERNAL_API_JWT_SECRET`（Key Vault 参照）で 60 秒 JWT（`x-app-user-token`）を署名し、`apps/api` が署名・期限・`app.tenant_memberships` を検証。
+- **Layer 3（ユーザー表明とテナント所属検証）:** `apps/web` が `INTERNAL_API_JWT_SECRET`（Key Vault 参照）で 60 秒 JWT（`x-app-user-token`: `sub` / `email` / fail-closed `email_verified` / 任意 `tid`）を署名し、`apps/api` が署名・期限・認証済み招待受諾・`app.tenant_memberships` を検証。組織テナント（`api-migrate` Job での `--create-tenant`）、メンバー・招待管理 RPC、および Bicep の `autoCreatePersonalTenant` パラメータ（`AUTO_CREATE_PERSONAL_TENANT`、既定 `true`）は [ADR-0002](./0002-standard-architecture.md) に準拠。
 - **Layer 4（PostgreSQL ロール分離 & `FORCE RLS`）:** `pgadmin`（`db-bootstrap` 専用）、`migrator`（`api-migrate` 専用、`search_path = migrations`）、`auth_user`（`apps/web` 専用、`auth.*` DML のみ、`NOBYPASSRLS`）、`app_user`（`apps/api` 専用、`app.*` DML のみ、`NOBYPASSRLS`）の 4 ロールに分離し、全テナントテーブルへフェイルクローズな `FORCE ROW LEVEL SECURITY` を適用。
 
 ### 4.5 案 B（下流プロジェクト向け構想）: 完全パスワードレス Microsoft Entra Managed Identity DB 認証

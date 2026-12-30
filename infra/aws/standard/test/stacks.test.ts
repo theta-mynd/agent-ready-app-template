@@ -219,7 +219,11 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
     ]);
 
     const apiContainer = taskDefs['agent-ready-app-dev-api'].ContainerDefinitions[0];
+    const apiEnv = Object.fromEntries(
+      apiContainer.Environment.map((e: { Name: string; Value: unknown }) => [e.Name, e.Value]),
+    );
     const apiSecretNames = apiContainer.Secrets.map((s: { Name: string }) => s.Name).sort();
+    expect(apiEnv.AUTO_CREATE_PERSONAL_TENANT).toBe('true');
     expect(apiSecretNames).toEqual(['DATABASE_URL', 'INTERNAL_API_JWT_SECRET']);
 
     const migrateContainer = taskDefs['agent-ready-app-dev-api-migrate'].ContainerDefinitions[0];
@@ -244,6 +248,25 @@ describe('AWS Standard CDK stacks (dev & prod)', () => {
       ([, r]) => r.Properties.FromPort === 5432 && r.Properties.ToPort === 5432,
     );
     expect(dbIngress).toHaveLength(3);
+  });
+
+  it('propagates autoCreatePersonalTenant=false to the api task definition and rejects invalid values', () => {
+    const { stacks, report } = synth({ env: 'dev', autoCreatePersonalTenant: 'false' });
+    expect(violations(report)).toEqual([]);
+    const service = stacks.AgentReadyAppDevService;
+    const taskDefs: Record<string, Resource['Properties']> = Object.fromEntries(
+      resources(service, 'AWS::ECS::TaskDefinition').map(([, r]) => [String(r.Properties.Family), r.Properties]),
+    );
+    const apiEnv = Object.fromEntries(
+      taskDefs['agent-ready-app-dev-api'].ContainerDefinitions[0].Environment.map(
+        (e: { Name: string; Value: unknown }) => [e.Name, e.Value],
+      ),
+    );
+    expect(apiEnv.AUTO_CREATE_PERSONAL_TENANT).toBe('false');
+
+    expect(() => resolveConfig((key) => ({ env: 'dev', autoCreatePersonalTenant: 'maybe' })[key])).toThrow(
+      /autoCreatePersonalTenant/,
+    );
   });
 
   it('tightens ALB SG to CloudFront-VPCOrigins-Service-SG when cloudFrontOriginSecurityGroupId is provided', () => {

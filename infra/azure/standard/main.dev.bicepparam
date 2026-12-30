@@ -38,6 +38,8 @@ param auth = {
   googleClientId: ''
 }
 
+param autoCreatePersonalTenant = true
+
 param scale = {
   webMinReplicas: 0
   webMaxReplicas: 3
