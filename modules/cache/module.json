@@ -48,6 +48,12 @@
     },
     {
       "kind": "anchor",
+      "target": "apps/api/about.toml",
+      "anchor": "arat:module:api-accepted-licenses",
+      "content": "\"BSL-1.0\","
+    },
+    {
+      "kind": "anchor",
       "target": "apps/api/src/lib.rs",
       "anchor": "arat:module:api-mods",
       "content": "pub mod cache;"

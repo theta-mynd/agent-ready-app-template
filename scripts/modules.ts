@@ -98,6 +98,7 @@ export interface StandardModuleAnchorSpec {
 export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 	{ path: 'apps/api/Cargo.toml', anchor: 'arat:module:api-dependencies' },
 	{ path: 'apps/api/Cargo.toml', anchor: 'arat:module:api-dev-dependencies' },
+	{ path: 'apps/api/about.toml', anchor: 'arat:module:api-accepted-licenses' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-mods' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-state-fields' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-rpc-routes' },
