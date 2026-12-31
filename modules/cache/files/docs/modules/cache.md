@@ -94,6 +94,25 @@ pub async fn after_item_committed(state: &crate::AppState, tenant_id: Uuid) {
 }
 ```
 
+## Testing with the Cache
+
+A row that a test changes with SQL does not pass through the API. Nothing calls `forget` for it, so a value that was cached before is still returned until `keep` ends.
+
+- **API tests:** every test has its own database, but all of them, and the runs before, share the local Valkey. Do not give a tenant a fixed ID, and change the rows through the RPC that calls `forget`.
+- **E2E specs:** the tests of a group are signed in as the same user, with the same tenant. Call `clearCache` when the rows are in place, before the page opens:
+
+```ts
+// apps/web/e2e/dashboard.spec.ts
+import { clearCache } from './cache';
+
+await sql('TRUNCATE app.items');
+await sql("INSERT INTO app.items (tenant_id, title) SELECT id, 'First' FROM app.tenants");
+await clearCache();
+await page.goto('/dashboard');
+```
+
+`clearCache` empties the whole Valkey. For the other `--parallel` groups that only means computing their values again, but do not run it while `cargo test` uses the same Valkey.
+
 ## Local Development
 
 Root `compose.yaml` runs `valkey/valkey:9-alpine` as a single-node **cluster** (matching ElastiCache Serverless) with slots `0..=16383` assigned automatically on `${COMPOSE_HOST_IP:-127.0.0.1}:${VALKEY_PORT:-6379}:6379`.
