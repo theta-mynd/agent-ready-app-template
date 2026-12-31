@@ -188,6 +188,7 @@ jobs:
         working-directory: apps/web
         run: bunx playwright install --with-deps chromium
 
+      # arat:module:ci-e2e-setup
       - name: Run Playwright Standard E2E Tests
         if: steps.check-api.outputs.exists == 'true'
         working-directory: apps/web

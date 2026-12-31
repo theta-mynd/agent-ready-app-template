@@ -71,6 +71,8 @@ jobs:
             cloud: aws
           - id: kvs
             cloud: aws
+          - id: cache
+            cloud: aws
     services:
       postgres:
         image: postgres:18-alpine
@@ -174,6 +176,26 @@ jobs:
             psql -h 127.0.0.1 -p 5432 -U migrator -d app -v ON_ERROR_STOP=1 -f "$f"
           done
 
+      - name: Start Valkey 9 (Cluster Mode)
+        if: matrix.id == 'cache'
+        run: |
+          set -euo pipefail
+          docker run -d --rm --name valkey -p 127.0.0.1:6379:6379 valkey/valkey:9-alpine \
+            valkey-server --port 6379 --cluster-enabled yes --cluster-config-file /tmp/nodes.conf \
+            --cluster-node-timeout 5000 --cluster-announce-ip 127.0.0.1 \
+            --cluster-announce-port 6379 --appendonly no --save ""
+          for _ in $(seq 1 60); do
+            if docker exec valkey valkey-cli ping >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          docker exec valkey valkey-cli cluster addslotsrange 0 16383 >/dev/null
+          for _ in $(seq 1 60); do
+            if docker exec valkey valkey-cli cluster info | grep -q 'cluster_state:ok'; then exit 0; fi
+            sleep 0.5
+          done
+          echo "Valkey cluster did not reach cluster_state:ok" >&2
+          exit 1
+
       - name: Check Rust API Formatting, Clippy, Licenses, Migrations & Tests
         env:
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
@@ -189,10 +211,13 @@ jobs:
           KVS_DYNAMODB_ENDPOINT: ${{ matrix.id == 'kvs' && 'http://127.0.0.1:8000' || '' }}
           KVS_DYNAMODB_ACCESS_KEY_ID: localdevdynamodbkey
           KVS_DYNAMODB_SECRET_ACCESS_KEY: localdevdynamodbsecret
+          CACHE_ENDPOINT: ${{ matrix.id == 'cache' && '127.0.0.1' || '' }}
+          CACHE_PORT: "6379"
+          CACHE_TLS: "false"
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/apps/api"
-          if [ "${{ matrix.id }}" = "files" ] || [ "${{ matrix.id }}" = "kvs" ]; then
+          if [ "${{ matrix.id }}" = "files" ] || [ "${{ matrix.id }}" = "kvs" ] || [ "${{ matrix.id }}" = "cache" ]; then
             cargo check
             cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs
           fi

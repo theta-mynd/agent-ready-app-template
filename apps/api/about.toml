@@ -22,6 +22,7 @@ accepted = [
     "Unicode-3.0",
     "Zlib",
     "CDLA-Permissive-2.0",
+    # arat:module:api-accepted-licenses
 ]
 
 # Skip this private application crate (`publish = false` in Cargo.toml) so the

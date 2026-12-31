@@ -24,6 +24,7 @@ on:
       - "apps/native/src-tauri/gen/apple/**"
       # Files with `arat:module:*` anchors: test:modules checks them in generated Standard projects.
       - "apps/api/Cargo.toml"
+      - "apps/api/about.toml"
       - "apps/api/.env.example"
       - "apps/web/.env.example"
       - "apps/web/src/env.ts"
@@ -56,6 +57,7 @@ on:
       - "apps/native/src-tauri/gen/apple/**"
       # Files with `arat:module:*` anchors: test:modules checks them in generated Standard projects.
       - "apps/api/Cargo.toml"
+      - "apps/api/about.toml"
       - "apps/api/.env.example"
       - "apps/web/.env.example"
       - "apps/web/src/env.ts"
