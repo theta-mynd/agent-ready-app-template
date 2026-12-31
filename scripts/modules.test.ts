@@ -1092,6 +1092,37 @@ describe('real modules/ catalog end-to-end installation', () => {
 		}
 	});
 
+	it('asks for a manual edit when an older project has chrono without the serde feature that kvs needs', () => {
+		const cargo = readFileSync(join(REPO_ROOT, 'apps/api/Cargo.toml'), 'utf8');
+		const cargoWithoutSerde = cargo.replace(/^(chrono = .*)"serde", /m, '$1');
+		expect(cargoWithoutSerde).not.toBe(cargo);
+		const catalogDir = join(REPO_ROOT, 'modules');
+		const planCargoPatches = (content: string) => {
+			const projectDir = makeTempDir();
+			try {
+				writeMinimalProject(projectDir, { 'apps/api/Cargo.toml': content });
+				return planModuleAdd({
+					module: loadModuleCatalog(catalogDir).get('kvs')!,
+					moduleDir: join(catalogDir, 'kvs'),
+					projectRoot: projectDir,
+					project: detectStandardProject(projectDir)
+				}).patches.filter((patch) => patch.targetRelPath === 'apps/api/Cargo.toml');
+			} finally {
+				rmSync(projectDir, { recursive: true, force: true });
+			}
+		};
+
+		const [current, ...otherCurrent] = planCargoPatches(cargo);
+		expect(otherCurrent).toEqual([]);
+		expect(current.kind).toBe('patch');
+		expect(current.nextContent?.match(/^chrono\s*=/gm)?.length).toBe(1);
+
+		const [older] = planCargoPatches(cargoWithoutSerde);
+		expect(older.kind).toBe('manual');
+		expect(older.manual?.reason).toContain('Key "chrono" already exists');
+		expect(older.manual?.snippet).toContain('"serde"');
+	});
+
 	it('installs orchestration, files, kvs, and cache together on AWS Standard (both orders) without duplicate Cargo keys', () => {
 		for (const order of [
 			['orchestration', 'files', 'kvs', 'cache'],

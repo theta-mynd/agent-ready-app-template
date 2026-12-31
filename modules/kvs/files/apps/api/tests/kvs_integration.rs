@@ -78,6 +78,28 @@ impl KvsItem for DateEntryItem {
     }
 }
 
+/// The item of the usage example in `docs/modules/kvs.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TimedItem {
+    user_id: String,
+    draft_id: String,
+    body: String,
+    saved_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
+impl KvsItem for TimedItem {
+    const KIND: &'static str = "timed";
+
+    fn key(&self) -> KvsKey {
+        KvsKey::single(self.user_id.as_str()).push(self.draft_id.as_str())
+    }
+
+    fn expires_at(&self) -> Option<DateTime<Utc>> {
+        self.expires_at
+    }
+}
+
 static TABLE_INIT: OnceCell<()> = OnceCell::const_new();
 
 fn endpoint() -> String {
@@ -540,6 +562,33 @@ fn counter(count: i64, expires_at_ms: Option<i64>) -> DraftItem {
         body: count.to_string(),
         expires_at_ms,
     }
+}
+
+#[tokio::test]
+async fn keeps_the_times_in_an_item_exactly() {
+    let store = test_store().await;
+    let tenant = Uuid::new_v4();
+    // `Utc::now()` has nanoseconds, and the item keeps all of them.
+    let saved_at =
+        Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap() + Duration::from_nanos(123_456_789);
+    let live = TimedItem {
+        user_id: "u-time".to_string(),
+        draft_id: "live".to_string(),
+        body: "body".to_string(),
+        saved_at,
+        expires_at: Some(Utc::now() + Duration::from_secs(3_600)),
+    };
+    let expired = TimedItem {
+        draft_id: "expired".to_string(),
+        expires_at: Some(saved_at),
+        ..live.clone()
+    };
+    store.put(tenant, &live).await.unwrap();
+    store.put(tenant, &expired).await.unwrap();
+
+    let options = ListOptions::new().with_prefix(KvsKey::single("u-time"));
+    let page = store.list::<TimedItem>(tenant, options).await.unwrap();
+    assert_eq!(page.items, vec![live]);
 }
 
 #[tokio::test]

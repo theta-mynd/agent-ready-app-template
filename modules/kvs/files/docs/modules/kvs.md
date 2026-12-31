@@ -86,7 +86,8 @@ pub struct Draft {
     pub user_id: String,
     pub draft_id: String,
     pub body: String,
-    pub expires_at_ms: Option<i64>,
+    pub saved_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 impl KvsItem for Draft {
@@ -97,7 +98,7 @@ impl KvsItem for Draft {
     }
 
     fn expires_at(&self) -> Option<DateTime<Utc>> {
-        self.expires_at_ms.and_then(DateTime::from_timestamp_millis)
+        self.expires_at
     }
 }
 

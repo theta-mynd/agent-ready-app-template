@@ -44,7 +44,7 @@
       "target": "apps/api/Cargo.toml",
       "anchor": "arat:module:api-dependencies",
       "dedupeTomlKeys": true,
-      "content": "aws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-sdk-dynamodb = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-types = \"1\""
+      "content": "chrono = { version = \"0.4\", default-features = false, features = [\"clock\", \"serde\", \"std\"] }\naws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-sdk-dynamodb = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-types = \"1\""
     },
     {
       "kind": "anchor",
