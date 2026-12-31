@@ -1,14 +1,17 @@
 // The cache, for the specs of pages that show a cached value.
 // See "Testing with the Cache" in `docs/modules/cache.md`.
+import { existsSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { envFileValue } from './env-file';
+import { parseEnv } from 'node:util';
 
 const API_ENV_FILE = fileURLToPath(new URL('../../api/.env', import.meta.url));
 
 /** A setting of `apps/api`: from the shell (as in CI), or from `apps/api/.env`. An empty one in the shell counts. */
-const apiSetting = (name: string) =>
-	(process.env[name] ?? envFileValue(name, API_ENV_FILE))?.trim();
+function apiSetting(name: string): string | undefined {
+	const file = existsSync(API_ENV_FILE) ? readFileSync(API_ENV_FILE, 'utf8') : '';
+	return (process.env[name] ?? parseEnv(file)[name])?.trim();
+}
 
 /**
  * Empties the local Valkey. Rows changed with `sql` do not pass through the API, so nothing calls `forget` for
