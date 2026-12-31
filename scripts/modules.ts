@@ -98,6 +98,7 @@ export interface StandardModuleAnchorSpec {
 export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 	{ path: 'apps/api/Cargo.toml', anchor: 'arat:module:api-dependencies' },
 	{ path: 'apps/api/Cargo.toml', anchor: 'arat:module:api-dev-dependencies' },
+	{ path: 'apps/api/about.toml', anchor: 'arat:module:api-accepted-licenses' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-mods' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-state-fields' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-rpc-routes' },
@@ -126,8 +127,10 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 	{ path: 'compose.yaml', anchor: 'arat:module:compose-services' },
 	{ path: 'compose.yaml', anchor: 'arat:module:compose-volumes' },
 	{ path: '.github/workflows/rust-api-ci.yml', anchor: 'arat:module:ci-api-services' },
+	{ path: '.github/workflows/rust-api-ci.yml', anchor: 'arat:module:ci-api-setup' },
 	{ path: '.github/workflows/rust-api-ci.yml', anchor: 'arat:module:ci-api-test-env' },
 	{ path: '.github/workflows/web-app-ci.yml', anchor: 'arat:module:ci-e2e-services' },
+	{ path: '.github/workflows/web-app-ci.yml', anchor: 'arat:module:ci-e2e-setup' },
 	{ path: '.github/workflows/web-app-ci.yml', anchor: 'arat:module:ci-e2e-test-env' },
 	{
 		path: '.github/workflows/aws-cdk-ci.yml',
@@ -216,6 +219,12 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 		path: 'infra/aws/standard/lib/service-stack.ts',
 		promotedPath: 'infra/lib/service-stack.ts',
 		anchor: 'arat:module:cdk-api-grants',
+		clouds: ['aws']
+	},
+	{
+		path: 'infra/aws/standard/lib/service-stack.ts',
+		promotedPath: 'infra/lib/service-stack.ts',
+		anchor: 'arat:module:cdk-service-connections',
 		clouds: ['aws']
 	},
 	{
