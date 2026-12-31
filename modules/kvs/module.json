@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "id": "kvs",
+  "title": "Key-Value Store in Amazon DynamoDB",
+  "description": "Tenant-scoped on-demand DynamoDB key-value store with sortable composite keys, read-time expiry filtering + TTL, strongly consistent reads, local DynamoDB Local, free Gateway VPC endpoint, and AWS CDK.",
+  "supportedVariants": ["standard"],
+  "supportedClouds": ["aws"],
+  "requires": [],
+  "monthlyCost": "$0 fixed (~$0.72/M writes, ~$0.14/M reads in Tokyo)",
+  "docsPath": "docs/modules/kvs.md",
+  "files": [
+    {
+      "source": "apps/api/src/kvs/mod.rs",
+      "target": "apps/api/src/kvs/mod.rs"
+    },
+    {
+      "source": "apps/api/src/kvs/key.rs",
+      "target": "apps/api/src/kvs/key.rs"
+    },
+    {
+      "source": "apps/api/src/kvs/store.rs",
+      "target": "apps/api/src/kvs/store.rs"
+    },
+    {
+      "source": "apps/api/tests/kvs_integration.rs",
+      "target": "apps/api/tests/kvs_integration.rs"
+    },
+    {
+      "source": "infra/aws/standard/lib/constructs/kvs-table.ts",
+      "target": "infra/aws/standard/lib/constructs/kvs-table.ts"
+    },
+    {
+      "source": "infra/aws/standard/test/kvs.test.ts",
+      "target": "infra/aws/standard/test/kvs.test.ts"
+    },
+    {
+      "source": "docs/modules/kvs.md",
+      "target": "docs/modules/kvs.md"
+    }
+  ],
+  "patches": [
+    {
+      "kind": "anchor",
+      "target": "apps/api/Cargo.toml",
+      "anchor": "arat:module:api-dependencies",
+      "dedupeTomlKeys": true,
+      "content": "aws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-sdk-dynamodb = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-types = \"1\""
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-mods",
+      "content": "pub mod kvs;"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-state-fields",
+      "content": "pub kvs: Option<Arc<kvs::KvsStore>>,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-fields",
+      "content": "pub kvs_table_name: Option<String>,\npub kvs_dynamodb_region: String,\npub kvs_dynamodb_endpoint: Option<String>,\npub kvs_dynamodb_credentials: Option<(String, String)>,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-parse",
+      "content": "let kvs_table_name = lookup(\"KVS_TABLE_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet kvs_dynamodb_region = lookup(\"KVS_DYNAMODB_REGION\")\n    .or_else(|| lookup(\"AWS_REGION\"))\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n    .unwrap_or_else(|| \"ap-northeast-1\".to_string());\nlet kvs_dynamodb_endpoint = lookup(\"KVS_DYNAMODB_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet kvs_dynamodb_access_key_id =\n    lookup(\"KVS_DYNAMODB_ACCESS_KEY_ID\").filter(|raw| !raw.trim().is_empty());\nlet kvs_dynamodb_secret_access_key =\n    lookup(\"KVS_DYNAMODB_SECRET_ACCESS_KEY\").filter(|raw| !raw.trim().is_empty());\nlet kvs_dynamodb_credentials =\n    match (kvs_dynamodb_access_key_id, kvs_dynamodb_secret_access_key) {\n        (Some(id), Some(secret)) => Some((id, secret)),\n        (None, None) => None,\n        _ => {\n            return Err(ConfigError::Invalid {\n                name: \"KVS_DYNAMODB_ACCESS_KEY_ID\",\n                reason:\n                    \"set it together with KVS_DYNAMODB_SECRET_ACCESS_KEY, or set neither\"\n                        .to_string(),\n            });\n        }\n    };"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-init",
+      "content": "kvs_table_name,\nkvs_dynamodb_region,\nkvs_dynamodb_endpoint,\nkvs_dynamodb_credentials,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-server-setup",
+      "content": "let kvs = match config.kvs_table_name.as_deref() {\n    Some(table_name) => {\n        use agent_ready_app_api::kvs::{KvsStore, KvsStoreSettings};\n        let settings = KvsStoreSettings {\n            table_name: table_name.to_string(),\n            region: config.kvs_dynamodb_region.clone(),\n            endpoint_url: config.kvs_dynamodb_endpoint.clone(),\n            credentials: config.kvs_dynamodb_credentials.clone(),\n        };\n        let store = KvsStore::from_settings(settings).await?;\n        // Only DynamoDB Local sets explicit keys; on AWS the CDK stack creates the table.\n        if config.kvs_dynamodb_credentials.is_some()\n            && store.ensure_table_exists().await.is_err()\n        {\n            tracing::warn!(\n                \"kvs operations fail until DynamoDB Local runs and the API is restarted\"\n            );\n        }\n        Some(Arc::new(store))\n    }\n    None => None,\n};"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-state-init",
+      "content": "kvs,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/tests/common/mod.rs",
+      "anchor": "arat:module:api-test-setup",
+      "content": "let kvs = match env_or_dotenv_for_tests(\"KVS_TABLE_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n{\n    Some(table_name) => {\n        use agent_ready_app_api::kvs::{KvsStore, KvsStoreSettings};\n        let setting = |name| {\n            env_or_dotenv_for_tests(name)\n                .map(|raw| raw.trim().to_string())\n                .filter(|raw| !raw.is_empty())\n        };\n        let settings = KvsStoreSettings {\n            table_name,\n            region: setting(\"KVS_DYNAMODB_REGION\")\n                .unwrap_or_else(|| \"ap-northeast-1\".to_string()),\n            endpoint_url: setting(\"KVS_DYNAMODB_ENDPOINT\"),\n            credentials: setting(\"KVS_DYNAMODB_ACCESS_KEY_ID\")\n                .zip(setting(\"KVS_DYNAMODB_SECRET_ACCESS_KEY\")),\n        };\n        let is_local = settings.credentials.is_some();\n        let store = KvsStore::from_settings(settings)\n            .await\n            .expect(\"initialize test KvsStore\");\n        static TABLE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();\n        TABLE\n            .get_or_init(|| async {\n                // Tests that do not use the table pass without DynamoDB Local.\n                if is_local && store.ensure_table_exists().await.is_err() {\n                    eprintln!(\"kvs: no table, because DynamoDB Local does not answer\");\n                }\n            })\n            .await;\n        Some(Arc::new(store))\n    }\n    None => None,\n};"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/tests/common/mod.rs",
+      "anchor": "arat:module:api-test-state-init",
+      "content": "kvs,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/.env.example",
+      "anchor": "arat:module:api-env",
+      "content": "# Local DynamoDB server of the `kvs` module (amazon/dynamodb-local in root `compose.yaml`).\n# The port is DYNAMODB_PORT from the shell or root `.env`. The API creates the table at startup.\nKVS_TABLE_NAME=app-kvs-local\nKVS_DYNAMODB_REGION=ap-northeast-1\nKVS_DYNAMODB_ENDPOINT=http://127.0.0.1:8000\n# Keys of DynamoDB Local only. Leave them unset on AWS: the API then uses its ECS task role.\nKVS_DYNAMODB_ACCESS_KEY_ID=localdevdynamodbkey\nKVS_DYNAMODB_SECRET_ACCESS_KEY=localdevdynamodbsecret"
+    },
+    {
+      "kind": "anchor",
+      "target": "compose.yaml",
+      "anchor": "arat:module:compose-wslc",
+      "content": "#   Optional `kvs` module (DynamoDB Local):\n#     wslc run -d --rm --name dynamodb -p 127.0.0.1:8000:8000 \\\n#       amazon/dynamodb-local:3.3.2 -jar DynamoDBLocal.jar -sharedDb -inMemory"
+    },
+    {
+      "kind": "anchor",
+      "target": "compose.yaml",
+      "anchor": "arat:module:compose-services",
+      "content": "dynamodb:\n  image: amazon/dynamodb-local:3.3.2\n  command: \"-jar DynamoDBLocal.jar -sharedDb -inMemory\"\n  ports:\n    - \"${COMPOSE_HOST_IP:-127.0.0.1}:${DYNAMODB_PORT:-8000}:8000\"\n  healthcheck:\n    test: [\"CMD-SHELL\", \"test \\\"$(curl -s -o /dev/null -I -w '%{http_code}' http://127.0.0.1:8000)\\\" = \\\"400\\\"\"]\n    interval: 5s\n    timeout: 5s\n    retries: 10"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/rust-api-ci.yml",
+      "anchor": "arat:module:ci-api-services",
+      "content": "dynamodb:\n  image: amazon/dynamodb-local:3.3.2\n  ports:\n    - 8000:8000\n  options: >-\n    --health-cmd \"test \\\"$(curl -s -o /dev/null -I -w '%{http_code}' http://127.0.0.1:8000)\\\" = \\\"400\\\"\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/rust-api-ci.yml",
+      "anchor": "arat:module:ci-api-test-env",
+      "content": "KVS_TABLE_NAME: app-kvs-ci\nKVS_DYNAMODB_REGION: ap-northeast-1\nKVS_DYNAMODB_ENDPOINT: http://127.0.0.1:8000\nKVS_DYNAMODB_ACCESS_KEY_ID: localdevdynamodbkey\nKVS_DYNAMODB_SECRET_ACCESS_KEY: localdevdynamodbsecret"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/web-app-ci.yml",
+      "anchor": "arat:module:ci-e2e-services",
+      "content": "dynamodb:\n  image: amazon/dynamodb-local:3.3.2\n  ports:\n    - 8000:8000\n  options: >-\n    --health-cmd \"test \\\"$(curl -s -o /dev/null -I -w '%{http_code}' http://127.0.0.1:8000)\\\" = \\\"400\\\"\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/web-app-ci.yml",
+      "anchor": "arat:module:ci-e2e-test-env",
+      "content": "KVS_TABLE_NAME: app-kvs-ci\nKVS_DYNAMODB_REGION: ap-northeast-1\nKVS_DYNAMODB_ENDPOINT: http://127.0.0.1:8000\nKVS_DYNAMODB_ACCESS_KEY_ID: localdevdynamodbkey\nKVS_DYNAMODB_SECRET_ACCESS_KEY: localdevdynamodbsecret"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/network-stack.ts",
+      "anchor": "arat:module:cdk-vpc-gateway-endpoints",
+      "content": "DynamoDB: {\n  service: GatewayVpcEndpointAwsService.DYNAMODB,\n  subnets: [{ subnetType: SubnetType.PRIVATE_WITH_EGRESS }],\n},"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-service-imports",
+      "content": "import { KvsTable } from './constructs/kvs-table.ts';"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-service-constructs",
+      "content": "const kvs = new KvsTable(this, 'Kvs', { config });"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-api-env",
+      "content": "KVS_TABLE_NAME: kvs.table.tableName,\nKVS_DYNAMODB_REGION: this.region,"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-api-grants",
+      "content": "kvs.grantApiAccess(apiTask.taskRole);"
+    }
+  ],
+  "postInstallCommands": [
+    "cd apps/api && cargo check && cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs",
+    "cd infra && bun install && bun run lint && bun run check && bun run test"
+  ]
+}

@@ -176,7 +176,7 @@ bun run init -- --variant=light --cloud=gcp --native=none --name=my-web-app --ye
 
 ### オプションモジュール（Standard のみ）
 
-ファイルストアやキーバリューストアのように、一部のプロジェクトだけが必要とする機能は [`modules/`](../../modules/README.md) にあります。プロジェクトの作成時、または作成後に指定した場合だけ追加されます（[ADR-0009](./adr/0009-optional-modules-architecture.md)）。最新の一覧は `add --list` で確認できます。現在は `orchestration`（既存 PostgreSQL 18 の 2 テーブルを使った冪等クロスドメイン Saga・逆順取消・中断再開）と `files`（AWS Standard 向け Amazon S3 直接署名付き `PUT`・SHA-256 チェックサム・`If-None-Match`・マジックバイト検証・FK ベース日次 GC・ローカル `versitygw`・CDK）が利用可能です。
+ファイルストアやキーバリューストアのように、一部のプロジェクトだけが必要とする機能は [`modules/`](../../modules/README.md) にあります。プロジェクトの作成時、または作成後に指定した場合だけ追加されます（[ADR-0009](./adr/0009-optional-modules-architecture.md)）。最新の一覧は `add --list` で確認できます。現在は `orchestration`（既存 PostgreSQL 18 の 2 テーブルを使った冪等クロスドメイン Saga・逆順取消・中断再開）、`files`（AWS Standard 向け Amazon S3 直接署名付き `PUT`・SHA-256 チェックサム・`If-None-Match`・マジックバイト検証・FK ベース日次 GC・ローカル `versitygw`・CDK）、および `kvs`（AWS Standard 向けオンデマンド DynamoDB キーバリューストア・ソート可能複合キー・読取時期限検査＋TTL・強整合読取・ローカル `dynamodb-local`・無料 Gateway VPC Endpoint・CDK）が利用可能です。
 
 ```bash
 # プロジェクトの作成時（`bun run init -- --variant=standard ...` でも同じ --with を指定可能）

@@ -1007,4 +1007,133 @@ describe('real modules/ catalog end-to-end installation', () => {
 			}
 		}, 90_000);
 	}
+
+	it('deduplicates exact TOML keys in the same table and reports conflicts without guessing', async () => {
+		const catalogDir = makeTempDir('arat-cat-toml-');
+		const projectDir = makeTempDir('arat-proj-toml-');
+		const cargoInitial = [
+			'[dependencies]',
+			'shared-exact = "1"',
+			'shared-conflict = "1"',
+			'# arat:module:api-dependencies',
+			'',
+			'[dev-dependencies]',
+			'# arat:module:api-dev-dependencies',
+			''
+		].join('\n');
+		try {
+			writeMinimalProject(projectDir, { 'apps/api/Cargo.toml': cargoInitial });
+			createFixtureModule(
+				catalogDir,
+				{
+					id: 'toml-ok',
+					files: docsOnly('toml-ok').files,
+					patches: [
+						{
+							kind: 'anchor',
+							target: 'apps/api/Cargo.toml',
+							anchor: 'arat:module:api-dependencies',
+							dedupeTomlKeys: true,
+							content: 'shared-exact = "1"\nunique-dep = "2"'
+						},
+						{
+							kind: 'anchor',
+							target: 'apps/api/Cargo.toml',
+							anchor: 'arat:module:api-dev-dependencies',
+							dedupeTomlKeys: true,
+							content: 'shared-exact = "1"'
+						}
+					]
+				},
+				docsOnly('toml-ok').contents
+			);
+			createFixtureModule(
+				catalogDir,
+				{
+					id: 'toml-conflict',
+					files: docsOnly('toml-conflict').files,
+					patches: [
+						{
+							kind: 'anchor',
+							target: 'apps/api/Cargo.toml',
+							anchor: 'arat:module:api-dependencies',
+							dedupeTomlKeys: true,
+							content: 'shared-conflict = "2"\nshould-not-write = "1"'
+						}
+					]
+				},
+				docsOnly('toml-conflict').contents
+			);
+
+			expect(
+				await runAddCli(['toml-ok', '--dir', projectDir, '--catalog', catalogDir, '--yes'], REPO_ROOT)
+			).toBe(0);
+			const afterOk = readFileSync(join(projectDir, 'apps/api/Cargo.toml'), 'utf8');
+			expect(afterOk.match(/^shared-exact = "1"$/gm)?.length).toBe(2); // once in [dependencies], once in [dev-dependencies]
+			expect(afterOk).toContain('unique-dep = "2"');
+
+			// Re-run is idempotent.
+			expect(
+				await runAddCli(['toml-ok', '--dir', projectDir, '--catalog', catalogDir, '--yes'], REPO_ROOT)
+			).toBe(0);
+			expect(readFileSync(join(projectDir, 'apps/api/Cargo.toml'), 'utf8')).toBe(afterOk);
+
+			// Conflicting value leaves Cargo.toml untouched and exits with code 2.
+			expect(
+				await runAddCli(
+					['toml-conflict', '--dir', projectDir, '--catalog', catalogDir, '--yes'],
+					REPO_ROOT
+				)
+			).toBe(2);
+			expect(readFileSync(join(projectDir, 'apps/api/Cargo.toml'), 'utf8')).toBe(afterOk);
+		} finally {
+			rmSync(catalogDir, { recursive: true, force: true });
+			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
+	it('installs orchestration, files, and kvs together on AWS Standard (both orders) without duplicate Cargo keys', () => {
+		for (const order of [
+			['orchestration', 'files', 'kvs'],
+			['kvs', 'files']
+		]) {
+			const combinedRoot = copyTemplateRepo();
+			try {
+				runInit({
+					variant: 'standard',
+					cloud: 'aws',
+					name: 'combined-app',
+					withModules: order,
+					dryRun: false,
+					yes: true,
+					rootDir: combinedRoot,
+					skipLockfileSync: true
+				});
+				expect(existsSync(join(combinedRoot, 'modules'))).toBe(false);
+				expect(readAratManifest(combinedRoot)?.modules).toEqual(order);
+				for (const id of order) {
+					expect(existsSync(join(combinedRoot, `docs/modules/${id}.md`))).toBe(true);
+				}
+				const cargo = readFileSync(join(combinedRoot, 'apps/api/Cargo.toml'), 'utf8');
+				expect(cargo.match(/^aws-config\s*=/gm)?.length).toBe(1);
+				expect(cargo.match(/^aws-smithy-http-client\s*=/gm)?.length).toBe(1);
+				expect(cargo.match(/^aws-smithy-types\s*=/gm)?.length).toBe(1);
+				expect(cargo).toContain('aws-sdk-s3');
+				expect(cargo).toContain('aws-sdk-dynamodb');
+				const networkStack = readFileSync(
+					join(combinedRoot, 'infra/lib/network-stack.ts'),
+					'utf8'
+				);
+				expect(networkStack).toContain('GatewayVpcEndpointAwsService.DYNAMODB');
+				const serviceStack = readFileSync(
+					join(combinedRoot, 'infra/lib/service-stack.ts'),
+					'utf8'
+				);
+				expect(serviceStack).toContain('FilesBucket');
+				expect(serviceStack).toContain('KvsTable');
+			} finally {
+				rmSync(combinedRoot, { recursive: true, force: true });
+			}
+		}
+	}, 90_000);
 });
