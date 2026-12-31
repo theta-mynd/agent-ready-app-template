@@ -30,6 +30,10 @@
       "target": "apps/api/src/files/rpc.rs"
     },
     {
+      "source": "apps/api/tests/files/mod.rs",
+      "target": "apps/api/tests/files/mod.rs"
+    },
+    {
       "source": "apps/api/tests/files_integration.rs",
       "target": "apps/api/tests/files_integration.rs"
     },
@@ -52,6 +56,10 @@
     {
       "source": "apps/web/src/lib/server/standard/files.ts",
       "target": "apps/web/src/lib/server/standard/files.ts"
+    },
+    {
+      "source": "apps/web/e2e/files.ts",
+      "target": "apps/web/e2e/files.ts"
     },
     {
       "source": "apps/web/tests/server/files-csp.test.ts",

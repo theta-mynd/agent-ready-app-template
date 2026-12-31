@@ -214,6 +214,49 @@ let (record, content) = store.read_bytes(tenant.id, import_file_id, 5 * 1024 * 1
 - If the domain transaction fails after `put_bytes`, or S3 does not answer, the [garbage collection](#daily-garbage-collection) removes what is left.
 - `read_bytes` refuses a file over the given limit before it reads the content, and compares the content with the stored SHA-256.
 
+## Testing a Domain That Stores Files
+
+The module installs helpers for the tests of your own domains. In a test of the API, `store_file` replaces the upload, and `open_link` opens a link of a response like a browser:
+
+```rust
+// apps/api/tests/projects_integration.rs
+mod common;
+mod files;
+
+use files::{open_link, request_upload, store_file, VALID_PNG};
+
+let cover = store_file(&app, tenant_id, &alice, "avatar", "image/png", "cover.png", VALID_PNG).await;
+let project = json!({ "tenantId": tenant_id, "coverFileId": cover });
+let (status, body) = app.call("/project.v1.ProjectService/CreateProject", &alice, project).await;
+assert_eq!(status, StatusCode::OK, "{body}");
+let (content, _) = open_link(body["project"]["coverUrl"].as_str().unwrap()).await;
+assert_eq!(content, VALID_PNG);
+
+// What the policy of the purpose refuses, without a file of that size.
+let too_large = 5 * 1024 * 1024 + 1;
+let (_, body) = request_upload(&app, tenant_id, &alice, "avatar", "image/png", too_large).await;
+assert_eq!(error_reason(&body).as_deref(), Some("file_too_large"));
+```
+
+In an E2E spec, `pickFile` returns when the file is uploaded and the form can be sent:
+
+```ts
+// apps/web/e2e/projects.spec.ts
+import { expectPicture, PICTURE, pickFile, stopFiles } from './files';
+
+await pickFile(page.getByLabel('Cover'));
+await page.getByRole('button', { name: 'Save' }).click();
+await expectPicture(page.getByRole('img', { name: 'Cover' }));
+
+// `FileField` refuses a file over `maxBytes` before it uploads anything.
+const buffer = Buffer.alloc(5 * 1024 * 1024 + 1);
+await page.getByLabel('Cover').setInputFiles({ ...PICTURE, buffer });
+await expect(page.getByRole('alert')).toHaveText('The file must be 5 MB or smaller.');
+
+// S3 does not answer.
+await stopFiles(page);
+```
+
 ## Security & Isolation Guarantees
 
 - **Single key generator:** `files::object_key(tenant_id, file_id)` always generates `files/<tenant_id>/<file_id>`. An upload link cannot replace an object (`If-None-Match: *`).
