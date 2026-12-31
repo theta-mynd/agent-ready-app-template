@@ -103,12 +103,7 @@ impl FilePolicyRegistry {
             ))
             .with_reason(ERROR_REASON_UNKNOWN_PURPOSE));
         };
-        let normalized_type = content_type
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
+        let normalized_type = normalize_content_type(content_type);
         if !policy.content_types.contains(&normalized_type.as_str()) {
             return Err(ConnectError::invalid_argument(format!(
                 "content type '{normalized_type}' is not allowed for purpose '{purpose}'"
@@ -129,6 +124,35 @@ impl FilePolicyRegistry {
         }
         Ok((purpose.to_string(), normalized_type))
     }
+
+    /// The same check for a file that the API makes itself. It may also use a purpose without a policy:
+    /// `CreateUpload` refuses such a purpose, so no user can upload a file that passes for one of the API.
+    pub fn validate_server_file(
+        &self,
+        purpose: &str,
+        content_type: &str,
+        size_bytes: i64,
+    ) -> Result<(String, String), ConnectError> {
+        if self.policies.contains_key(purpose.trim()) {
+            return self.validate(purpose, content_type, size_bytes);
+        }
+        if size_bytes <= 0 {
+            return Err(ConnectError::invalid_argument("file must not be empty"));
+        }
+        Ok((
+            purpose.trim().to_string(),
+            normalize_content_type(content_type),
+        ))
+    }
+}
+
+/// The media type in lower case, without parameters such as `charset`.
+fn normalize_content_type(raw: &str) -> String {
+    raw.split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
 }
 
 pub fn validate_sha256_base64(raw: &str) -> Result<String, ConnectError> {
@@ -172,18 +196,14 @@ pub fn parse_content_range_total(header: &str) -> Option<i64> {
     total.trim().parse::<i64>().ok()
 }
 
-/// Validates and strips directory components from a user-supplied filename.
-/// Returns `Ok(None)` when `raw` is empty/whitespace. Rejects control characters,
-/// `.` / `..`, and names longer than [`MAX_FILENAME_CHARS`].
+/// Strips directory components and control characters from a filename. A user cannot do much about a
+/// line break in the name of a file, so it does not refuse the upload. Returns `Ok(None)` when nothing
+/// is left of an empty name. Rejects `.` / `..`, and names longer than [`MAX_FILENAME_CHARS`].
 pub fn sanitize_filename(raw: &str) -> Result<Option<String>, ConnectError> {
-    let trimmed = raw.trim();
+    let printable: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = printable.trim();
     if trimmed.is_empty() {
         return Ok(None);
-    }
-    if trimmed.chars().any(char::is_control) {
-        return Err(ConnectError::invalid_argument(
-            "filename must not contain control characters",
-        ));
     }
     let base = trimmed.rsplit(['/', '\\']).next().unwrap_or("").trim();
     if base.is_empty() || base == "." || base == ".." {
@@ -299,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_filename_strips_paths_and_rejects_bad_input() {
+    fn sanitize_filename_strips_paths_and_control_characters() {
         assert_eq!(sanitize_filename("").unwrap(), None);
         assert_eq!(sanitize_filename("   ").unwrap(), None);
         assert_eq!(
@@ -312,10 +332,13 @@ mod tests {
                 .as_deref(),
             Some("売上表.xlsx")
         );
+        assert_eq!(
+            sanitize_filename("line\r\nbreak\0.pdf").unwrap().as_deref(),
+            Some("linebreak.pdf")
+        );
+        assert_eq!(sanitize_filename("\r\n").unwrap(), None);
         assert!(sanitize_filename("..").is_err());
         assert!(sanitize_filename(".").is_err());
-        assert!(sanitize_filename("bad\r\nname.pdf").is_err());
-        assert!(sanitize_filename("bad\0name.pdf").is_err());
         assert!(sanitize_filename(&"a".repeat(MAX_FILENAME_CHARS + 1)).is_err());
     }
 

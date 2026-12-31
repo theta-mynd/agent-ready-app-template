@@ -15,11 +15,11 @@ Direct-to-S3 immutable file uploads for the **AWS Standard** variant, keeping la
 
 ## How It Works
 
-1. **Request an upload link (`files.v1.FileService/CreateUpload`):** Validates the purpose policy (`avatar`, `attachment` by default), content type, size, and Base64 SHA-256 checksum; inserts a `pending` row in `app.files`; and returns a 5-minute presigned `PUT` URL that requires `content-type`, `if-none-match: *`, and `x-amz-checksum-sha256`.
+1. **Request an upload link (`files.v1.FileService/CreateUpload`):** Validates the purpose policy (`avatar`, `attachment` by default), content type, size, Base64 SHA-256 checksum, and file name; inserts a `pending` row in `app.files`; and returns a 5-minute presigned `PUT` URL that requires `content-type`, `if-none-match: *`, and `x-amz-checksum-sha256`.
 2. **Direct browser upload:** `uploadFileDirect()` sends the bytes straight to S3 (or local `versity/versitygw`), so neither the web app nor WAF inspects the file body.
 3. **Verify (`files.v1.FileService/VerifyUpload`):** Reads `bytes=0-31` from S3, confirms that the total size and the magic bytes match the declared media type, marks the row `verified`, and returns a 5-minute presigned `GET` URL.
 4. **Attach:** Your domain row stores the file ID ([below](#storing-a-file-id-in-a-domain-table)).
-5. **Display (`files.v1.FileService/GetFileUrl`):** Returns a 5-minute presigned `GET` URL for a verified file of the caller's tenant.
+5. **Display (`files.v1.FileService/GetFileUrl`):** Returns a 5-minute presigned `GET` URL for a verified file of the caller's tenant. With `download`, the browser [saves the file](#file-names-and-download-links) instead of showing it.
 
 ## Storing a File ID in a Domain Table
 
@@ -86,7 +86,8 @@ export const actions: Actions = {
 				purpose: PURPOSE,
 				contentType: String(form.get('contentType')),
 				sizeBytes: Number(form.get('sizeBytes')),
-				sha256Base64: String(form.get('sha256Base64'))
+				sha256Base64: String(form.get('sha256Base64')),
+				originalFilename: String(form.get('originalFilename') ?? '')
 			})
 		),
 	verifyUpload: (event) =>
@@ -137,10 +138,10 @@ async function callAction<T>(action: string, fields: Record<string, string>): Pr
 		purpose="avatar"
 		maxBytes={5 * 1024 * 1024}
 		required
-		requestUpload={({ contentType, sizeBytes, sha256Base64 }) =>
+		requestUpload={({ contentType, sizeBytes, sha256Base64, originalFilename = '' }) =>
 			callAction<{ fileId: string; uploadUrl: string; requiredHeaders: UploadHeaderEntry[] }>(
 				'createUpload',
-				{ contentType, sizeBytes: String(sizeBytes), sha256Base64 }
+				{ contentType, sizeBytes: String(sizeBytes), sha256Base64, originalFilename }
 			)}
 		verifyUpload={(fileId) => callAction<{ downloadUrl: string }>('verifyUpload', { fileId })}
 	/>
@@ -163,37 +164,57 @@ The API attaches a `common.v1.ErrorReason` to a refusal. `fileRefusalMessage()` 
 
 Register the policy in `FilePolicyRegistry::with_defaults` (`apps/api/src/files/mod.rs`). `matches_magic_bytes` in the same file knows PNG, JPEG, WebP, GIF, PDF, ZIP, and Office Open XML files. Any other type that a policy allows passes with only its size and checksum verified, so add its signature there if it has one.
 
-## Download Filenames (`Content-Disposition`)
+## File Names and Download Links
 
-`CreateUpload` (and `FileField` automatically) stores an optional sanitized `original_filename` (directory prefixes stripped, control characters and `.`/`..` rejected, up to 255 characters).
+`FileField` passes the name of the picked file to `requestUpload`, and the form action [above](#uploading-from-a-form) sends it to `CreateUpload`. The API removes directories and control characters, and stores the rest in `app.files.original_filename` (at most 255 characters).
 
-- **Inline display (default):** `GetFileUrl` / `FileStore::presign_download` returns a 5-minute presigned `GET` URL without `Content-Disposition`.
-- **Attachment download:** Pass `download: true` (or an explicit `filename` override) to `GetFileUrl` / `getApiFileUrl(api, fileId, { download: true, filename })`, or call `FileStore::presign_attachment_download(tenant_id, file_id, filename_override)` in a domain RPC. The signed URL sets `response-content-disposition: attachment; filename="<ascii>"; filename*=UTF-8''<rfc5987>` using the override, the stored `original_filename`, or bare `attachment`.
+- **Show the file (default):** `GetFileUrl` and `FileStore::presign_download` return a link without `Content-Disposition`.
+- **Save the file:** Pass `download: true` to `GetFileUrl` (`getApiFileUrl(api, fileId, { download: true })`), or call `FileStore::presign_attachment_download` in an RPC of the domain. The browser saves the file under its stored name, or under the `filename` that you pass. The link carries `attachment; filename="<ascii>"; filename*=UTF-8''<utf-8>`.
 
-## Server-Side `put_bytes` and `read_bytes`
-
-When `apps/api` generates or imports files itself (e.g., generated PDFs, CSV exports, or CSV imports), use `FileStore::put_bytes` and `FileStore::read_bytes` under the same tenant prefix, purpose policy, SHA-256 checksum, `app.files`, and GC lifecycle as browser uploads:
+`GetFileUrl` takes one RPC and one transaction for each file. For a list, join `app.files` for the name in the query of the domain, and sign a link for each row. `sign_download` asks neither PostgreSQL nor S3, and it checks nothing, so pass only IDs that you have just read from rows of the tenant:
 
 ```rust
-let record = store
-    .put_bytes(agent_ready_app_api::files::PutFileInput {
-        tenant_id,
-        user_id: claims.sub,
-        purpose: "attachment".to_string(),
-        content_type: "application/pdf".to_string(),
-        original_filename: Some("report.pdf".to_string()),
-        bytes: pdf_bytes,
-    })
-    .await?;
-
-let (_meta, data) = store.read_bytes(tenant_id, record.id, 5 * 1024 * 1024).await?;
+let store = state
+    .files
+    .as_deref()
+    .ok_or_else(|| ConnectError::unavailable("file storage is not configured"))?;
+for row in &rows {
+    let (cover_url, _) = store.sign_download(tenant.id, row.cover_file_id, None).await?;
+    // Pass `Some(&row.cover_name)` instead of `None` for a link that saves the file.
+}
 ```
 
-`put_bytes` inserts a `pending` row before uploading to S3 so daily GC cleans up orphaned objects if a crash occurs mid-write. `read_bytes` enforces `FORCE RLS` (only verified files inside `tenant_id`) and enforces `max_bytes` both before and while streaming from S3.
+## Files That the API Makes or Reads
+
+`FileStore::put_bytes` stores content that the API made, such as a report or an export, and `FileStore::read_bytes` returns the content of a verified file, for example of a CSV import. Both hold it in memory, so keep them for small files. Call them outside a database transaction, because they wait for S3, and check the new ID like that of an upload:
+
+```rust
+// `store` as in the example above.
+let report = store
+    .put_bytes(files::PutFileInput {
+        tenant_id: tenant.id,
+        user_id: claims.sub.clone(),
+        purpose: "report".to_string(),
+        content_type: "text/csv".to_string(),
+        original_filename: Some("report.csv".to_string()),
+        bytes: csv.into_bytes(),
+    })
+    .await?;
+let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
+files::require_verified_file(&mut tx, tenant.id, report.id, "report").await?;
+// Insert or update the domain row here.
+tx.commit().await?;
+
+let (record, content) = store.read_bytes(tenant.id, import_file_id, 5 * 1024 * 1024).await?;
+```
+
+- **A purpose that only the API uses needs no policy.** Without one, `CreateUpload` refuses it, so a user cannot upload a file that passes for a report. If the purpose has a policy, `put_bytes` applies it, too.
+- If the domain transaction fails after `put_bytes`, or S3 does not answer, the [garbage collection](#daily-garbage-collection) removes what is left.
+- `read_bytes` refuses a file over the given limit before it reads the content, and compares the content with the stored SHA-256.
 
 ## Security & Isolation Guarantees
 
-- **Single key generator:** `files::object_key(tenant_id, file_id)` always generates `files/<tenant_id>/<file_id>`. Objects are immutable (`If-None-Match: *`).
+- **Single key generator:** `files::object_key(tenant_id, file_id)` always generates `files/<tenant_id>/<file_id>`. An upload link cannot replace an object (`If-None-Match: *`).
 - **Tenant RLS:** `app.files` enables `FORCE ROW LEVEL SECURITY` with primary key `(tenant_id, id)`.
 - **Minimal IAM (`FilesBucket.grantApiAccess`):** Grants `s3:ListBucket` on the bucket ARN (so S3 returns `NoSuchKey` rather than `AccessDenied` for missing uploads) and `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` scoped to `files/*`.
 - **Backup-aligned versioning:** S3 versioning is enabled, and noncurrent versions expire after `max(aurora.backupRetentionDays, 1)` days, so the files of a restored database can be [brought back](#operating).

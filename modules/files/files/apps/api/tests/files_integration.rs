@@ -72,6 +72,16 @@ async fn http_request(
     headers: &[(String, String)],
     body: Vec<u8>,
 ) -> (http::StatusCode, Vec<u8>) {
+    let res = http_response(method, url, headers, body).await;
+    (res.status(), res.into_body())
+}
+
+async fn http_response(
+    method: Method,
+    url: &str,
+    headers: &[(String, String)],
+    body: Vec<u8>,
+) -> http::Response<Vec<u8>> {
     let uri: Uri = url.parse().expect("valid presigned URI");
     let host = uri.host().expect("URI host");
     let port = uri.port_u16().unwrap_or(80);
@@ -102,9 +112,20 @@ async fn http_request(
     }
     let req = builder.body(Full::new(Bytes::from(body))).unwrap();
     let res = sender.send_request(req).await.expect("send HTTP request");
-    let status = res.status();
-    let collected = res.into_body().collect().await.expect("read body");
-    (status, collected.to_bytes().to_vec())
+    let (parts, body) = res.into_parts();
+    let collected = body.collect().await.expect("read body");
+    http::Response::from_parts(parts, collected.to_bytes().to_vec())
+}
+
+/// What a browser gets from a link: the bytes, and the header that makes it save them as a file.
+async fn open_link(url: &str) -> (Vec<u8>, Option<String>) {
+    let res = http_response(Method::GET, url, &[], Vec::new()).await;
+    assert_eq!(res.status(), http::StatusCode::OK);
+    let disposition = res
+        .headers()
+        .get(http::header::CONTENT_DISPOSITION)
+        .map(|value| value.to_str().unwrap().to_string());
+    (res.into_body(), disposition)
 }
 
 fn headers_from_response(body: &Value) -> Vec<(String, String)> {
@@ -694,7 +715,7 @@ async fn original_filename_and_content_disposition_attachment_round_trip() {
                 "contentType": "application/pdf",
                 "sizeBytes": b"%PDF-1.7\nhello".len().to_string(),
                 "sha256Base64": sha256_b64(b"%PDF-1.7\nhello"),
-                "originalFilename": "/tmp/dir/quarterly-report.pdf"
+                "originalFilename": "/tmp/dir/quarterly\nreport.pdf"
             }),
         )
         .await;
@@ -739,10 +760,10 @@ async fn original_filename_and_content_disposition_attachment_round_trip() {
     );
     assert_eq!(
         verify_body["file"]["originalFilename"],
-        "quarterly-report.pdf"
+        "quarterlyreport.pdf"
     );
 
-    // Default inline link omits response-content-disposition.
+    // The default link shows the file.
     let (inline_status, inline_body) = app
         .call(
             "/files.v1.FileService/GetFileUrl",
@@ -754,10 +775,13 @@ async fn original_filename_and_content_disposition_attachment_round_trip() {
         )
         .await;
     assert_eq!(inline_status, StatusCode::OK);
-    let inline_url = inline_body["downloadUrl"].as_str().unwrap();
-    assert!(!inline_url.contains("response-content-disposition"));
+    let (shown, disposition) = open_link(inline_body["downloadUrl"].as_str().unwrap()).await;
+    assert_eq!(
+        (shown.as_slice(), disposition),
+        (b"%PDF-1.7\nhello".as_slice(), None)
+    );
 
-    // Attachment link uses the stored sanitized original_filename.
+    // A download link saves the file under its stored name.
     let (dl_status, dl_body) = app
         .call(
             "/files.v1.FileService/GetFileUrl",
@@ -770,11 +794,11 @@ async fn original_filename_and_content_disposition_attachment_round_trip() {
         )
         .await;
     assert_eq!(dl_status, StatusCode::OK);
-    let dl_url = dl_body["downloadUrl"].as_str().unwrap();
-    assert!(dl_url.contains("response-content-disposition"));
-    assert!(dl_url.contains("quarterly-report.pdf"));
-    let (get_status, _) = http_request(Method::GET, dl_url, &[], Vec::new()).await;
-    assert_eq!(get_status, StatusCode::OK);
+    let (_, disposition) = open_link(dl_body["downloadUrl"].as_str().unwrap()).await;
+    assert_eq!(
+        disposition.as_deref(),
+        Some("attachment; filename=\"quarterlyreport.pdf\"; filename*=UTF-8''quarterlyreport.pdf")
+    );
 
     // Override with a UTF-8 filename.
     let override_dl = store
@@ -785,13 +809,67 @@ async fn original_filename_and_content_disposition_attachment_round_trip() {
         )
         .await
         .unwrap();
-    assert!(override_dl
-        .download_url
-        .contains("response-content-disposition"));
-    assert!(override_dl.download_url.contains("UTF-8"));
-    let (get_override_status, _) =
-        http_request(Method::GET, &override_dl.download_url, &[], Vec::new()).await;
-    assert_eq!(get_override_status, StatusCode::OK);
+    let expected =
+        "attachment; filename=\"___.pdf\"; filename*=UTF-8''%E8%AB%8B%E6%B1%82%E6%9B%B8.pdf";
+    let (_, disposition) = open_link(&override_dl.download_url).await;
+    assert_eq!(disposition.as_deref(), Some(expected));
+
+    // The link for a row of a list needs no lookup.
+    let file_id = Uuid::parse_str(&file_id).unwrap();
+    let (listed_url, _) = store
+        .sign_download(tenant_id, file_id, Some("請求書.pdf"))
+        .await
+        .unwrap();
+    assert_eq!(open_link(&listed_url).await.1.as_deref(), Some(expected));
+    let (listed_url, _) = store.sign_download(tenant_id, file_id, None).await.unwrap();
+    assert_eq!(open_link(&listed_url).await.1, None);
+}
+
+#[tokio::test]
+async fn a_purpose_without_a_policy_is_only_for_the_api() {
+    let app = TestApp::new().await;
+    let Some(store) = build_test_store(&app).await else {
+        eprintln!("skipping S3 integration test (FILES_BUCKET_NAME/FILES_S3_ENDPOINT not set)");
+        return;
+    };
+    let alice = TestUser::new("user-files-report", "files-report@example.com");
+    let tenant_id = ensure_tenant(&app, &alice).await;
+    let report = |bytes: &[u8]| PutFileInput {
+        tenant_id,
+        user_id: alice.id.clone(),
+        purpose: "report".to_string(),
+        content_type: "text/csv; charset=utf-8".to_string(),
+        original_filename: Some("report.csv".to_string()),
+        bytes: bytes.to_vec(),
+    };
+
+    let rec = store.put_bytes(report(b"id\n1\n")).await.unwrap();
+    assert_eq!(
+        (rec.purpose.as_str(), rec.content_type.as_str()),
+        ("report", "text/csv")
+    );
+    let empty = store.put_bytes(report(b"")).await.unwrap_err();
+    assert_eq!(empty.code, ConnectCode::InvalidArgument);
+
+    // A user cannot upload a file that passes for a report.
+    let (status, body) = app
+        .call(
+            "/files.v1.FileService/CreateUpload",
+            &alice,
+            json!({
+                "tenantId": tenant_id,
+                "purpose": "report",
+                "contentType": "text/csv",
+                "sizeBytes": 1,
+                "sha256Base64": sha256_b64(b"x")
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        error_reason(&body).as_deref(),
+        Some(ERROR_REASON_UNKNOWN_PURPOSE)
+    );
 }
 
 #[tokio::test]
@@ -855,6 +933,34 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
         error_reason(&json!({ "details": too_big.details })).as_deref(),
         Some(ERROR_REASON_TOO_LARGE)
     );
+
+    // Content that is not what the row says is a fault of the server, not of the request.
+    for column in [
+        "size_bytes = size_bytes + 1",
+        "sha256_base64 = repeat('A', 43) || '='",
+    ] {
+        let mut tx = db::begin_tenant_tx(&app.pool, tenant_a).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE app.files SET {column} WHERE id = $1"
+        )))
+        .bind(rec.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let (res, log) = common::logged(store.read_bytes(tenant_a, rec.id, 1024)).await;
+        assert_eq!(res.unwrap_err().code, ConnectCode::Internal, "{column}");
+        assert!(log.contains("does not match"), "{log}");
+        let mut tx = db::begin_tenant_tx(&app.pool, tenant_a).await.unwrap();
+        sqlx::query("UPDATE app.files SET size_bytes = $2, sha256_base64 = $3 WHERE id = $1")
+            .bind(rec.id)
+            .bind(rec.size_bytes)
+            .bind(&rec.sha256_base64)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
 
     // Magic-byte check rejects mismatched bytes in put_bytes.
     let bad_pdf = store
