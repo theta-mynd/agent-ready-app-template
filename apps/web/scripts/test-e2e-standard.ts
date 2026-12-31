@@ -73,8 +73,8 @@ Options:
                    Cannot be combined with Playwright's --shard, --reporter, --output,
                    --last-failed, or --test-list.
   --split <glob>   With --parallel: also distributes the tests inside matching spec files
-                   (relative to e2e/, e.g. 'orders-*.spec.ts'), so one long spec file no
-                   longer sets the total time. Only for specs whose tests do not depend on
+                   (e.g. 'orders-*.spec.ts' or 'e2e/orders-*.spec.ts'), so one long spec file
+                   no longer sets the total time. Only for specs whose tests do not depend on
                    each other. Repeatable; E2E_SPLIT_SPECS (comma-separated) applies when
                    this flag is not passed.
   -h, --help       Show this help message and exit 0
@@ -1127,6 +1127,14 @@ export function formatPlaywrightTestList(
 }
 
 /**
+ * Whether a `--split` glob selects a spec file. Globs are relative to `e2e/`, and also match with the
+ * `e2e/` prefix that the spec file arguments of Playwright have.
+ */
+export function matchesSplitGlob(specFile: string, glob: string): boolean {
+	return matchesGlob(specFile, glob) || matchesGlob(`e2e/${specFile}`, glob);
+}
+
+/**
  * Returns one `--test-list` line per test in a spec file, or `undefined` when any line could
  * select another test: Playwright splits lines at `›`, trims parts, and matches title paths by
  * prefix.
@@ -1193,7 +1201,7 @@ export function planParallelSpecGroups(options: {
 
 	const units: Array<{ specFile?: string; test?: string; label: string; weight: number }> = [];
 	for (const [specFile, tests] of testsByFile) {
-		const shouldSplit = tests.length > 1 && split.some((glob) => matchesGlob(specFile, glob));
+		const shouldSplit = tests.length > 1 && split.some((glob) => matchesSplitGlob(specFile, glob));
 		const lines = shouldSplit ? formatSingleTests(tests.map((t) => t.key)) : undefined;
 		if (lines) {
 			for (let i = 0; i < tests.length; i += 1) {
@@ -2082,6 +2090,9 @@ export async function runStandardE2e(
 		}
 
 		if (options.parallel === 1) {
+			if (options.split.length > 0) {
+				console.warn('[test:e2e:standard] Warning: --split has no effect without --parallel <n>.');
+			}
 			return await runSerialExecution(apiBinPath);
 		}
 
@@ -2134,11 +2145,18 @@ export async function runStandardE2e(
 			recordedTimes,
 			split
 		});
+		for (const glob of options.split) {
+			if (![...expectedInventory.specFiles].some((file) => matchesSplitGlob(file, glob))) {
+				console.warn(
+					`[test:e2e:standard] Warning: --split ${glob} matches no spec file of this run.`
+				);
+			}
+		}
 		const effectiveParallel = plannedGroups.length;
 		if (effectiveParallel < options.parallel) {
-			const unitLabel = split.length > 0 ? 'spec file(s) / split test(s)' : 'spec file(s)';
+			// Every group has exactly one entry here, so the number of groups is the number of entries.
 			console.log(
-				`[test:e2e:standard] Capping parallel groups from ${options.parallel} to ${effectiveParallel} (${expectedInventory.specFiles.size} matching ${unitLabel}).`
+				`[test:e2e:standard] Capping parallel groups from ${options.parallel} to ${effectiveParallel} (${effectiveParallel} spec file(s) or split test(s) to distribute).`
 			);
 		}
 		if (effectiveParallel <= 1) {

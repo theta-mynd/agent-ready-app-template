@@ -23,6 +23,7 @@ import {
 	formatPlaywrightTestList,
 	isPortAvailable,
 	makeShardDatabaseName,
+	matchesSplitGlob,
 	PrerequisiteError,
 	parseCargoBinaryPath,
 	parseDatabaseName,
@@ -1260,6 +1261,14 @@ describe('time-balanced parallel grouping', () => {
 		expect(groups.flatMap((g) => g.tests).sort()).toEqual(
 			['a', 'b', 'c', 'd'].map((title) => `[chromium] › orders-1.spec.ts › ${title}`)
 		);
+	});
+
+	it('matches split globs with and without the e2e/ prefix of the spec file arguments', () => {
+		for (const glob of ['orders-*.spec.ts', 'e2e/orders-1.spec.ts', '**/orders-*.spec.ts']) {
+			expect(matchesSplitGlob('orders-1.spec.ts', glob)).toBe(true);
+		}
+		expect(matchesSplitGlob('admin/orders-1.spec.ts', 'e2e/admin/*.spec.ts')).toBe(true);
+		expect(matchesSplitGlob('admin/orders-1.spec.ts', 'orders-*.spec.ts')).toBe(false);
 	});
 
 	it('keeps a split spec file whole when a test-list line could select another test', () => {
