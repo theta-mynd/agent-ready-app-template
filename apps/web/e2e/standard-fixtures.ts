@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type Browser, type BrowserContext, type Page, request } from '@playwright/test';
 import type { QueryResult, QueryResultRow } from 'pg';
@@ -25,7 +26,9 @@ export type SqlQueryFn = <T extends QueryResultRow = Record<string, unknown>>(
 
 interface StandardTestFixtures extends StandardTestOptions {
 	other: Page;
+	signIn: () => Promise<void>;
 	api: StandardApiControl;
+	_standardRunOnly: undefined;
 }
 
 interface StandardWorkerFixtures {
@@ -44,6 +47,10 @@ const DEFAULT_LOCALE = 'en';
 
 // `LoginPage.signInWithEmail` waits up to 15 seconds when Better Auth's sign-in limit is reached.
 const SIGN_IN_TIMEOUT_MS = 60_000;
+
+/** SQLSTATE of a statement that PostgreSQL ended to resolve a deadlock. */
+const DEADLOCK_DETECTED = '40P01';
+const DEADLOCK_ATTEMPTS = 3;
 
 async function setLocaleCookie(
 	context: BrowserContext,
@@ -100,6 +107,20 @@ async function signedInState(
 	}
 }
 
+/** Runs `query` again after a deadlock. PostgreSQL has rolled its transaction back, so nothing is applied twice. */
+async function retryDeadlock<T>(query: () => Promise<T>): Promise<T> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			return await query();
+		} catch (error) {
+			const deadlock = (error as { code?: unknown }).code === DEADLOCK_DETECTED;
+			if (!deadlock || attempt === DEADLOCK_ATTEMPTS) {
+				throw error;
+			}
+		}
+	}
+}
+
 async function callApiControl(action: 'start' | 'stop'): Promise<void> {
 	const controlUrl = process.env.E2E_API_CONTROL_URL?.trim();
 	const controlToken = process.env.E2E_API_CONTROL_TOKEN?.trim();
@@ -123,20 +144,38 @@ async function callApiControl(action: 'start' | 'stop'): Promise<void> {
 }
 
 /**
- * Shared Playwright fixtures for Standard full-stack E2E specs (`bun run test:e2e:standard`):
+ * Shared Playwright fixtures for Standard full-stack E2E specs (`bun run test:e2e:standard`). In every
+ * other run the tests that use them are skipped, so a spec needs no `test.skip` of its own:
  * - `uiLocale` sets the `PARAGLIDE_LOCALE` cookie for `page` and `other` (`'en'` by default).
  *   Override it in `playwright.config.ts` (`use: { uiLocale: 'ja' }`) or in a spec (`test.use({ uiLocale: 'ja' })`).
  * - `page` is already signed in as User A (`E2E_TEST_EMAIL`) with `PARAGLIDE_LOCALE` set to `uiLocale`.
  *   `test.use({ storageState: { cookies: [], origins: [] } })` gives a signed-out page instead.
  * - `other` is a second signed-in page for User B (`E2E_TEST_EMAIL_2`, another tenant) with the same `uiLocale`.
+ * - `signIn()` signs `page` in again as User A after the test has ended the session, for example with
+ *   `page.context().clearCookies()`. It does not navigate, like a sign-in in another tab.
  * - `api.stop()` / `api.start()` stop and restart this group's Rust API (always restarted on teardown).
- * - `sql(text, values)` queries PostgreSQL as the schema owner (`migrator`) for arrange/assert steps.
+ * - `sql(text, values)` queries PostgreSQL as the schema owner (`migrator`) for arrange/assert steps. It runs
+ *   again after a deadlock: a `TRUNCATE` can meet a request that the page of the previous test left running.
  */
 export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
 	uiLocale: [DEFAULT_LOCALE, { option: true }],
 
+	_standardRunOnly: [
+		// biome-ignore lint/correctness/noEmptyPattern: Playwright requires destructuring the first fixture parameter.
+		async ({}, use, testInfo) => {
+			testInfo.skip(
+				process.env.STANDARD_E2E_REQUIRED !== 'true',
+				'Runs only in a Standard run (bun run test:e2e:standard, or STANDARD_E2E_REQUIRED=true)'
+			);
+			await use(undefined);
+		},
+		{ auto: true }
+	],
+
 	storageState: [
-		async ({ browser, baseURL }, use) => {
+		// Playwright's own automatic fixtures come first and need this one, so it waits for `_standardRunOnly`
+		// itself: a test that is skipped must not sign in.
+		async ({ browser, baseURL, _standardRunOnly }, use) => {
 			await use(await signedInState(browser, baseURL, USER_A));
 		},
 		{ scope: 'test', timeout: SIGN_IN_TIMEOUT_MS }
@@ -161,6 +200,14 @@ export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
 		{ scope: 'test', timeout: SIGN_IN_TIMEOUT_MS }
 	],
 
+	signIn: async ({ browser, page, baseURL, uiLocale }, use) => {
+		await use(async () => {
+			const saved = await readFile(await signedInState(browser, baseURL, USER_A), 'utf8');
+			await page.context().addCookies(JSON.parse(saved).cookies);
+			await setLocaleCookie(page.context(), baseURL, uiLocale);
+		});
+	},
+
 	sql: [
 		// biome-ignore lint/correctness/noEmptyPattern: Playwright requires destructuring the first fixture parameter.
 		async ({}, use) => {
@@ -178,7 +225,7 @@ export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
 					<T extends QueryResultRow = Record<string, unknown>>(
 						text: string,
 						values?: readonly unknown[]
-					) => pool.query<T>(text, values ? [...values] : undefined)
+					) => retryDeadlock(() => pool.query<T>(text, values ? [...values] : undefined))
 				);
 			} finally {
 				await pool.end();

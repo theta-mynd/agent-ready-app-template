@@ -49,10 +49,6 @@ baseTest.describe('Standard architecture full-stack E2E (BFF + Rust API + Postgr
 test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outage)', () => {
 	// These tests look for English text, also in a project whose playwright.config.ts sets another `uiLocale`.
 	test.use({ uiLocale: 'en' });
-	test.skip(
-		!STANDARD_E2E_REQUIRED,
-		'Runs only with STANDARD_E2E_REQUIRED=true (Standard stack: AUTH_DATABASE_URL, API_BASE_URL and INTERNAL_API_JWT_SECRET set, PostgreSQL and the Rust API running)'
-	);
 
 	test('persists TODO CRUD across reloads and isolates tenants via PostgreSQL RLS', async ({
 		page,
@@ -141,6 +137,28 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 		await page.reload();
 		await expect(page.getByText('connect-rpc / postgres-rls')).toBeVisible();
 		await expect(page.getByText('Connect RPC API connection issue')).toBeHidden();
+	});
+
+	test('signs page in again after its session ended', async ({ page, signIn }) => {
+		await page.goto('/todos');
+		await expect(page.getByText('connect-rpc / postgres-rls')).toBeVisible();
+
+		await page.context().clearCookies();
+		await page.reload();
+		await expect(page).toHaveURL(/\/login/);
+
+		await signIn();
+		await page.goto('/todos');
+		await expect(page.getByText('connect-rpc / postgres-rls')).toBeVisible();
+	});
+
+	test('runs sql() again after a deadlock', async ({ sql }) => {
+		// Each text is one transaction that takes both locks, in opposite order.
+		const lockBoth = (first: number, second: number) =>
+			sql(
+				`SELECT pg_advisory_xact_lock(${first}); SELECT pg_sleep(0.3); SELECT pg_advisory_xact_lock(${second})`
+			);
+		await Promise.all([lockBoth(1, 2), lockBoth(2, 1)]);
 	});
 
 	test('manages organization tenant switching, invitations, roles, and personal tenant guard', async ({
@@ -333,10 +351,6 @@ test.describe('Standard architecture authenticated fixtures (RLS, SQL & API outa
 });
 
 test.describe('Standard fixtures UI locale option', () => {
-	test.skip(
-		!STANDARD_E2E_REQUIRED,
-		'Runs only with STANDARD_E2E_REQUIRED=true (Standard stack: AUTH_DATABASE_URL, API_BASE_URL and INTERNAL_API_JWT_SECRET set, PostgreSQL and the Rust API running)'
-	);
 	test.use({ uiLocale: 'ja' });
 
 	test('applies uiLocale to both page and other contexts', async ({ page, other }) => {
