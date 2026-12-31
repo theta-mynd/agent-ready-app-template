@@ -16,8 +16,9 @@ pub use store::{KvsStore, KvsStoreSettings};
 /// Per-DynamoDB-request timeout kept well below `apps/web`'s 10 s Connect RPC timeout.
 pub const KVS_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Overall deadline for a paginated `list` call that may issue multiple queries to skip expired items.
-pub const KVS_LIST_DEADLINE: Duration = Duration::from_secs(8);
+/// Overall deadline for a call that may send several requests: `list` to skip expired items, and `update` to try
+/// again after another request changed the item.
+pub const KVS_CALL_DEADLINE: Duration = Duration::from_secs(8);
 
 /// Default number of live items returned by `list` when no explicit limit is supplied.
 pub const DEFAULT_LIST_LIMIT: usize = 50;

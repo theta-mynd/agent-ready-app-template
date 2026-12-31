@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-31T14:00:00+09:00"
+  at: "2026-12-31T16:40:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -231,7 +231,7 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
   - *(Settled in `#439`)* On scale-to-zero environments (GCP Cloud Run Standard and Azure `dev`), unfinished `orchestration` work is always guaranteed to resume on the next request with the same `request_id` at `$0` extra cost; instances that get CPU between requests also run the periodic recovery worker (`ORCHESTRATION_RECOVERY_INTERVAL_SECS`, default `30`). Projects that need recovery without a repeated request on GCP set `min_instance_count = 1` and `cpu_idle = false` (a minimum instance alone gets no CPU between requests[^cloud-run-billing]) or add a scheduled trigger.
   - *(Settled in `#439`)* Cross-tenant recovery scans use a minimal `SECURITY DEFINER` function (`app.list_unfinished_orchestration_tenants`) that returns only distinct `tenant_id` values with expired leases; all row reads and writes execute strictly per tenant under `FORCE RLS`. The same pattern applies to `files` (`#435`) daily cleanup.
   - *(Settled in `#435`)* `files` ships a reusable Svelte 5 file upload component (`apps/web/src/lib/components/file-field.svelte`), client SHA-256/upload helper (`apps/web/src/lib/files/upload.ts`), CSP origin helper (`apps/web/src/lib/server/standard/files-origin.ts`), and AWS CDK `FilesBucket` construct (`infra/aws/standard/lib/constructs/files-bucket.ts`).
-  - *(Settled in `#436`)* `kvs` ships a pure `rustls-ring` DynamoDB store (`apps/api/src/kvs/`, using `dedupeTomlKeys` on `Cargo.toml` anchor patches so AWS modules `files` and `kvs` share `aws-config` / `aws-smithy-*` without duplicate TOML keys), `\x1F`-delimited sortable composite keys, exact millisecond read-time expiry filtering alongside DynamoDB TTL, cursor safety (`k` checked and `pk` always rebuilt from caller `tenant_id`), local `amazon/dynamodb-local:3.3.2`, free DynamoDB Gateway VPC Endpoint, and AWS CDK `KvsTable` (`infra/aws/standard/lib/constructs/kvs-table.ts`).
+  - *(Settled in `#436`)* `kvs` ships a pure `rustls-ring` DynamoDB store (`apps/api/src/kvs/`, using `dedupeTomlKeys` on `Cargo.toml` anchor patches so AWS modules `files` and `kvs` share `aws-config` / `aws-smithy-*` without duplicate TOML keys), `\x1F`-delimited sortable composite keys, exact millisecond read-time expiry filtering alongside DynamoDB TTL, conditional writes for requests that meet at one key (`put_new`, `update`, and a `delete` that tells whether it removed a live item), cursor safety (`k` and the requested key range checked, and `pk` always rebuilt from caller `tenant_id`), local `amazon/dynamodb-local:3.3.2`, free DynamoDB Gateway VPC Endpoint, and AWS CDK `KvsTable` (`infra/aws/standard/lib/constructs/kvs-table.ts`).
   - Live AWS verification of S3 CORS + `If-None-Match` + `x-amz-checksum-sha256` + `ListBucket` behavior (`#435`) and DynamoDB PITR + VPC Gateway Endpoint (`#436`).
   - Re-evaluation of Aurora DSQL (`#437`) after `#434`, `#439`, `#435`, and `#436` are proven.
 
