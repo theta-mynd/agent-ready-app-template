@@ -333,6 +333,8 @@ export class ServiceStack extends Stack {
       removalPolicy: config.removalPolicy,
     });
 
+    // arat:module:cdk-service-constructs
+
     // ---- ECS Fargate ARM64 Task Definitions ----
     const createTaskDefinition = (spec: TaskSpec) => {
       const td = new FargateTaskDefinition(this, `${pascal(spec.name)}TaskDef`, {
@@ -474,6 +476,7 @@ export class ServiceStack extends Stack {
         ALLOWED_DOMAINS: config.allowedDomains,
         ...appAuthStageEnvironment(config.envName, config.enableE2ePasswordAuth),
         ...cognito.environment,
+        // arat:module:cdk-app-env
       },
       secrets: {
         PGPASSWORD: secretField(data.authUserSecret, 'password'),

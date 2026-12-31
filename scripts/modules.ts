@@ -117,6 +117,7 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 		path: 'apps/web/src/lib/server/standard/api-client.ts',
 		anchor: 'arat:module:web-api-clients'
 	},
+	{ path: 'apps/web/src/lib/server/security-headers.ts', anchor: 'arat:module:web-csp-imports' },
 	{ path: 'apps/web/src/lib/server/security-headers.ts', anchor: 'arat:module:web-csp-origins' },
 	{ path: 'apps/web/.env.example', anchor: 'arat:module:web-env' },
 	{ path: 'compose.yaml', anchor: 'arat:module:compose-wslc' },
@@ -200,6 +201,12 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 	{
 		path: 'infra/aws/standard/lib/service-stack.ts',
 		promotedPath: 'infra/lib/service-stack.ts',
+		anchor: 'arat:module:cdk-service-constructs',
+		clouds: ['aws']
+	},
+	{
+		path: 'infra/aws/standard/lib/service-stack.ts',
+		promotedPath: 'infra/lib/service-stack.ts',
 		anchor: 'arat:module:cdk-api-env',
 		clouds: ['aws']
 	},
@@ -207,6 +214,12 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 		path: 'infra/aws/standard/lib/service-stack.ts',
 		promotedPath: 'infra/lib/service-stack.ts',
 		anchor: 'arat:module:cdk-api-grants',
+		clouds: ['aws']
+	},
+	{
+		path: 'infra/aws/standard/lib/service-stack.ts',
+		promotedPath: 'infra/lib/service-stack.ts',
+		anchor: 'arat:module:cdk-app-env',
 		clouds: ['aws']
 	},
 	{

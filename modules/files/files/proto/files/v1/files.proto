@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package files.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Processing state of an uploaded file record.
+enum FileStatus {
+  FILE_STATUS_UNSPECIFIED = 0;
+  FILE_STATUS_PENDING = 1;
+  FILE_STATUS_VERIFIED = 2;
+}
+
+// Metadata for an immutable tenant-scoped file stored in Amazon S3.
+message FileMetadata {
+  string id = 1;
+  string tenant_id = 2;
+  string purpose = 3;
+  string content_type = 4;
+  int64 size_bytes = 5;
+  FileStatus status = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp verified_at = 8;
+}
+
+// HTTP header required when sending a direct presigned PUT to S3.
+message UploadHeader {
+  string name = 1;
+  string value = 2;
+}
+
+// Request for a short-lived presigned PUT upload URL.
+message CreateUploadRequest {
+  string tenant_id = 1;
+  string purpose = 2;
+  string content_type = 3;
+  int64 size_bytes = 4;
+  string sha256_base64 = 5;
+}
+
+// Response containing the presigned PUT URL and exact headers to send.
+message CreateUploadResponse {
+  string file_id = 1;
+  string upload_url = 2;
+  repeated UploadHeader required_headers = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// Request to verify that an uploaded object arrived, matches its declared size,
+// and starts with the expected magic bytes for its content type.
+message VerifyUploadRequest {
+  string tenant_id = 1;
+  string file_id = 2;
+  string expected_purpose = 3;
+}
+
+// Response containing verified file metadata and a short-lived read URL.
+message VerifyUploadResponse {
+  FileMetadata file = 1;
+  string download_url = 2;
+  google.protobuf.Timestamp download_url_expires_at = 3;
+}
+
+// Request for a short-lived presigned GET URL to display a verified file.
+message GetFileUrlRequest {
+  string tenant_id = 1;
+  string file_id = 2;
+}
+
+// Response containing a short-lived presigned GET URL.
+message GetFileUrlResponse {
+  FileMetadata file = 1;
+  string download_url = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+// FileService coordinates direct-to-S3 uploads, verification, and short-lived downloads.
+service FileService {
+  // CreateUpload reserves a tenant-scoped file ID and signs a 5-minute PUT request.
+  rpc CreateUpload(CreateUploadRequest) returns (CreateUploadResponse);
+  // VerifyUpload confirms the object exists in S3 and matches its declared media type.
+  rpc VerifyUpload(VerifyUploadRequest) returns (VerifyUploadResponse);
+  // GetFileUrl returns a 5-minute presigned GET URL for a verified tenant file.
+  rpc GetFileUrl(GetFileUrlRequest) returns (GetFileUrlResponse);
+}

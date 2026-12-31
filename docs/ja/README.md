@@ -176,7 +176,7 @@ bun run init -- --variant=light --cloud=gcp --native=none --name=my-web-app --ye
 
 ### オプションモジュール（Standard のみ）
 
-ファイルストアやキーバリューストアのように、一部のプロジェクトだけが必要とする機能は [`modules/`](../../modules/README.md) にあります。プロジェクトの作成時、または作成後に指定した場合だけ追加されます（[ADR-0009](./adr/0009-optional-modules-architecture.md)）。最新の一覧は `add --list` で確認できます。最初のモジュールは `orchestration` です。複数のドメインにまたがる更新を、リクエスト ID ごとに 1 回だけ実行し、途中のステップが拒否されたら取り消し、中断したら続きから再開します。使うのは既存の PostgreSQL データベースの 2 テーブルだけです。
+ファイルストアやキーバリューストアのように、一部のプロジェクトだけが必要とする機能は [`modules/`](../../modules/README.md) にあります。プロジェクトの作成時、または作成後に指定した場合だけ追加されます（[ADR-0009](./adr/0009-optional-modules-architecture.md)）。最新の一覧は `add --list` で確認できます。現在は `orchestration`（既存 PostgreSQL 18 の 2 テーブルを使った冪等クロスドメイン Saga・逆順取消・中断再開）と `files`（AWS Standard 向け Amazon S3 直接署名付き `PUT`・SHA-256 チェックサム・`If-None-Match`・マジックバイト検証・FK ベース日次 GC・ローカル `versitygw`・CDK）が利用可能です。
 
 ```bash
 # プロジェクトの作成時（`bun run init -- --variant=standard ...` でも同じ --with を指定可能）
