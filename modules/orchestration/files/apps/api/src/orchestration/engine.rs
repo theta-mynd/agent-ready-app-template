@@ -176,16 +176,14 @@ struct StepResultRow {
     error_reason: Option<String>,
 }
 
-/// Context passed to [`OrchestrationStep::run`].
-///
-/// `outputs` holds the stored results of every earlier step in order. Take values from here
-/// instead of sharing in-memory state across steps: a resumed run skips completed steps.
-#[non_exhaustive]
+/// What a step knows about its run. A field that is added later does not change the steps of a
+/// project.
 #[derive(Debug, Clone, Copy)]
 pub struct StepContext<'a> {
     pub tenant_id: Uuid,
     pub request_id: &'a str,
     pub caller_user_id: &'a str,
+    /// The stored results of the steps before this one, in order.
     pub outputs: &'a [Value],
 }
 
@@ -196,8 +194,8 @@ pub trait OrchestrationStep: Send + Sync {
 
     /// Changes the data of one domain through `conn`, the transaction that also stores the result.
     ///
-    /// Use `ctx.outputs` to read the stored results of earlier steps in order rather than sharing
-    /// in-memory state: a run that resumes after an outage skips finished steps.
+    /// Take the results of earlier steps from `ctx.outputs`, not from state that the steps share: a
+    /// run that resumes after an outage skips finished steps.
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,

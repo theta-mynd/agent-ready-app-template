@@ -14,8 +14,8 @@ use agent_ready_app_api::connect::{ConnectCode, ConnectError};
 use agent_ready_app_api::db;
 use agent_ready_app_api::orchestration::{
     run_idempotent_step, run_recovery_pass, DomainRejection, OrchestrationRuntime,
-    OrchestrationStep, OrchestrationWorkflow, StepError, StepFuture, ERROR_REASON_IN_PROGRESS,
-    ERROR_REASON_REQUEST_CONFLICT,
+    OrchestrationStep, OrchestrationWorkflow, StepContext, StepError, StepFuture,
+    ERROR_REASON_IN_PROGRESS, ERROR_REASON_REQUEST_CONFLICT,
 };
 
 use common::{error_reason, logged, TestApp, TestUser};
@@ -123,7 +123,7 @@ impl OrchestrationStep for TrackedStep {
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        ctx: agent_ready_app_api::orchestration::StepContext<'a>,
+        ctx: StepContext<'a>,
     ) -> StepFuture<'a, Result<Value, StepError>> {
         Box::pin(async move {
             let step_started = self.tracker.step_started.lock().unwrap().clone();
