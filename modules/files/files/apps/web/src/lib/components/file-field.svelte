@@ -55,6 +55,8 @@ let uploading = $state(false);
 let errorMessage = $state('');
 let uploaded = $state.raw<{ fileId: string; fileName: string } | null>(null);
 let upload: AbortController | undefined;
+/** The value of the file input. `Input` binds it, so clear the choice here: Svelte throws if the element was cleared. */
+let chosen = $state('');
 
 /** Forgets the last file. The form must never send its ID with a newer choice or for the next record. */
 function clear() {
@@ -97,7 +99,7 @@ async function handleChange(event: Event & { currentTarget: HTMLInputElement }) 
 
 	if (maxBytes !== undefined && file.size > maxBytes) {
 		errorMessage = m.file_err_too_large_max({ max: formatSize(maxBytes) });
-		input.value = '';
+		chosen = '';
 		return;
 	}
 
@@ -128,7 +130,7 @@ async function handleChange(event: Event & { currentTarget: HTMLInputElement }) 
 			console.error('[files] upload failed:', err);
 			errorMessage = m.file_err_failed();
 		}
-		input.value = '';
+		chosen = '';
 	} finally {
 		if (!signal.aborted) uploading = false;
 	}
@@ -140,6 +142,7 @@ async function handleChange(event: Event & { currentTarget: HTMLInputElement }) 
 	<Input
 		{id}
 		type="file"
+		bind:value={chosen}
 		{accept}
 		{required}
 		{disabled}
