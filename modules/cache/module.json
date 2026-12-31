@@ -26,6 +26,10 @@
       "target": "apps/api/tests/cache_integration.rs"
     },
     {
+      "source": "apps/web/e2e/cache.ts",
+      "target": "apps/web/e2e/cache.ts"
+    },
+    {
       "source": "infra/aws/standard/lib/constructs/valkey-cache.ts",
       "target": "infra/aws/standard/lib/constructs/valkey-cache.ts"
     },
