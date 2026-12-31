@@ -1,23 +1,17 @@
 mod common;
+mod files;
 
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
-use http::{Method, Request, Uri};
-use http_body_util::{BodyExt as _, Full};
-use hyper::body::Bytes;
-use hyper_util::rt::TokioIo;
+use http::Method;
 use serde_json::{json, Value};
-use sha2::{Digest as _, Sha256};
 use sqlx::AssertSqlSafe;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use agent_ready_app_api::connect::ConnectCode;
 use agent_ready_app_api::db;
-use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::files::{
     require_verified_file, run_gc_pass, CreateUploadInput, FilePolicyRegistry, FilePurposePolicy,
     FileStore, FileStoreSettings, GcReport, PutFileInput, ERROR_REASON_MISSING,
@@ -26,13 +20,9 @@ use agent_ready_app_api::files::{
 };
 
 use common::{error_reason, TestApp, TestUser};
-
-/// Minimal 1x1 PNG with valid magic header.
-const VALID_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
-
-fn sha256_b64(bytes: &[u8]) -> String {
-    STANDARD.encode(Sha256::digest(bytes))
-}
+use files::{
+    build_test_store, http_response, open_link, request_upload, sha256_b64, store_file, VALID_PNG,
+};
 
 async fn ensure_tenant(app: &TestApp, user: &TestUser) -> Uuid {
     let (status, body) = app
@@ -46,27 +36,6 @@ async fn ensure_tenant(app: &TestApp, user: &TestUser) -> Uuid {
     Uuid::parse_str(body["tenant"]["id"].as_str().unwrap()).unwrap()
 }
 
-async fn build_test_store(app: &TestApp) -> Option<FileStore> {
-    let setting = |name| env_or_dotenv_for_tests(name).filter(|raw| !raw.trim().is_empty());
-    let store = FileStore::from_settings(
-        app.pool.clone(),
-        FileStoreSettings {
-            bucket: setting("FILES_BUCKET_NAME")?,
-            region: setting("FILES_S3_REGION").unwrap_or_else(|| "ap-northeast-1".to_string()),
-            endpoint_url: Some(setting("FILES_S3_ENDPOINT")?),
-            public_endpoint_url: None,
-            force_path_style: true,
-            credentials: setting("FILES_S3_ACCESS_KEY_ID")
-                .zip(setting("FILES_S3_SECRET_ACCESS_KEY")),
-        },
-    )
-    .await
-    .expect("construct FileStore");
-    let (res, log) = common::logged(store.ensure_bucket_exists()).await;
-    res.unwrap_or_else(|err| panic!("ensure test S3 bucket exists: {err:?}\nlog:\n{log}"));
-    Some(store)
-}
-
 async fn http_request(
     method: Method,
     url: &str,
@@ -75,58 +44,6 @@ async fn http_request(
 ) -> (http::StatusCode, Vec<u8>) {
     let res = http_response(method, url, headers, body).await;
     (res.status(), res.into_body())
-}
-
-async fn http_response(
-    method: Method,
-    url: &str,
-    headers: &[(String, String)],
-    body: Vec<u8>,
-) -> http::Response<Vec<u8>> {
-    let uri: Uri = url.parse().expect("valid presigned URI");
-    let host = uri.host().expect("URI host");
-    let port = uri.port_u16().unwrap_or(80);
-    let authority = uri
-        .authority()
-        .map(|a| a.as_str().to_string())
-        .unwrap_or_else(|| format!("{host}:{port}"));
-    let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
-
-    let stream = tokio::net::TcpStream::connect((host, port))
-        .await
-        .expect("connect to local versitygw");
-    let io = TokioIo::new(stream);
-    let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
-        .await
-        .expect("HTTP/1.1 handshake");
-    tokio::spawn(async move {
-        let _ = conn.await;
-    });
-
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(path_and_query)
-        .header(http::header::HOST, authority)
-        .header(http::header::CONTENT_LENGTH, body.len());
-    for (name, value) in headers {
-        builder = builder.header(name.as_str(), value.as_str());
-    }
-    let req = builder.body(Full::new(Bytes::from(body))).unwrap();
-    let res = sender.send_request(req).await.expect("send HTTP request");
-    let (parts, body) = res.into_parts();
-    let collected = body.collect().await.expect("read body");
-    http::Response::from_parts(parts, collected.to_bytes().to_vec())
-}
-
-/// What a browser gets from a link: the bytes, and the header that makes it save them as a file.
-async fn open_link(url: &str) -> (Vec<u8>, Option<String>) {
-    let res = http_response(Method::GET, url, &[], Vec::new()).await;
-    assert_eq!(res.status(), http::StatusCode::OK);
-    let disposition = res
-        .headers()
-        .get(http::header::CONTENT_DISPOSITION)
-        .map(|value| value.to_str().unwrap().to_string());
-    (res.into_body(), disposition)
 }
 
 fn headers_from_response(body: &Value) -> Vec<(String, String)> {
@@ -952,4 +869,57 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
         error_reason(&json!({ "details": bad_pdf.details })).as_deref(),
         Some(ERROR_REASON_TYPE_MISMATCH)
     );
+}
+
+#[tokio::test]
+async fn helpers_for_other_domains_store_a_verified_file_and_ask_the_policy() {
+    let app = TestApp::new().await;
+    if build_test_store(&app).await.is_none() {
+        eprintln!("skipping files_integration: FILES_S3_ENDPOINT / FILES_BUCKET_NAME not set");
+        return;
+    }
+    let alice = TestUser::new("user-files-helpers", "files-helpers@example.com");
+    let tenant_id = ensure_tenant(&app, &alice).await;
+
+    let file_id = store_file(
+        &app,
+        tenant_id,
+        &alice,
+        "avatar",
+        "image/png",
+        "cover.png",
+        VALID_PNG,
+    )
+    .await;
+    let mut tx = db::begin_tenant_tx(&app.pool, tenant_id).await.unwrap();
+    let file = require_verified_file(&mut tx, tenant_id, file_id, "avatar")
+        .await
+        .expect("a domain accepts the file");
+    assert_eq!(file.original_filename.as_deref(), Some("cover.png"));
+    drop(tx);
+    let (status, body) = app
+        .call(
+            "/files.v1.FileService/GetFileUrl",
+            &alice,
+            json!({ "tenantId": tenant_id, "fileId": file_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "GetFileUrl failed: {body}");
+    let (content, _) = open_link(body["downloadUrl"].as_str().unwrap()).await;
+    assert_eq!(content, VALID_PNG);
+
+    for (content_type, size_bytes, reason) in [
+        ("image/png", 5 * 1024 * 1024, None),
+        (
+            "image/png",
+            5 * 1024 * 1024 + 1,
+            Some(ERROR_REASON_TOO_LARGE),
+        ),
+        ("text/plain", 1, Some(ERROR_REASON_WRONG_TYPE)),
+    ] {
+        let (_, body) =
+            request_upload(&app, tenant_id, &alice, "avatar", content_type, size_bytes).await;
+        assert_eq!(error_reason(&body).as_deref(), reason, "{body}");
+        assert_eq!(body["fileId"].is_string(), reason.is_none(), "{body}");
+    }
 }
