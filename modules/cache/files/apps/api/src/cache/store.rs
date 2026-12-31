@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use aws_credential_types::provider::SharedCredentialsProvider;
@@ -10,17 +10,20 @@ use redis::cluster::ClusterClientBuilder;
 use redis::cluster_async::ClusterConnection;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::auth::ElastiCacheIamCredentialsProvider;
 use super::{
     cache_key, DEFAULT_CONNECT_TIMEOUT, DEFAULT_OPERATION_TIMEOUT, DEFAULT_RECONNECT_COOLDOWN,
-    MARKER_TTL, MAX_VALUE_BYTES,
+    MARKER_TTL, MAX_PENDING_FORGETS, MAX_VALUE_BYTES,
 };
 
 const VALUE_PREFIX: u8 = b'=';
 const MARKER_PREFIX: u8 = b'?';
+
+/// Keys deleted under one operation timeout while catching up after an outage.
+const FORGET_BATCH: usize = 200;
 
 /// AWS IAM authentication settings for ElastiCache Serverless for Valkey.
 #[derive(Debug, Clone)]
@@ -36,7 +39,9 @@ pub struct CacheSettings {
     pub port: u16,
     pub tls: bool,
     pub iam_auth: Option<CacheIamAuth>,
+    /// Limit of one command, and the longest a request waits for a connection being opened.
     pub op_timeout: Duration,
+    /// Limit of opening a connection, which goes on in the background after the request moved on.
     pub connect_timeout: Duration,
     pub reconnect_cooldown: Duration,
     pub marker_ttl: Duration,
@@ -67,10 +72,21 @@ enum ConnectionState {
     Disconnected { next_retry_at: Instant },
 }
 
+/// Keys passed to `forget` whose `DEL` Valkey has not confirmed yet.
+#[derive(Default)]
+struct PendingForgets {
+    /// Each key with the number of its latest `forget`, so confirming an earlier `DEL` cannot
+    /// remove a key that was forgotten again in the meantime.
+    keys: HashMap<String, u64>,
+    last_forget: u64,
+    retrying: bool,
+}
+
 struct ActiveCache {
     client: redis::cluster::ClusterClient,
-    state: RwLock<ConnectionState>,
+    state: StdMutex<ConnectionState>,
     connect_lock: Mutex<()>,
+    pending_forgets: StdMutex<PendingForgets>,
     op_timeout: Duration,
     connect_timeout: Duration,
     reconnect_cooldown: Duration,
@@ -80,7 +96,8 @@ struct ActiveCache {
 /// Shared Valkey cluster-mode cache with marker-based stale-write prevention.
 ///
 /// Every failure, timeout, serialization error, or outage degrades gracefully: `get_or` calls
-/// `make` and returns its result, and `forget` logs a warning and returns without error.
+/// `make` and returns its result, and `forget` returns without error and keeps retrying the delete
+/// in the background.
 #[derive(Clone)]
 pub struct CacheStore {
     inner: Option<Arc<ActiveCache>>,
@@ -148,10 +165,11 @@ impl CacheStore {
         Ok(Self {
             inner: Some(Arc::new(ActiveCache {
                 client,
-                state: RwLock::new(ConnectionState::Disconnected {
+                state: StdMutex::new(ConnectionState::Disconnected {
                     next_retry_at: Instant::now(),
                 }),
                 connect_lock: Mutex::new(()),
+                pending_forgets: StdMutex::default(),
                 op_timeout: settings.op_timeout,
                 connect_timeout: settings.connect_timeout,
                 reconnect_cooldown: settings.reconnect_cooldown,
@@ -181,7 +199,7 @@ impl CacheStore {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, E>>,
     {
-        let Some(cache) = self.inner.as_deref() else {
+        let Some(cache) = &self.inner else {
             return make().await;
         };
 
@@ -195,6 +213,11 @@ impl CacheStore {
 
         let keep_ms = duration_to_ms(keep);
         if keep_ms == 0 {
+            return make().await;
+        }
+
+        // Valkey may still hold the value from before `forget`.
+        if cache.pending_forgets().keys.contains_key(&full_key) {
             return make().await;
         }
 
@@ -223,12 +246,12 @@ impl CacheStore {
             Ok(Ok(value)) => value,
             Ok(Err(err)) => {
                 tracing::warn!(error = %err, "cache SET NX GET failed; falling back to make");
-                cache.mark_disconnected(&err).await;
+                cache.mark_disconnected(&err);
                 return make().await;
             }
             Err(_) => {
                 tracing::warn!("cache SET NX GET timed out; falling back to make");
-                cache.enter_cooldown().await;
+                cache.enter_cooldown();
                 return make().await;
             }
         };
@@ -293,11 +316,11 @@ impl CacheStore {
                         Ok(Ok(_)) => {}
                         Ok(Err(err)) => {
                             tracing::warn!(error = %err, "cache SET IFEQ failed");
-                            cache.mark_disconnected(&err).await;
+                            cache.mark_disconnected(&err);
                         }
                         Err(_) => {
                             tracing::warn!("cache SET IFEQ timed out");
-                            cache.enter_cooldown().await;
+                            cache.enter_cooldown();
                         }
                     }
                 }
@@ -331,24 +354,26 @@ impl CacheStore {
     ///
     /// Call this **after** committing the PostgreSQL transaction that changed the underlying rows.
     /// Keys are deleted individually so multi-key `forget` never fails with `CROSSSLOT` in cluster
-    /// mode. Failures are logged and never propagated to the caller.
+    /// mode.
+    ///
+    /// Never fails the caller. When Valkey does not confirm a delete, this process stops reading
+    /// the key from the cache at once and retries in the background until the delete succeeds.
+    /// Other processes that still reach Valkey can return the old value until then, and until
+    /// `keep` ends if this process stops first.
     pub async fn forget<I, S>(&self, tenant_id: Uuid, keys: I)
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let Some(cache) = self.inner.as_deref() else {
+        let Some(cache) = &self.inner else {
             return;
         };
 
-        let mut seen = HashSet::new();
-        let mut full_keys = Vec::new();
+        let mut full_keys = HashSet::new();
         for key in keys {
             match cache_key(tenant_id, key.as_ref()) {
                 Ok(full_key) => {
-                    if seen.insert(full_key.clone()) {
-                        full_keys.push(full_key);
-                    }
+                    full_keys.insert(full_key);
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "ignoring invalid cache key in forget");
@@ -360,83 +385,191 @@ impl CacheStore {
             return;
         }
 
-        let Some(conn) = cache.get_connection().await else {
-            return;
-        };
-
-        let futs = full_keys.into_iter().map(|full_key| {
-            let mut c = conn.clone();
-            async move {
-                let mut cmd = redis::cmd("DEL");
-                cmd.arg(&full_key);
-                cmd.query_async::<i64>(&mut c).await
+        let batch = cache.track_forgets(full_keys);
+        let cache = Arc::clone(cache);
+        // Runs as its own task so a caller that goes away (client disconnect) cannot cancel it.
+        let first_attempt = tokio::spawn(async move {
+            let confirmed = match cache.get_connection().await {
+                Some(conn) => cache.delete(&conn, batch).await,
+                None => false,
+            };
+            if !confirmed {
+                cache.retry_forgets();
             }
         });
-
-        match tokio::time::timeout(cache.op_timeout, join_all(futs)).await {
-            Ok(results) => {
-                for result in results {
-                    if let Err(err) = result {
-                        tracing::warn!(error = %err, "cache DEL failed");
-                        cache.mark_disconnected(&err).await;
-                        break;
-                    }
-                }
-            }
-            Err(_) => {
-                tracing::warn!("cache forget timed out");
-                cache.enter_cooldown().await;
-            }
-        }
+        let _ = first_attempt.await;
     }
 }
 
 impl ActiveCache {
-    async fn get_connection(&self) -> Option<ClusterConnection> {
-        {
-            let guard = self.state.read().await;
-            match &*guard {
-                ConnectionState::Connected(conn) => return Some(conn.clone()),
-                ConnectionState::Disconnected { next_retry_at } => {
-                    if Instant::now() < *next_retry_at {
-                        return None;
-                    }
+    fn state(&self) -> MutexGuard<'_, ConnectionState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pending_forgets(&self) -> MutexGuard<'_, PendingForgets> {
+        self.pending_forgets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Returns the open connection, or opens one unless a cooldown or another attempt is running.
+    ///
+    /// Waits at most `op_timeout`; a slower attempt goes on in the background for later requests.
+    async fn get_connection(self: &Arc<Self>) -> Option<ClusterConnection> {
+        match &mut *self.state() {
+            ConnectionState::Connected(conn) => return Some(conn.clone()),
+            ConnectionState::Disconnected { next_retry_at } => {
+                let now = Instant::now();
+                if now < *next_retry_at {
+                    return None;
                 }
+                // Others bypass the cache while this attempt runs. Its end replaces this time.
+                *next_retry_at = now + self.connect_timeout + self.reconnect_cooldown;
             }
         }
 
-        let _connect_guard = self.connect_lock.lock().await;
-        {
-            let guard = self.state.read().await;
-            match &*guard {
-                ConnectionState::Connected(conn) => return Some(conn.clone()),
-                ConnectionState::Disconnected { next_retry_at } => {
-                    if Instant::now() < *next_retry_at {
-                        return None;
-                    }
-                }
-            }
-        }
-
-        match tokio::time::timeout(self.connect_timeout, self.client.get_async_connection()).await {
-            Ok(Ok(conn)) => {
-                let mut guard = self.state.write().await;
-                *guard = ConnectionState::Connected(conn.clone());
-                Some(conn)
-            }
-            Ok(Err(err)) => {
-                tracing::warn!(error = %err, "cache connect failed; entering cooldown");
-                self.enter_cooldown().await;
-                None
-            }
+        let cache = Arc::clone(self);
+        let attempt = tokio::spawn(async move { cache.connect().await });
+        match tokio::time::timeout(self.op_timeout, attempt).await {
+            Ok(result) => result.ok().flatten(),
             Err(_) => {
-                tracing::warn!("cache connect timed out; entering cooldown");
-                self.enter_cooldown().await;
+                tracing::warn!(
+                    "cache is still connecting; bypassing it until the connection opens"
+                );
                 None
             }
         }
     }
 
+    /// Opens a connection unless one is already open. Ignores the cooldown.
+    async fn connect(&self) -> Option<ClusterConnection> {
+        let _connect_guard = self.connect_lock.lock().await;
+        if let ConnectionState::Connected(conn) = &*self.state() {
+            return Some(conn.clone());
+        }
+
+        match tokio::time::timeout(self.connect_timeout, self.client.get_async_connection()).await {
+            Ok(Ok(conn)) => {
+                *self.state() = ConnectionState::Connected(conn.clone());
+                Some(conn)
+            }
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "cache connect failed; entering cooldown");
+                self.enter_cooldown();
+                None
+            }
+            Err(_) => {
+                tracing::warn!("cache connect timed out; entering cooldown");
+                self.enter_cooldown();
+                None
+            }
+        }
+    }
+
+    /// Records the keys as not yet deleted and returns them with the number of this `forget`.
+    fn track_forgets(&self, full_keys: HashSet<String>) -> Vec<(String, u64)> {
+        let mut pending = self.pending_forgets();
+        pending.last_forget += 1;
+        let forget = pending.last_forget;
+        let mut untracked = 0;
+        for key in &full_keys {
+            if pending.keys.len() < MAX_PENDING_FORGETS || pending.keys.contains_key(key) {
+                pending.keys.insert(key.clone(), forget);
+            } else {
+                untracked += 1;
+            }
+        }
+        if untracked > 0 {
+            tracing::error!(
+                keys = untracked,
+                "too many unconfirmed cache deletes; these keys can stay stale until they expire"
+            );
+        }
+        full_keys.into_iter().map(|key| (key, forget)).collect()
+    }
+
+    /// Deletes the keys and returns whether Valkey confirmed every delete.
+    async fn delete(&self, conn: &ClusterConnection, batch: Vec<(String, u64)>) -> bool {
+        let deletes = batch.into_iter().map(|(key, forget)| {
+            let mut conn = conn.clone();
+            async move {
+                let mut cmd = redis::cmd("DEL");
+                cmd.arg(&key);
+                cmd.query_async::<i64>(&mut conn).await?;
+                let mut pending = self.pending_forgets();
+                if pending.keys.get(&key) == Some(&forget) {
+                    pending.keys.remove(&key);
+                }
+                Ok::<_, redis::RedisError>(())
+            }
+        });
+
+        match tokio::time::timeout(self.op_timeout, join_all(deletes)).await {
+            Ok(results) => match results.into_iter().find_map(Result::err) {
+                None => true,
+                Some(err) => {
+                    tracing::warn!(error = %err, "cache DEL failed");
+                    self.mark_disconnected(&err);
+                    false
+                }
+            },
+            Err(_) => {
+                tracing::warn!("cache DEL timed out");
+                self.enter_cooldown();
+                false
+            }
+        }
+    }
+
+    /// Starts the background task that repeats unconfirmed deletes, unless it is already running.
+    fn retry_forgets(self: Arc<Self>) {
+        {
+            let mut pending = self.pending_forgets();
+            if pending.retrying || pending.keys.is_empty() {
+                return;
+            }
+            pending.retrying = true;
+            tracing::warn!(
+                keys = pending.keys.len(),
+                "cache deletes not confirmed; retrying in the background"
+            );
+        }
+
+        tokio::spawn(async move {
+            loop {
+                if let Some(conn) = self.connect().await {
+                    while let Some(batch) = self.next_forget_batch() {
+                        if !self.delete(&conn, batch).await {
+                            break;
+                        }
+                    }
+                }
+                {
+                    let mut pending = self.pending_forgets();
+                    if pending.keys.is_empty() {
+                        pending.retrying = false;
+                        tracing::info!("cache deletes confirmed after retrying");
+                        return;
+                    }
+                }
+                tokio::time::sleep(self.reconnect_cooldown).await;
+            }
+        });
+    }
+
+    fn next_forget_batch(&self) -> Option<Vec<(String, u64)>> {
+        let pending = self.pending_forgets();
+        let batch: Vec<_> = pending
+            .keys
+            .iter()
+            .take(FORGET_BATCH)
+            .map(|(key, forget)| (key.clone(), *forget))
+            .collect();
+        (!batch.is_empty()).then_some(batch)
+    }
+
+    /// Deletes the key if it still holds `marker`. An expiry in the past makes Valkey delete the key
+    /// at once, so the next request never sees a leftover empty value.
     async fn clear_marker_best_effort(
         &self,
         conn: &mut ClusterConnection,
@@ -448,26 +581,25 @@ impl ActiveCache {
             .arg("")
             .arg("IFEQ")
             .arg(marker)
-            .arg("PX")
+            .arg("PXAT")
             .arg(1u64);
         let _ =
             tokio::time::timeout(self.op_timeout, cmd.query_async::<Option<String>>(conn)).await;
     }
 
-    async fn mark_disconnected(&self, err: &redis::RedisError) {
+    fn mark_disconnected(&self, err: &redis::RedisError) {
         if err.is_io_error()
             || err.is_connection_dropped()
             || err.is_timeout()
             || err.kind() == redis::ErrorKind::AuthenticationFailed
             || err.kind() == redis::ErrorKind::ClusterConnectionNotFound
         {
-            self.enter_cooldown().await;
+            self.enter_cooldown();
         }
     }
 
-    async fn enter_cooldown(&self) {
-        let mut guard = self.state.write().await;
-        *guard = ConnectionState::Disconnected {
+    fn enter_cooldown(&self) {
+        *self.state() = ConnectionState::Disconnected {
             next_retry_at: Instant::now() + self.reconnect_cooldown,
         };
     }

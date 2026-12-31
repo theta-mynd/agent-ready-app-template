@@ -18,13 +18,19 @@ Tenant-scoped shared cache backed by **Amazon ElastiCache Serverless for Valkey 
   - **`dev`:** `DataStorage.Maximum = 1 GB`, `ECPUPerSecond.Maximum = 1,000`
   - **`prod`:** `DataStorage.Maximum = 5 GB`, `ECPUPerSecond.Maximum = 10,000`
 - Snapshots are disabled (`snapshotRetentionLimit: 0`) because cached data is always recomputable.
+- The cache is deleted with its stack in every environment, including `prod`, so removing the module also ends the monthly minimum.
 
 ## Tenant Isolation & Graceful Degradation
 
+- **Only the tenant is separated for you.** Every member of a tenant who asks for the same key gets the same value, so:
+  - Put everything the value depends on into the key: the user or role when the result differs by permission, filters, page, and language.
+  - Check permissions before calling `get_or`. A cached value is returned without running `make`.
+  - Put a version into the key (`dashboard:stats:v2`) when the meaning of the cached type changes. Tasks of the old and the new version run side by side during a deployment.
 - **Mandatory tenant scoping:** `get_or` and `forget` both require `tenant_id: Uuid`. Every Valkey key is generated strictly as `<tenant_id>:<key>` by `cache::cache_key` (rejecting empty keys, keys over 256 bytes, whitespace, and control characters). Hash tags (`{...}`) are intentionally avoided to prevent hot shards.
 - **A cache outage never fails a request:**
   - Startup is lazy: an unreachable cache never prevents `apps/api` from booting.
   - Every command runs under a short timeout (`500 ms` default, well below the web BFF's `10s` RPC limit).
+  - Connections open in the background (`5 s` limit). The request that starts one waits at most `500 ms`, and all others bypass Valkey until it is open.
   - After a connection or timeout error, the store enters a brief cooldown (`5 s` default) so subsequent requests bypass Valkey immediately instead of stalling.
   - Schema changes or corrupt JSON entries are treated as cache misses and atomically upgraded via `IFEQ`.
   - Encoded values larger than `512 KiB` (`MAX_VALUE_BYTES`) are returned directly to the caller without being stored.
@@ -37,14 +43,17 @@ A request that started computing from old database rows must never store its res
 2. Compute the value with `make()` outside Valkey.
 3. `SET <key> =<json> IFEQ ?<random-id> PX <keep>` stores the value **only if the marker is still there**. If another request called `forget` in the meantime, the marker is gone and the stale write is rejected.
 
-If `make()` returns `Err` (or exceeds `MAX_VALUE_BYTES`), the marker is immediately cleared with `SET <key> "" IFEQ ?<random-id> PX 1` so the next request can cache without waiting 10 seconds.
+If `make()` returns `Err` (or exceeds `MAX_VALUE_BYTES`), the marker is immediately deleted with `SET <key> "" IFEQ ?<random-id> PXAT 1` (an expiry in the past) so the next request can cache without waiting 10 seconds.
 
-**Always call `forget` after committing the PostgreSQL transaction**, never before.
+- **Always call `forget` after committing the PostgreSQL transaction**, never before.
+- **Never call `get_or` inside a transaction that has written rows**, or in one that keeps an older snapshot (`REPEATABLE READ`). It would cache rows that are not committed yet, or rows from before a `forget`.
+- Keep `make()` under 10 seconds. The marker expires after that, so a slower result is returned but never cached.
 
 ## Consistency Boundary
 
 - Cached entries never share a transaction with PostgreSQL.
 - Multi-key `forget` issues one `DEL` per key concurrently under a single timeout, so keys across different cluster hash slots never fail with `CROSSSLOT`.
+- **When Valkey does not confirm a `DEL`** (timeout, outage, cooldown), `forget` still returns. From then on this API task computes those keys instead of reading them from the cache, and repeats the `DEL` in the background until it succeeds (up to 10,000 keys). Until that happens, other API tasks that can still reach Valkey may return the old value. If the task stops first, the old value stays until `keep` ends, so choose a `keep` you can accept as the longest staleness.
 - Treat `cache` strictly as a performance optimization; PostgreSQL remains the source of truth.
 
 ## Usage Example (`apps/api`)
@@ -55,7 +64,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use agent_ready_app_api::connect::ConnectError;
+use crate::connect::ConnectError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardStats {
@@ -64,7 +73,7 @@ pub struct DashboardStats {
 }
 
 pub async fn load_dashboard_stats(
-    state: &agent_ready_app_api::AppState,
+    state: &crate::AppState,
     tenant_id: Uuid,
 ) -> Result<DashboardStats, ConnectError> {
     state
@@ -79,7 +88,7 @@ pub async fn load_dashboard_stats(
         .await
 }
 
-pub async fn after_item_committed(state: &agent_ready_app_api::AppState, tenant_id: Uuid) {
+pub async fn after_item_committed(state: &crate::AppState, tenant_id: Uuid) {
     // Call strictly AFTER committing the PostgreSQL transaction.
     state.cache.forget(tenant_id, ["dashboard:stats"]).await;
 }

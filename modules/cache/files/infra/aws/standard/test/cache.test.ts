@@ -69,7 +69,7 @@ describe('optional cache module (ElastiCache Serverless for Valkey, IAM auth, SG
     expect(apiEnv.CACHE_TLS).toBe('true');
   });
 
-  it('retains the serverless cache and raises caps in prod', () => {
+  it('raises caps in prod and still deletes the recomputable cache with the stack', () => {
     const { stacks, report } = synth({ env: 'prod', ...exampleDomain });
     expect(violations(report)).toEqual([]);
 
@@ -77,7 +77,7 @@ describe('optional cache module (ElastiCache Serverless for Valkey, IAM auth, SG
     const caches = resources(service, 'AWS::ElastiCache::ServerlessCache');
     expect(caches).toHaveLength(1);
     const [, cache] = caches[0];
-    expect(cache.DeletionPolicy).toBe('Retain');
+    expect(cache.DeletionPolicy).toBe('Delete');
     expect(cache.Properties.CacheUsageLimits).toEqual({
       DataStorage: { Maximum: 5, Unit: 'GB' },
       ECPUPerSecond: { Maximum: 10_000 },

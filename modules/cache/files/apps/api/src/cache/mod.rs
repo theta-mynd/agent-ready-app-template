@@ -13,14 +13,18 @@ pub use store::{CacheIamAuth, CacheSettings, CacheStore};
 /// stalls a user request.
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Default TCP/TLS handshake timeout when opening a cluster connection.
-pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+/// Default limit of opening a cluster connection (credentials, TCP, TLS, `AUTH`, slot discovery).
+/// AWS recommends at least 5 seconds with TLS. Requests wait at most the per-command deadline.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Cooldown after a connection or operation failure before attempting to reconnect.
 pub const DEFAULT_RECONNECT_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// Lifetime of the `?`-prefixed in-flight marker planted by `SET ... NX GET PX`.
 pub const MARKER_TTL: Duration = Duration::from_secs(10);
+
+/// Maximum number of keys kept for retry while Valkey does not confirm their `DEL`.
+pub const MAX_PENDING_FORGETS: usize = 10_000;
 
 /// Maximum byte length of the caller-supplied key portion (excluding the `<tenant_id>:` prefix).
 pub const MAX_KEY_BYTES: usize = 256;

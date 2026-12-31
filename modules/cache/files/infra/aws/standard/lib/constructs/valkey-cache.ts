@@ -1,4 +1,4 @@
-import { ArnFormat, Stack } from 'aws-cdk-lib';
+import { ArnFormat, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import {
   CfnSecurityGroupIngress,
   type ISecurityGroup,
@@ -91,7 +91,9 @@ export class ValkeyCache extends Construct {
       snapshotRetentionLimit: 0,
     });
     this.serverlessCache.addResourceDependency(userGroup);
-    this.serverlessCache.applyRemovalPolicy(config.removalPolicy);
+    // Recomputable data, so never retained: a leftover cache would keep billing its fixed minimum
+    // and block the deletion of its user group and Security Group.
+    this.serverlessCache.applyRemovalPolicy(RemovalPolicy.DESTROY);
 
     this.endpointAddress = this.serverlessCache.attrEndpointAddress;
     this.endpointPort = this.serverlessCache.attrEndpointPort;

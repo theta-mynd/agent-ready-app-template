@@ -1,16 +1,18 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use agent_ready_app_api::cache::{CacheSettings, CacheStore, MAX_VALUE_BYTES};
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 
-async fn test_cache() -> CacheStore {
+fn test_settings() -> CacheSettings {
     let endpoint = env_or_dotenv_for_tests("CACHE_ENDPOINT")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -22,9 +24,87 @@ async fn test_cache() -> CacheStore {
         .map(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "1"))
         .unwrap_or(false);
 
-    CacheStore::from_settings(CacheSettings::new(endpoint, port, tls, None))
+    CacheSettings::new(endpoint, port, tls, None)
+}
+
+async fn test_cache() -> CacheStore {
+    CacheStore::from_settings(test_settings())
         .await
         .expect("build test CacheStore")
+}
+
+/// Forwards to the test Valkey, delaying every reply by `reply_delay`. While `outage` is set, it
+/// swallows commands without forwarding or answering them.
+///
+/// Rewrites the port in `CLUSTER SLOTS` replies so the client keeps using the proxy.
+async fn spawn_proxy(reply_delay: Duration, outage: Arc<AtomicBool>) -> CacheSettings {
+    let mut settings = test_settings();
+    let upstream = (settings.endpoint.clone(), settings.port);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port = listener.local_addr().unwrap().port();
+    let from = format!(":{}\r\n", settings.port);
+    let to = format!(":{proxy_port}\r\n");
+
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let (upstream, outage) = (upstream.clone(), Arc::clone(&outage));
+            let (from, to) = (from.clone(), to.clone());
+            tokio::spawn(async move {
+                let mut server = TcpStream::connect(upstream).await.unwrap();
+                let (mut request, mut reply) = (vec![0; 65536], vec![0; 65536]);
+                loop {
+                    tokio::select! {
+                        read = client.read(&mut request) => match read {
+                            Ok(n) if n > 0 => {
+                                if !outage.load(Ordering::SeqCst) {
+                                    server.write_all(&request[..n]).await.unwrap();
+                                }
+                            }
+                            _ => return,
+                        },
+                        read = server.read(&mut reply) => match read {
+                            Ok(n) if n > 0 => {
+                                tokio::time::sleep(reply_delay).await;
+                                let text = String::from_utf8_lossy(&reply[..n]).replace(&from, &to);
+                                if client.write_all(text.as_bytes()).await.is_err() {
+                                    return;
+                                }
+                            }
+                            _ => return,
+                        },
+                    }
+                }
+            });
+        }
+    });
+
+    settings.endpoint = "127.0.0.1".to_string();
+    settings.port = proxy_port;
+    settings.op_timeout = Duration::from_millis(200);
+    settings.connect_timeout = Duration::from_millis(1500);
+    settings.reconnect_cooldown = Duration::from_millis(300);
+    settings
+}
+
+/// Returns the cached value of `key`, or caches and returns `computed`.
+async fn read(cache: &CacheStore, tenant: Uuid, key: &str, computed: &str) -> String {
+    cache
+        .get_or(tenant, key, Duration::from_secs(60), || async {
+            Ok::<_, ()>(computed.to_string())
+        })
+        .await
+        .unwrap()
+}
+
+/// Polls until `key` no longer holds `old` (then caches `new`), as another API task would see it.
+async fn wait_until_replaced(cache: &CacheStore, tenant: Uuid, key: &str, old: &str, new: &str) {
+    for _ in 0..50 {
+        if read(cache, tenant, key, new).await != old {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{key} still holds the value from before forget");
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,4 +510,77 @@ async fn oversized_schema_mismatch_and_multi_slot_forget() {
             .unwrap();
         assert_eq!(v, "recomputed");
     }
+}
+
+#[tokio::test]
+async fn forget_during_an_outage_is_retried_until_the_old_value_is_gone() {
+    let outage = Arc::new(AtomicBool::new(false));
+    let settings = spawn_proxy(Duration::ZERO, Arc::clone(&outage)).await;
+    let cache = CacheStore::from_settings(settings).await.unwrap();
+    let other_task = test_cache().await;
+    let tenant = Uuid::new_v4();
+    let keys = ["timed-out", "in-cooldown"];
+    for key in keys {
+        assert_eq!(read(&cache, tenant, key, "old").await, "old");
+        assert_eq!(read(&other_task, tenant, key, "unexpected").await, "old");
+    }
+
+    outage.store(true, Ordering::SeqCst);
+    // The first call times out and starts the cooldown that the second one runs into.
+    for key in keys {
+        let start = Instant::now();
+        cache.forget(tenant, [key]).await;
+        assert!(start.elapsed() < Duration::from_secs(1));
+        // This task must not return the old value from here on.
+        assert_eq!(read(&cache, tenant, key, "new").await, "new");
+    }
+    assert_eq!(
+        read(&other_task, tenant, keys[0], "unexpected").await,
+        "old"
+    );
+
+    outage.store(false, Ordering::SeqCst);
+    for key in keys {
+        wait_until_replaced(&other_task, tenant, key, "old", "new").await;
+    }
+
+    // The store that went through the outage caches again.
+    let mut last = String::new();
+    for i in 0..50 {
+        let value = read(&cache, tenant, "after-outage", &i.to_string()).await;
+        if value == last {
+            return;
+        }
+        last = value;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the store did not use the cache again after the outage");
+}
+
+#[tokio::test]
+async fn forget_completes_when_the_caller_is_cancelled() {
+    let cache = test_cache().await;
+    let tenant = Uuid::new_v4();
+    assert_eq!(read(&cache, tenant, "k", "old").await, "old");
+
+    // Polled once and dropped, like a handler whose client disconnected.
+    assert!(cache.forget(tenant, ["k"]).now_or_never().is_none());
+
+    wait_until_replaced(&test_cache().await, tenant, "k", "old", "new").await;
+}
+
+#[tokio::test]
+async fn slow_connection_opens_in_the_background() {
+    // Opening a connection takes several replies, so it takes longer than `op_timeout`.
+    let settings = spawn_proxy(Duration::from_millis(120), Arc::default()).await;
+    let cache = CacheStore::from_settings(settings).await.unwrap();
+    let tenant = Uuid::new_v4();
+
+    let start = Instant::now();
+    assert_eq!(read(&cache, tenant, "k", "bypassed").await, "bypassed");
+    assert!(start.elapsed() < Duration::from_secs(1));
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(read(&cache, tenant, "k", "cached").await, "cached");
+    assert_eq!(read(&cache, tenant, "k", "unexpected").await, "cached");
 }
