@@ -5,6 +5,8 @@ pub mod worker;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::connect::ConnectError;
@@ -54,6 +56,18 @@ pub fn validate_request_id(raw: &str) -> Result<String, ConnectError> {
     Ok(trimmed.to_string())
 }
 
+/// The JSON that a run stores for a request, the result of a step, or a response.
+pub fn to_payload<T: Serialize>(value: &T) -> Result<Value, StepError> {
+    serde_json::to_value(value)
+        .map_err(|err| StepError::Unavailable(format!("serialize an orchestration payload: {err}")))
+}
+
+/// Reads what `to_payload` stored. A step that returned `null` gives `None` for an `Option<T>`.
+pub fn from_payload<T: DeserializeOwned>(payload: &Value) -> Result<T, StepError> {
+    T::deserialize(payload)
+        .map_err(|err| StepError::Unavailable(format!("read an orchestration payload: {err}")))
+}
+
 /// Recursively sorts JSON object keys so equivalent payloads produce identical text for
 /// deterministic conflict detection and replay.
 pub fn canonical_json(value: &Value) -> String {
@@ -83,7 +97,29 @@ fn sort_json_value(value: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::connect::ConnectCode;
+    use crate::proto::orchestration::v1::{OrchestrationRun, OrchestrationStatus};
     use serde_json::json;
+
+    #[test]
+    fn payload_keeps_a_generated_message() {
+        let run = OrchestrationRun {
+            request_id: "req-1".to_string(),
+            status: OrchestrationStatus::Completed as i32,
+            created_at: Some(pbjson_types::Timestamp {
+                seconds: 1_767_225_600,
+                nanos: 123_456_000,
+            }),
+            ..Default::default()
+        };
+        let payload = to_payload(&run).unwrap();
+        assert_eq!(from_payload::<OrchestrationRun>(&payload).unwrap(), run);
+        let null = from_payload::<Option<OrchestrationRun>>(&Value::Null);
+        assert_eq!(null.unwrap(), None);
+        assert!(matches!(
+            from_payload::<OrchestrationRun>(&json!({ "requestId": 1 })),
+            Err(StepError::Unavailable(_))
+        ));
+    }
 
     #[test]
     fn canonical_json_ignores_object_key_order() {

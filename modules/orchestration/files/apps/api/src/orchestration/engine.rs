@@ -14,6 +14,7 @@ use sqlx::{PgConnection, PgPool};
 use std::future::Future;
 use tokio::sync::watch;
 use tokio::time::Instant;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::connect::{ConnectCode, ConnectError, ERROR_REASON_TYPE};
@@ -96,9 +97,9 @@ pub enum StepError {
     Unavailable(String),
 }
 
-/// For the statements of a step. Data that PostgreSQL refuses (SQLSTATE class 22, "data exception",
-/// and 23, "integrity constraint violation") is refused again on every retry, so it is a rejection.
-/// Everything else counts as an outage.
+/// For the statements of a step or of a function that it shares with an RPC. Data that PostgreSQL
+/// refuses (SQLSTATE class 22, "data exception", and 23, "integrity constraint violation") is
+/// refused again on every retry, so it is a rejection. Everything else counts as an outage.
 impl From<sqlx::Error> for StepError {
     fn from(err: sqlx::Error) -> Self {
         let sqlstate = err.as_database_error().and_then(|db_err| db_err.code());
@@ -113,7 +114,7 @@ impl From<sqlx::Error> for StepError {
             ),
             _ => return Self::Unavailable(err.to_string()),
         };
-        tracing::warn!(error = %err, "database refused the data of an orchestration step");
+        tracing::warn!(error = %err, "database refused the data of a domain operation");
         Self::Rejected(rejection)
     }
 }
@@ -129,6 +130,19 @@ impl From<ConnectError> for StepError {
                     message: err.message,
                     reason,
                 })
+            }
+        }
+    }
+}
+
+/// For an RPC that runs the same domain function as a step.
+impl From<StepError> for ConnectError {
+    fn from(err: StepError) -> Self {
+        match err {
+            StepError::Rejected(rejection) => rejection.into_connect_error(),
+            StepError::Unavailable(cause) => {
+                tracing::error!(error = %cause, "domain operation failed");
+                Self::unavailable("service temporarily unavailable")
             }
         }
     }
@@ -544,14 +558,17 @@ impl OrchestrationRuntime {
 
         let runtime = Arc::clone(self);
         let in_flight = Arc::clone(&self.in_flight);
-        tokio::spawn(async move {
+        // A spawned task does not inherit the span of the request, and recovery has none.
+        let span = tracing::error_span!("orchestration", %tenant_id, request_id);
+        let run = async move {
             let _guard = InFlightGuard {
                 map: in_flight,
                 key,
             };
             let result = runtime.drive_orchestration(tenant_id, &request_id).await;
             let _ = tx.send(Some(result));
-        });
+        };
+        tokio::spawn(run.instrument(span));
         rx
     }
 
@@ -947,6 +964,7 @@ impl OrchestrationRuntime {
         ConnectError::unavailable(format!(
             "orchestration step '{step_name}' is temporarily unavailable; retry with the same request_id"
         ))
+        .with_reason(ERROR_REASON_IN_PROGRESS)
     }
 }
 
@@ -1044,6 +1062,18 @@ mod tests {
             StepError::from(ConnectError::internal("internal server error")),
             StepError::Unavailable("internal server error".to_string())
         );
+    }
+
+    #[test]
+    fn rpc_that_shares_a_function_with_a_step_returns_the_same_rejection() {
+        let refused = ConnectError::aborted("out of stock").with_reason("out_of_stock");
+        let err = ConnectError::from(StepError::from(refused.clone()));
+        assert_eq!((err.code, err.message), (refused.code, refused.message));
+        assert_eq!(err.details, refused.details);
+
+        let outage = ConnectError::from(StepError::Unavailable("relation is missing".to_string()));
+        assert_eq!(outage.code, ConnectCode::Unavailable);
+        assert!(!outage.message.contains("relation"), "{}", outage.message);
     }
 
     #[test]
