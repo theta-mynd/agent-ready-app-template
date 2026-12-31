@@ -37,6 +37,8 @@ export interface ModuleAnchorPatch {
 	commentStyle?: '//' | '#';
 	/** Append a trailing comma to the preceding code line when missing (for `trailingComma: "none"` objects/arrays). */
 	ensureTrailingComma?: boolean;
+	/** Deduplicate exact `key = value` lines inside the enclosing TOML `[table]`, and report conflicting values as manual edits. */
+	dedupeTomlKeys?: boolean;
 	/** Skip without counting as a manual edit when the target file does not exist (defaults true for `.github/workflows/*`). */
 	skipIfMissing?: boolean;
 	/** Optional short description shown in dry-run and manual instructions. */
@@ -445,6 +447,9 @@ function validateModuleManifest(raw: unknown, dirName: string, moduleDir: string
 				...(rec.commentStyle ? { commentStyle: rec.commentStyle as '//' | '#' } : {}),
 				...(typeof rec.ensureTrailingComma === 'boolean'
 					? { ensureTrailingComma: rec.ensureTrailingComma }
+					: {}),
+				...(typeof rec.dedupeTomlKeys === 'boolean'
+					? { dedupeTomlKeys: rec.dedupeTomlKeys }
 					: {}),
 				...(typeof rec.skipIfMissing === 'boolean' ? { skipIfMissing: rec.skipIfMissing } : {}),
 				...(typeof rec.description === 'string' ? { description: rec.description } : {})
@@ -1044,6 +1049,68 @@ export function planModuleAdd(options: {
 			}
 
 			const indent = /^(\s*)/.exec(lines[anchorIdx])?.[1] ?? '';
+			let contentLines = rewrittenContent.split(/\r?\n/);
+			if (patch.dedupeTomlKeys) {
+				let tableStart = 0;
+				for (let i = anchorIdx - 1; i >= 0; i -= 1) {
+					if (/^\s*\[/.test(lines[i])) {
+						tableStart = i + 1;
+						break;
+					}
+				}
+				let tableEnd = lines.length;
+				for (let i = anchorIdx + 1; i < lines.length; i += 1) {
+					if (/^\s*\[/.test(lines[i])) {
+						tableEnd = i;
+						break;
+					}
+				}
+				const tableKeys = new Map<string, string>();
+				const keyRe = /^\s*([A-Za-z0-9_-]+)\s*=/;
+				for (let i = tableStart; i < tableEnd; i += 1) {
+					const trimmed = lines[i].trim();
+					if (!trimmed || trimmed.startsWith('#')) continue;
+					const m = keyRe.exec(trimmed);
+					if (m && !tableKeys.has(m[1])) {
+						tableKeys.set(m[1], trimmed);
+					}
+				}
+				const kept: string[] = [];
+				let conflict: { key: string; existing: string } | null = null;
+				for (const line of contentLines) {
+					const trimmed = line.trim();
+					const m = keyRe.exec(trimmed);
+					if (!m) {
+						kept.push(line);
+						continue;
+					}
+					const existing = tableKeys.get(m[1]);
+					if (existing === undefined) {
+						kept.push(line);
+					} else if (existing === trimmed) {
+						// Exact match already present in this TOML table — skip duplicate key.
+					} else {
+						conflict = { key: m[1], existing };
+						break;
+					}
+				}
+				if (conflict) {
+					patches.push({
+						kind: 'manual',
+						targetRelPath,
+						destPath,
+						detail: `existing key "${conflict.key}" differs in ${targetRelPath}`,
+						manual: {
+							target: targetRelPath,
+							anchor: patch.anchor,
+							reason: `Key "${conflict.key}" already exists in "${targetRelPath}" with a different value (${conflict.existing}).`,
+							snippet
+						}
+					});
+					continue;
+				}
+				contentLines = kept;
+			}
 			if (patch.ensureTrailingComma) {
 				ensureCommaOnPreviousCodeLine(lines, anchorIdx, prefix);
 			}
@@ -1053,7 +1120,7 @@ export function planModuleAdd(options: {
 			const blockLines = [
 				`${indent}${startMarker}`,
 				...(isImportBlock ? [''] : []),
-				...rewrittenContent.split(/\r?\n/).map((line) => (line.length > 0 ? `${indent}${line}` : '')),
+				...contentLines.map((line) => (line.length > 0 ? `${indent}${line}` : '')),
 				`${indent}${endMarker}`
 			];
 			lines.splice(anchorIdx, 0, ...blockLines);

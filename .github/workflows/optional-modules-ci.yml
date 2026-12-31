@@ -69,6 +69,8 @@ jobs:
             cloud: gcp
           - id: files
             cloud: aws
+          - id: kvs
+            cloud: aws
     services:
       postgres:
         image: postgres:18-alpine
@@ -99,6 +101,15 @@ jobs:
           - 7070:7070
         options: >-
           --health-cmd "wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2
+        ports:
+          - 8000:8000
+        options: >-
+          --health-cmd "test \"$(curl -s -o /dev/null -I -w '%{http_code}' http://127.0.0.1:8000)\" = \"400\""
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -173,10 +184,15 @@ jobs:
           FILES_S3_ENDPOINT: ${{ matrix.id == 'files' && 'http://127.0.0.1:7070' || '' }}
           FILES_S3_ACCESS_KEY_ID: local-dev-s3-access-key
           FILES_S3_SECRET_ACCESS_KEY: local-dev-s3-secret-key
+          KVS_TABLE_NAME: ${{ matrix.id == 'kvs' && 'app-kvs-ci' || '' }}
+          KVS_DYNAMODB_REGION: ap-northeast-1
+          KVS_DYNAMODB_ENDPOINT: ${{ matrix.id == 'kvs' && 'http://127.0.0.1:8000' || '' }}
+          KVS_DYNAMODB_ACCESS_KEY_ID: local-dev-dynamodb-key
+          KVS_DYNAMODB_SECRET_ACCESS_KEY: local-dev-dynamodb-secret
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/apps/api"
-          if [ "${{ matrix.id }}" = "files" ]; then
+          if [ "${{ matrix.id }}" = "files" ] || [ "${{ matrix.id }}" = "kvs" ]; then
             cargo check
             cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs
           fi

@@ -79,12 +79,14 @@
       "kind": "anchor",
       "target": "apps/api/Cargo.toml",
       "anchor": "arat:module:api-dependencies",
+      "dedupeTomlKeys": true,
       "content": "aws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-sdk-s3 = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-types = \"1\""
     },
     {
       "kind": "anchor",
       "target": "apps/api/Cargo.toml",
       "anchor": "arat:module:api-dev-dependencies",
+      "dedupeTomlKeys": true,
       "content": "http = \"1\"\nhyper = { version = \"1\", features = [\"client\", \"http1\"] }\nhyper-util = { version = \"0.1\", features = [\"tokio\"] }\nsha2 = \"0.11\""
     },
     {
