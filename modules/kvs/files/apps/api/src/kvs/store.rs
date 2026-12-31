@@ -7,7 +7,7 @@ use aws_sdk_dynamodb::operation::create_table::CreateTableError;
 use aws_sdk_dynamodb::operation::describe_table::DescribeTableError;
 use aws_sdk_dynamodb::types::{
     AttributeDefinition, AttributeValue, BillingMode, KeySchemaElement, KeyType,
-    ScalarAttributeType, TimeToLiveSpecification,
+    ScalarAttributeType, TimeToLiveSpecification, TimeToLiveStatus,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -159,27 +159,54 @@ impl KvsStore {
             }
         }
 
-        let ttl_spec = TimeToLiveSpecification::builder()
-            .attribute_name(TTL_ATTRIBUTE)
-            .enabled(true)
-            .build()
-            .map_err(|err| {
-                tracing::error!(error = %err, "failed to build TTL specification");
-                ConnectError::internal("internal server error")
-            })?;
-
-        if let Err(err) = self
+        let ttl_enabled = match self
             .client
-            .update_time_to_live()
+            .describe_time_to_live()
             .table_name(&self.table_name)
-            .time_to_live_specification(ttl_spec)
             .send()
             .await
         {
-            let msg = err.as_service_error().and_then(|e| e.meta().message());
-            let already_enabled = msg.is_some_and(|m| m.contains("already enabled"));
-            if !already_enabled {
-                return Err(map_dynamodb_error("UpdateTimeToLive", &err));
+            Ok(out) => out
+                .time_to_live_description()
+                .and_then(|d| d.time_to_live_status())
+                .is_some_and(|s| {
+                    matches!(s, TimeToLiveStatus::Enabled | TimeToLiveStatus::Enabling)
+                }),
+            Err(err) => {
+                tracing::debug!(
+                    error = %DisplayErrorContext(&err),
+                    "DescribeTimeToLive failed; attempting UpdateTimeToLive"
+                );
+                false
+            }
+        };
+
+        if !ttl_enabled {
+            let ttl_spec = TimeToLiveSpecification::builder()
+                .attribute_name(TTL_ATTRIBUTE)
+                .enabled(true)
+                .build()
+                .map_err(|err| {
+                    tracing::error!(error = %err, "failed to build TTL specification");
+                    ConnectError::internal("internal server error")
+                })?;
+
+            if let Err(err) = self
+                .client
+                .update_time_to_live()
+                .table_name(&self.table_name)
+                .time_to_live_specification(ttl_spec)
+                .send()
+                .await
+            {
+                let msg = err.as_service_error().and_then(|e| e.meta().message());
+                let already_enabled = msg.is_some_and(|m| {
+                    let lower = m.to_ascii_lowercase();
+                    lower.contains("already enabled") || lower.contains("already")
+                });
+                if !already_enabled {
+                    return Err(map_dynamodb_error("UpdateTimeToLive", &err));
+                }
             }
         }
 
@@ -512,6 +539,9 @@ fn is_resource_not_found(err: &SdkError<DescribeTableError>) -> bool {
     matches!(
         err.as_service_error(),
         Some(DescribeTableError::ResourceNotFoundException(_))
+    ) || matches!(
+        err.as_service_error().and_then(|e| e.meta().code()),
+        Some("ResourceNotFoundException")
     )
 }
 
@@ -519,6 +549,9 @@ fn is_resource_in_use(err: &SdkError<CreateTableError>) -> bool {
     matches!(
         err.as_service_error(),
         Some(CreateTableError::ResourceInUseException(_))
+    ) || matches!(
+        err.as_service_error().and_then(|e| e.meta().code()),
+        Some("ResourceInUseException")
     )
 }
 

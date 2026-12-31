@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use agent_ready_app_api::connect::ConnectCode;
@@ -75,7 +76,10 @@ impl KvsItem for DateEntryItem {
     }
 }
 
+static TABLE_INIT: OnceCell<()> = OnceCell::const_new();
+
 async fn test_store() -> KvsStore {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let endpoint = env_or_dotenv_for_tests("KVS_DYNAMODB_ENDPOINT")
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
@@ -105,10 +109,14 @@ async fn test_store() -> KvsStore {
     })
     .await
     .expect("initialize KvsStore");
-    store
-        .ensure_table_exists()
-        .await
-        .expect("ensure DynamoDB Local table exists (start amazon/dynamodb-local)");
+    TABLE_INIT
+        .get_or_init(|| async {
+            store
+                .ensure_table_exists()
+                .await
+                .expect("ensure DynamoDB Local table exists (start amazon/dynamodb-local)");
+        })
+        .await;
     store
 }
 
