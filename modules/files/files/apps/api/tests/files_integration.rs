@@ -19,9 +19,10 @@ use agent_ready_app_api::connect::ConnectCode;
 use agent_ready_app_api::db;
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::files::{
-    require_verified_file, run_gc_pass, FilePolicyRegistry, FilePurposePolicy, FileStore,
-    FileStoreSettings, GcReport, PutFileInput, ERROR_REASON_MISSING, ERROR_REASON_TOO_LARGE,
-    ERROR_REASON_TYPE_MISMATCH, ERROR_REASON_UNKNOWN_PURPOSE, ERROR_REASON_WRONG_TYPE,
+    require_verified_file, run_gc_pass, CreateUploadInput, FilePolicyRegistry, FilePurposePolicy,
+    FileStore, FileStoreSettings, GcReport, PutFileInput, ERROR_REASON_MISSING,
+    ERROR_REASON_TOO_LARGE, ERROR_REASON_TYPE_MISMATCH, ERROR_REASON_UNKNOWN_PURPOSE,
+    ERROR_REASON_WRONG_TYPE,
 };
 
 use common::{error_reason, TestApp, TestUser};
@@ -672,7 +673,7 @@ async fn storage_outage_maps_to_unavailable_without_leaking_endpoint() {
     .unwrap();
 
     let upload = dead_store
-        .create_upload(agent_ready_app_api::files::CreateUploadInput {
+        .create_upload(CreateUploadInput {
             tenant_id,
             user_id: user.id,
             purpose: "avatar".to_string(),
@@ -826,53 +827,6 @@ async fn original_filename_and_content_disposition_attachment_round_trip() {
 }
 
 #[tokio::test]
-async fn a_purpose_without_a_policy_is_only_for_the_api() {
-    let app = TestApp::new().await;
-    let Some(store) = build_test_store(&app).await else {
-        eprintln!("skipping S3 integration test (FILES_BUCKET_NAME/FILES_S3_ENDPOINT not set)");
-        return;
-    };
-    let alice = TestUser::new("user-files-report", "files-report@example.com");
-    let tenant_id = ensure_tenant(&app, &alice).await;
-    let report = |bytes: &[u8]| PutFileInput {
-        tenant_id,
-        user_id: alice.id.clone(),
-        purpose: "report".to_string(),
-        content_type: "text/csv; charset=utf-8".to_string(),
-        original_filename: Some("report.csv".to_string()),
-        bytes: bytes.to_vec(),
-    };
-
-    let rec = store.put_bytes(report(b"id\n1\n")).await.unwrap();
-    assert_eq!(
-        (rec.purpose.as_str(), rec.content_type.as_str()),
-        ("report", "text/csv")
-    );
-    let empty = store.put_bytes(report(b"")).await.unwrap_err();
-    assert_eq!(empty.code, ConnectCode::InvalidArgument);
-
-    // A user cannot upload a file that passes for a report.
-    let (status, body) = app
-        .call(
-            "/files.v1.FileService/CreateUpload",
-            &alice,
-            json!({
-                "tenantId": tenant_id,
-                "purpose": "report",
-                "contentType": "text/csv",
-                "sizeBytes": 1,
-                "sha256Base64": sha256_b64(b"x")
-            }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        error_reason(&body).as_deref(),
-        Some(ERROR_REASON_UNKNOWN_PURPOSE)
-    );
-}
-
-#[tokio::test]
 async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
     let app = TestApp::new().await;
     let Some(base_store) = build_test_store(&app).await else {
@@ -881,10 +835,11 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
     };
     let mut policies = FilePolicyRegistry::with_defaults();
     policies.register(
-        "csv-import",
+        "csv-export",
         FilePurposePolicy {
             content_types: vec!["text/csv"],
             max_bytes: 1024,
+            api_only: true,
         },
     );
     let store = base_store.with_policies(policies);
@@ -899,7 +854,7 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
         .put_bytes(PutFileInput {
             tenant_id: tenant_a,
             user_id: alice.id.clone(),
-            purpose: "csv-import".to_string(),
+            purpose: "csv-export".to_string(),
             content_type: "text/csv".to_string(),
             original_filename: Some("users.csv".to_string()),
             bytes: csv.clone(),
@@ -909,6 +864,24 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
     assert_eq!(rec.status, "verified");
     assert_eq!(rec.original_filename.as_deref(), Some("users.csv"));
 
+    // A member cannot upload a file for a purpose that only the API writes.
+    let refused = store
+        .create_upload(CreateUploadInput {
+            tenant_id: tenant_a,
+            user_id: alice.id.clone(),
+            purpose: "csv-export".to_string(),
+            content_type: "text/csv".to_string(),
+            size_bytes: csv.len() as i64,
+            sha256_base64: sha256_b64(&csv),
+            original_filename: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error_reason(&json!({ "details": refused.details })).as_deref(),
+        Some(ERROR_REASON_UNKNOWN_PURPOSE)
+    );
+
     // Read back inside tenant A.
     let (meta, read_back) = store.read_bytes(tenant_a, rec.id, 1024).await.unwrap();
     assert_eq!(meta.id, rec.id);
@@ -916,7 +889,7 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
 
     // Compatible with require_verified_file in a domain transaction.
     let mut tx = db::begin_tenant_tx(&app.pool, tenant_a).await.unwrap();
-    let locked = require_verified_file(&mut tx, tenant_a, rec.id, "csv-import")
+    let locked = require_verified_file(&mut tx, tenant_a, rec.id, "csv-export")
         .await
         .unwrap();
     assert_eq!(locked.id, rec.id);

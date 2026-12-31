@@ -213,7 +213,7 @@ impl FileStore {
     ) -> Result<PresignedUpload, ConnectError> {
         let (purpose, content_type) =
             self.policies
-                .validate(&input.purpose, &input.content_type, input.size_bytes)?;
+                .validate_upload(&input.purpose, &input.content_type, input.size_bytes)?;
         let sha256_base64 = validate_sha256_base64(&input.sha256_base64)?;
         let input = CreateUploadInput {
             purpose,
@@ -367,13 +367,13 @@ impl FileStore {
     /// [`require_verified_file`], like that of an upload. If the domain transaction fails, the garbage
     /// collection removes the file.
     ///
-    /// A purpose without a policy is only for the API; the policy of any other purpose applies.
+    /// The purpose needs a policy. Set `api_only` in it, unless members may upload such files, too.
     pub async fn put_bytes(&self, input: PutFileInput) -> Result<FileRecord, ConnectError> {
         let size_bytes = i64::try_from(input.bytes.len())
             .map_err(|_| ConnectError::invalid_argument("file is too large"))?;
         let (purpose, content_type) =
             self.policies
-                .validate_server_file(&input.purpose, &input.content_type, size_bytes)?;
+                .validate(&input.purpose, &input.content_type, size_bytes)?;
         if !matches_magic_bytes(&content_type, &input.bytes) {
             return Err(ConnectError::invalid_argument(
                 "file bytes do not match declared content type",

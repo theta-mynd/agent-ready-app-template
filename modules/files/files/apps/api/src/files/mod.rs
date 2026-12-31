@@ -51,6 +51,14 @@ pub fn object_key(tenant_id: Uuid, file_id: Uuid) -> String {
 pub struct FilePurposePolicy {
     pub content_types: Vec<&'static str>,
     pub max_bytes: i64,
+    /// Only [`FileStore::put_bytes`] creates these files, for example reports. `CreateUpload` answers as
+    /// if the purpose did not exist, so a member cannot pass off an upload as a file that the API made.
+    pub api_only: bool,
+}
+
+fn unknown_purpose(purpose: &str) -> ConnectError {
+    ConnectError::invalid_argument(format!("unknown file purpose '{purpose}'"))
+        .with_reason(ERROR_REASON_UNKNOWN_PURPOSE)
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +76,7 @@ impl FilePolicyRegistry {
             FilePurposePolicy {
                 content_types: vec!["image/png", "image/jpeg", "image/webp"],
                 max_bytes: 5 * 1024 * 1024,
+                api_only: false,
             },
         );
         registry.register(
@@ -81,6 +90,7 @@ impl FilePolicyRegistry {
                     "application/pdf",
                 ],
                 max_bytes: 20 * 1024 * 1024,
+                api_only: false,
             },
         );
         registry
@@ -88,6 +98,24 @@ impl FilePolicyRegistry {
 
     pub fn register(&mut self, purpose: impl Into<String>, policy: FilePurposePolicy) {
         self.policies.insert(purpose.into(), policy);
+    }
+
+    /// [`validate`](Self::validate) for an upload that a member asks for.
+    pub fn validate_upload(
+        &self,
+        purpose: &str,
+        content_type: &str,
+        size_bytes: i64,
+    ) -> Result<(String, String), ConnectError> {
+        let name = purpose.trim();
+        if self
+            .policies
+            .get(name)
+            .is_some_and(|policy| policy.api_only)
+        {
+            return Err(unknown_purpose(name));
+        }
+        self.validate(purpose, content_type, size_bytes)
     }
 
     pub fn validate(
@@ -98,12 +126,14 @@ impl FilePolicyRegistry {
     ) -> Result<(String, String), ConnectError> {
         let purpose = purpose.trim();
         let Some(policy) = self.policies.get(purpose) else {
-            return Err(ConnectError::invalid_argument(format!(
-                "unknown file purpose '{purpose}'"
-            ))
-            .with_reason(ERROR_REASON_UNKNOWN_PURPOSE));
+            return Err(unknown_purpose(purpose));
         };
-        let normalized_type = normalize_content_type(content_type);
+        let normalized_type = content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         if !policy.content_types.contains(&normalized_type.as_str()) {
             return Err(ConnectError::invalid_argument(format!(
                 "content type '{normalized_type}' is not allowed for purpose '{purpose}'"
@@ -124,35 +154,6 @@ impl FilePolicyRegistry {
         }
         Ok((purpose.to_string(), normalized_type))
     }
-
-    /// The same check for a file that the API makes itself. It may also use a purpose without a policy:
-    /// `CreateUpload` refuses such a purpose, so no user can upload a file that passes for one of the API.
-    pub fn validate_server_file(
-        &self,
-        purpose: &str,
-        content_type: &str,
-        size_bytes: i64,
-    ) -> Result<(String, String), ConnectError> {
-        if self.policies.contains_key(purpose.trim()) {
-            return self.validate(purpose, content_type, size_bytes);
-        }
-        if size_bytes <= 0 {
-            return Err(ConnectError::invalid_argument("file must not be empty"));
-        }
-        Ok((
-            purpose.trim().to_string(),
-            normalize_content_type(content_type),
-        ))
-    }
-}
-
-/// The media type in lower case, without parameters such as `charset`.
-fn normalize_content_type(raw: &str) -> String {
-    raw.split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase()
 }
 
 pub fn validate_sha256_base64(raw: &str) -> Result<String, ConnectError> {

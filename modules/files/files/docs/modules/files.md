@@ -158,11 +158,13 @@ The API attaches a `common.v1.ErrorReason` to a refusal. `fileRefusalMessage()` 
 | `file_wrong_type`, `file_too_large` | The policy of the purpose does not allow the file. |
 | `file_type_mismatch` | The first bytes do not belong to the declared content type. |
 | `file_missing` | The object did not arrive, or no verified file has this ID and purpose. |
-| `file_unknown_purpose` | No policy has this name. This is a mistake in the code, so it has no message. |
+| `file_unknown_purpose` | No policy has this name, or its files are `api_only`. This is a mistake in the code, so it has no message. |
 
 ## Adding a Purpose or a Content Type
 
 Register the policy in `FilePolicyRegistry::with_defaults` (`apps/api/src/files/mod.rs`). `matches_magic_bytes` in the same file knows PNG, JPEG, WebP, GIF, PDF, ZIP, and Office Open XML files. Any other type that a policy allows passes with only its size and checksum verified, so add its signature there if it has one.
+
+Set `api_only: true` in the policy of a purpose whose files only the API makes, such as reports. `CreateUpload` then refuses the purpose with `file_unknown_purpose`. Without it, every member can upload a file for the purpose, and `require_verified_file` accepts the upload like a file that the API made.
 
 ## File Names and Download Links
 
@@ -186,7 +188,7 @@ for row in &rows {
 
 ## Files That the API Makes or Reads
 
-`FileStore::put_bytes` stores content that the API made, such as a report or an export, and `FileStore::read_bytes` returns the content of a verified file, for example of a CSV import. Both hold it in memory, so keep them for small files. Call them outside a database transaction, because they wait for S3, and check the new ID like that of an upload:
+`FileStore::put_bytes` stores content that the API made, such as a report or an export, and `FileStore::read_bytes` returns the content of a verified file, for example of a CSV import. Both hold it in memory, so keep them for small files. Call them outside a database transaction, because they wait for S3, and check the new ID like that of an upload. The example needs a [policy](#adding-a-purpose-or-a-content-type) for `report` that has `api_only: true` and allows `text/csv`:
 
 ```rust
 // `store` as in the example above.
@@ -208,7 +210,7 @@ tx.commit().await?;
 let (record, content) = store.read_bytes(tenant.id, import_file_id, 5 * 1024 * 1024).await?;
 ```
 
-- **A purpose that only the API uses needs no policy.** Without one, `CreateUpload` refuses it, so a user cannot upload a file that passes for a report. If the purpose has a policy, `put_bytes` applies it, too.
+- `put_bytes` checks the content type, the size, and the first bytes against the policy of the purpose, like an upload.
 - If the domain transaction fails after `put_bytes`, or S3 does not answer, the [garbage collection](#daily-garbage-collection) removes what is left.
 - `read_bytes` refuses a file over the given limit before it reads the content, and compares the content with the stored SHA-256.
 
