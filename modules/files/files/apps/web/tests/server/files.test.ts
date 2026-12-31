@@ -10,6 +10,7 @@ import { ApiUnavailableError, createApiClients } from '#lib/server/standard/api-
 import {
 	createApiFileUpload,
 	fileRefusalMessage,
+	getApiFileUrl,
 	verifyApiFileUpload
 } from '#lib/server/standard/files.js';
 
@@ -60,10 +61,16 @@ describe('files module BFF helpers', () => {
 			purpose: 'avatar',
 			contentType: 'image/png',
 			sizeBytes: 10,
-			sha256Base64: 'abc'
+			sha256Base64: 'abc',
+			originalFilename: 'photo.png'
 		});
 		expect(sent.url).toBe('http://api.test/files.v1.FileService/CreateUpload');
-		expect(sent.body).toMatchObject({ tenantId: TENANT_ID, purpose: 'avatar', sizeBytes: '10' });
+		expect(sent.body).toMatchObject({
+			tenantId: TENANT_ID,
+			purpose: 'avatar',
+			sizeBytes: '10',
+			originalFilename: 'photo.png'
+		});
 		expect(link).toEqual({
 			fileId: FILE_ID,
 			uploadUrl: 'http://127.0.0.1:7070/app-files-local/x',
@@ -93,5 +100,37 @@ describe('files module BFF helpers', () => {
 		// A purpose that the API does not know is a mistake in the code.
 		expect(fileRefusalMessage(refusal('file_unknown_purpose'))).toBeUndefined();
 		expect(fileRefusalMessage(new Error('boom'))).toBeUndefined();
+	});
+
+	it('forwards download and filename override options on getApiFileUrl', async () => {
+		const { api, sent } = apiThatAnswers(() =>
+			Response.json({
+				file: {
+					id: FILE_ID,
+					tenantId: TENANT_ID,
+					purpose: 'attachment',
+					contentType: 'application/pdf',
+					sizeBytes: '42',
+					status: 'FILE_STATUS_VERIFIED',
+					originalFilename: 'stored.pdf',
+					createdAt: '2026-12-31T00:00:00Z',
+					verifiedAt: '2026-12-31T00:01:00Z'
+				},
+				downloadUrl: 'http://127.0.0.1:7070/app-files-local/x',
+				expiresAt: '2026-12-31T00:06:00Z'
+			})
+		);
+		const result = await getApiFileUrl(api, FILE_ID, {
+			download: true,
+			filename: 'invoice.pdf'
+		});
+		expect(sent.url).toBe('http://api.test/files.v1.FileService/GetFileUrl');
+		expect(sent.body).toEqual({
+			tenantId: TENANT_ID,
+			fileId: FILE_ID,
+			download: true,
+			filename: 'invoice.pdf'
+		});
+		expect(result.file.originalFilename).toBe('stored.pdf');
 	});
 });

@@ -163,6 +163,34 @@ The API attaches a `common.v1.ErrorReason` to a refusal. `fileRefusalMessage()` 
 
 Register the policy in `FilePolicyRegistry::with_defaults` (`apps/api/src/files/mod.rs`). `matches_magic_bytes` in the same file knows PNG, JPEG, WebP, GIF, PDF, ZIP, and Office Open XML files. Any other type that a policy allows passes with only its size and checksum verified, so add its signature there if it has one.
 
+## Download Filenames (`Content-Disposition`)
+
+`CreateUpload` (and `FileField` automatically) stores an optional sanitized `original_filename` (directory prefixes stripped, control characters and `.`/`..` rejected, up to 255 characters).
+
+- **Inline display (default):** `GetFileUrl` / `FileStore::presign_download` returns a 5-minute presigned `GET` URL without `Content-Disposition`.
+- **Attachment download:** Pass `download: true` (or an explicit `filename` override) to `GetFileUrl` / `getApiFileUrl(api, fileId, { download: true, filename })`, or call `FileStore::presign_attachment_download(tenant_id, file_id, filename_override)` in a domain RPC. The signed URL sets `response-content-disposition: attachment; filename="<ascii>"; filename*=UTF-8''<rfc5987>` using the override, the stored `original_filename`, or bare `attachment`.
+
+## Server-Side `put_bytes` and `read_bytes`
+
+When `apps/api` generates or imports files itself (e.g., generated PDFs, CSV exports, or CSV imports), use `FileStore::put_bytes` and `FileStore::read_bytes` under the same tenant prefix, purpose policy, SHA-256 checksum, `app.files`, and GC lifecycle as browser uploads:
+
+```rust
+let record = store
+    .put_bytes(agent_ready_app_api::files::PutFileInput {
+        tenant_id,
+        user_id: claims.sub,
+        purpose: "attachment".to_string(),
+        content_type: "application/pdf".to_string(),
+        original_filename: Some("report.pdf".to_string()),
+        bytes: pdf_bytes,
+    })
+    .await?;
+
+let (_meta, data) = store.read_bytes(tenant_id, record.id, 5 * 1024 * 1024).await?;
+```
+
+`put_bytes` inserts a `pending` row before uploading to S3 so daily GC cleans up orphaned objects if a crash occurs mid-write. `read_bytes` enforces `FORCE RLS` (only verified files inside `tenant_id`) and enforces `max_bytes` both before and while streaming from S3.
+
 ## Security & Isolation Guarantees
 
 - **Single key generator:** `files::object_key(tenant_id, file_id)` always generates `files/<tenant_id>/<file_id>`. Objects are immutable (`If-None-Match: *`).

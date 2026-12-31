@@ -14,7 +14,7 @@ use crate::connect::ConnectError;
 pub use gc::{run_gc_pass, spawn_gc_worker, GcReport};
 pub use store::{
     require_verified_file, CreateUploadInput, FileRecord, FileStore, FileStoreSettings,
-    PresignedUpload, VerifiedFile,
+    PresignedUpload, PutFileInput, VerifiedFile,
 };
 
 /// Lifetime of presigned `PUT` and `GET` links (5 minutes).
@@ -32,6 +32,9 @@ pub const DEFAULT_GC_MIN_AGE_SECS: u64 = 86_400;
 /// Smallest accepted minimum age. A file has to outlive its upload link: an object that arrives after
 /// its row is gone would stay in the bucket forever.
 pub const MIN_GC_MIN_AGE_SECS: u64 = 2 * PRESIGN_TTL.as_secs();
+
+/// Maximum allowed length (in Unicode scalar values) of a sanitized original filename.
+pub const MAX_FILENAME_CHARS: usize = 255;
 
 pub const ERROR_REASON_UNKNOWN_PURPOSE: &str = "file_unknown_purpose";
 pub const ERROR_REASON_WRONG_TYPE: &str = "file_wrong_type";
@@ -169,6 +172,69 @@ pub fn parse_content_range_total(header: &str) -> Option<i64> {
     total.trim().parse::<i64>().ok()
 }
 
+/// Validates and strips directory components from a user-supplied filename.
+/// Returns `Ok(None)` when `raw` is empty/whitespace. Rejects control characters,
+/// `.` / `..`, and names longer than [`MAX_FILENAME_CHARS`].
+pub fn sanitize_filename(raw: &str) -> Result<Option<String>, ConnectError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(ConnectError::invalid_argument(
+            "filename must not contain control characters",
+        ));
+    }
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if base.is_empty() || base == "." || base == ".." {
+        return Err(ConnectError::invalid_argument("invalid filename"));
+    }
+    if base.chars().count() > MAX_FILENAME_CHARS {
+        return Err(ConnectError::invalid_argument(format!(
+            "filename must be at most {MAX_FILENAME_CHARS} characters"
+        )));
+    }
+    Ok(Some(base.to_string()))
+}
+
+fn is_rfc5987_attr_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+        )
+}
+
+/// Builds a safe `Content-Disposition: attachment` header value with both an ASCII
+/// fallback `filename="..."` and RFC 5987 UTF-8 `filename*=UTF-8''...`.
+pub fn content_disposition_attachment(filename: &str) -> Result<String, ConnectError> {
+    let clean = sanitize_filename(filename)?
+        .ok_or_else(|| ConnectError::invalid_argument("filename must not be empty"))?;
+    let mut ascii = String::with_capacity(clean.len());
+    for ch in clean.chars() {
+        if ch.is_ascii() && !ch.is_ascii_control() && ch != '"' && ch != '\\' && ch != ';' {
+            ascii.push(ch);
+        } else if ch != '"' && ch != '\\' && ch != ';' {
+            ascii.push('_');
+        }
+    }
+    let ascii = ascii.trim();
+    let fallback = if ascii.is_empty() { "download" } else { ascii };
+
+    let mut encoded = String::with_capacity(clean.len());
+    for &byte in clean.as_bytes() {
+        if is_rfc5987_attr_char(byte) {
+            encoded.push(byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    Ok(format!(
+        "attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +296,41 @@ mod tests {
         assert_eq!(parse_content_range_total("bytes 0-31/1234"), Some(1234));
         assert_eq!(parse_content_range_total("bytes 0-7/8"), Some(8));
         assert_eq!(parse_content_range_total("bytes */*"), None);
+    }
+
+    #[test]
+    fn sanitize_filename_strips_paths_and_rejects_bad_input() {
+        assert_eq!(sanitize_filename("").unwrap(), None);
+        assert_eq!(sanitize_filename("   ").unwrap(), None);
+        assert_eq!(
+            sanitize_filename("/tmp/dir/report.pdf").unwrap().as_deref(),
+            Some("report.pdf")
+        );
+        assert_eq!(
+            sanitize_filename(r"C:\Users\alice\売上表.xlsx")
+                .unwrap()
+                .as_deref(),
+            Some("売上表.xlsx")
+        );
+        assert!(sanitize_filename("..").is_err());
+        assert!(sanitize_filename(".").is_err());
+        assert!(sanitize_filename("bad\r\nname.pdf").is_err());
+        assert!(sanitize_filename("bad\0name.pdf").is_err());
+        assert!(sanitize_filename(&"a".repeat(MAX_FILENAME_CHARS + 1)).is_err());
+    }
+
+    #[test]
+    fn content_disposition_attachment_encodes_ascii_and_utf8() {
+        assert_eq!(
+            content_disposition_attachment("report.pdf").unwrap(),
+            "attachment; filename=\"report.pdf\"; filename*=UTF-8''report.pdf"
+        );
+        assert_eq!(
+            content_disposition_attachment("a \"quoted\"; name.txt").unwrap(),
+            "attachment; filename=\"a quoted name.txt\"; filename*=UTF-8''a%20%22quoted%22%3B%20name.txt"
+        );
+        let ja = content_disposition_attachment("請求書.pdf").unwrap();
+        assert!(ja.starts_with("attachment; filename=\"___.pdf\"; filename*=UTF-8''"));
+        assert!(ja.ends_with(".pdf"));
     }
 }

@@ -19,9 +19,9 @@ use agent_ready_app_api::connect::ConnectCode;
 use agent_ready_app_api::db;
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::files::{
-    require_verified_file, run_gc_pass, FileStore, FileStoreSettings, GcReport,
-    ERROR_REASON_MISSING, ERROR_REASON_TOO_LARGE, ERROR_REASON_TYPE_MISMATCH,
-    ERROR_REASON_UNKNOWN_PURPOSE, ERROR_REASON_WRONG_TYPE,
+    require_verified_file, run_gc_pass, FilePolicyRegistry, FilePurposePolicy, FileStore,
+    FileStoreSettings, GcReport, PutFileInput, ERROR_REASON_MISSING, ERROR_REASON_TOO_LARGE,
+    ERROR_REASON_TYPE_MISMATCH, ERROR_REASON_UNKNOWN_PURPOSE, ERROR_REASON_WRONG_TYPE,
 };
 
 use common::{error_reason, TestApp, TestUser};
@@ -658,6 +658,7 @@ async fn storage_outage_maps_to_unavailable_without_leaking_endpoint() {
             content_type: "image/png".to_string(),
             size_bytes: VALID_PNG.len() as i64,
             sha256_base64: sha256_b64(VALID_PNG),
+            original_filename: None,
         })
         .await
         .unwrap();
@@ -671,4 +672,205 @@ async fn storage_outage_maps_to_unavailable_without_leaking_endpoint() {
         "log names no cause: {log}"
     );
     assert!(!err.message.contains(&dead_port.to_string()));
+}
+
+#[tokio::test]
+async fn original_filename_and_content_disposition_attachment_round_trip() {
+    let app = TestApp::new().await;
+    let Some(store) = build_test_store(&app).await else {
+        eprintln!("skipping S3 integration test (FILES_BUCKET_NAME/FILES_S3_ENDPOINT not set)");
+        return;
+    };
+    let alice = TestUser::new("user-files-disp", "files-disp@example.com");
+    let tenant_id = ensure_tenant(&app, &alice).await;
+
+    let (status, create_body) = app
+        .call(
+            "/files.v1.FileService/CreateUpload",
+            &alice,
+            json!({
+                "tenantId": tenant_id,
+                "purpose": "attachment",
+                "contentType": "application/pdf",
+                "sizeBytes": b"%PDF-1.7\nhello".len().to_string(),
+                "sha256Base64": sha256_b64(b"%PDF-1.7\nhello"),
+                "originalFilename": "/tmp/dir/quarterly-report.pdf"
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "CreateUpload failed: {create_body}");
+    let file_id = create_body["fileId"].as_str().unwrap().to_string();
+    let upload_url = create_body["uploadUrl"].as_str().unwrap();
+    let headers: Vec<(String, String)> = create_body["requiredHeaders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["name"].as_str().unwrap().to_string(),
+                h["value"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let (put_status, _) = http_request(
+        Method::PUT,
+        upload_url,
+        &headers,
+        b"%PDF-1.7\nhello".to_vec(),
+    )
+    .await;
+    assert_eq!(put_status, StatusCode::OK);
+
+    let (verify_status, verify_body) = app
+        .call(
+            "/files.v1.FileService/VerifyUpload",
+            &alice,
+            json!({
+                "tenantId": tenant_id,
+                "fileId": file_id,
+                "expectedPurpose": "attachment"
+            }),
+        )
+        .await;
+    assert_eq!(
+        verify_status,
+        StatusCode::OK,
+        "VerifyUpload failed: {verify_body}"
+    );
+    assert_eq!(
+        verify_body["file"]["originalFilename"],
+        "quarterly-report.pdf"
+    );
+
+    // Default inline link omits response-content-disposition.
+    let (inline_status, inline_body) = app
+        .call(
+            "/files.v1.FileService/GetFileUrl",
+            &alice,
+            json!({
+                "tenantId": tenant_id,
+                "fileId": file_id
+            }),
+        )
+        .await;
+    assert_eq!(inline_status, StatusCode::OK);
+    let inline_url = inline_body["downloadUrl"].as_str().unwrap();
+    assert!(!inline_url.contains("response-content-disposition"));
+
+    // Attachment link uses the stored sanitized original_filename.
+    let (dl_status, dl_body) = app
+        .call(
+            "/files.v1.FileService/GetFileUrl",
+            &alice,
+            json!({
+                "tenantId": tenant_id,
+                "fileId": file_id,
+                "download": true
+            }),
+        )
+        .await;
+    assert_eq!(dl_status, StatusCode::OK);
+    let dl_url = dl_body["downloadUrl"].as_str().unwrap();
+    assert!(dl_url.contains("response-content-disposition"));
+    assert!(dl_url.contains("quarterly-report.pdf"));
+    let (get_status, _) = http_request(Method::GET, dl_url, &[], Vec::new()).await;
+    assert_eq!(get_status, StatusCode::OK);
+
+    // Override with a UTF-8 filename.
+    let override_dl = store
+        .presign_attachment_download(
+            tenant_id,
+            Uuid::parse_str(&file_id).unwrap(),
+            Some("請求書.pdf"),
+        )
+        .await
+        .unwrap();
+    assert!(override_dl
+        .download_url
+        .contains("response-content-disposition"));
+    assert!(override_dl.download_url.contains("UTF-8"));
+    let (get_override_status, _) =
+        http_request(Method::GET, &override_dl.download_url, &[], Vec::new()).await;
+    assert_eq!(get_override_status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
+    let app = TestApp::new().await;
+    let Some(base_store) = build_test_store(&app).await else {
+        eprintln!("skipping S3 integration test (FILES_BUCKET_NAME/FILES_S3_ENDPOINT not set)");
+        return;
+    };
+    let mut policies = FilePolicyRegistry::with_defaults();
+    policies.register(
+        "csv-import",
+        FilePurposePolicy {
+            content_types: vec!["text/csv"],
+            max_bytes: 1024,
+        },
+    );
+    let store = base_store.with_policies(policies);
+
+    let alice = TestUser::new("user-files-srv-a", "files-srv-a@example.com");
+    let bob = TestUser::new("user-files-srv-b", "files-srv-b@example.com");
+    let tenant_a = ensure_tenant(&app, &alice).await;
+    let tenant_b = ensure_tenant(&app, &bob).await;
+
+    let csv = b"id,name\n1,alice\n".to_vec();
+    let rec = store
+        .put_bytes(PutFileInput {
+            tenant_id: tenant_a,
+            user_id: alice.id.clone(),
+            purpose: "csv-import".to_string(),
+            content_type: "text/csv".to_string(),
+            original_filename: Some("users.csv".to_string()),
+            bytes: csv.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(rec.status, "verified");
+    assert_eq!(rec.original_filename.as_deref(), Some("users.csv"));
+
+    // Read back inside tenant A.
+    let (meta, read_back) = store.read_bytes(tenant_a, rec.id, 1024).await.unwrap();
+    assert_eq!(meta.id, rec.id);
+    assert_eq!(read_back, csv);
+
+    // Compatible with require_verified_file in a domain transaction.
+    let mut tx = db::begin_tenant_tx(&app.pool, tenant_a).await.unwrap();
+    let locked = require_verified_file(&mut tx, tenant_a, rec.id, "csv-import")
+        .await
+        .unwrap();
+    assert_eq!(locked.id, rec.id);
+    tx.commit().await.unwrap();
+
+    // Cross-tenant isolation: Tenant B cannot read Tenant A's file.
+    let cross = store.read_bytes(tenant_b, rec.id, 1024).await.unwrap_err();
+    assert_eq!(cross.code, ConnectCode::NotFound);
+
+    // max_bytes guard rejects oversized reads.
+    let too_big = store.read_bytes(tenant_a, rec.id, 4).await.unwrap_err();
+    assert_eq!(too_big.code, ConnectCode::InvalidArgument);
+    assert_eq!(
+        error_reason(&json!({ "details": too_big.details })).as_deref(),
+        Some(ERROR_REASON_TOO_LARGE)
+    );
+
+    // Magic-byte check rejects mismatched bytes in put_bytes.
+    let bad_pdf = store
+        .put_bytes(PutFileInput {
+            tenant_id: tenant_a,
+            user_id: alice.id,
+            purpose: "attachment".to_string(),
+            content_type: "application/pdf".to_string(),
+            original_filename: Some("fake.pdf".to_string()),
+            bytes: b"not a pdf".to_vec(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(bad_pdf.code, ConnectCode::InvalidArgument);
+    assert_eq!(
+        error_reason(&json!({ "details": bad_pdf.details })).as_deref(),
+        Some(ERROR_REASON_TYPE_MISMATCH)
+    );
 }

@@ -3,9 +3,13 @@ use aws_sdk_s3::config::Credentials;
 use aws_sdk_s3::error::{DisplayErrorContext, SdkError};
 use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::presigning::PresigningConfig;
+use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::types::{BucketLocationConstraint, CreateBucketConfiguration};
 use aws_smithy_types::timeout::TimeoutConfig;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -13,9 +17,9 @@ use crate::connect::ConnectError;
 use crate::db;
 
 use super::{
-    matches_magic_bytes, object_key, parse_content_range_total, validate_sha256_base64,
-    FilePolicyRegistry, ERROR_REASON_MISSING, ERROR_REASON_TYPE_MISMATCH, PRESIGN_TTL,
-    S3_OPERATION_TIMEOUT,
+    content_disposition_attachment, matches_magic_bytes, object_key, parse_content_range_total,
+    sanitize_filename, validate_sha256_base64, FilePolicyRegistry, ERROR_REASON_MISSING,
+    ERROR_REASON_TOO_LARGE, ERROR_REASON_TYPE_MISMATCH, PRESIGN_TTL, S3_OPERATION_TIMEOUT,
 };
 
 #[derive(Debug, Clone)]
@@ -38,6 +42,7 @@ pub struct FileRecord {
     pub content_type: String,
     pub size_bytes: i64,
     pub sha256_base64: String,
+    pub original_filename: Option<String>,
     pub uploaded_by_user_id: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
@@ -52,6 +57,18 @@ pub struct CreateUploadInput {
     pub content_type: String,
     pub size_bytes: i64,
     pub sha256_base64: String,
+    pub original_filename: Option<String>,
+}
+
+/// Input for server-side uploads written directly by `apps/api` (e.g. generated PDFs or exports).
+#[derive(Debug, Clone)]
+pub struct PutFileInput {
+    pub tenant_id: Uuid,
+    pub user_id: String,
+    pub purpose: String,
+    pub content_type: String,
+    pub original_filename: Option<String>,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -198,6 +215,10 @@ impl FileStore {
             self.policies
                 .validate(&input.purpose, &input.content_type, input.size_bytes)?;
         let sha256_base64 = validate_sha256_base64(&input.sha256_base64)?;
+        let original_filename = match input.original_filename.as_deref() {
+            Some(raw) => sanitize_filename(raw)?,
+            None => None,
+        };
         let file_id = Uuid::new_v4();
         let key = object_key(input.tenant_id, file_id);
 
@@ -205,8 +226,8 @@ impl FileStore {
         sqlx::query(
             r#"
             INSERT INTO app.files
-                (tenant_id, id, purpose, content_type, size_bytes, sha256_base64, uploaded_by_user_id, status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+                (tenant_id, id, purpose, content_type, size_bytes, sha256_base64, original_filename, uploaded_by_user_id, status)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
             "#,
         )
         .bind(input.tenant_id)
@@ -215,6 +236,7 @@ impl FileStore {
         .bind(&content_type)
         .bind(input.size_bytes)
         .bind(&sha256_base64)
+        .bind(original_filename.as_deref())
         .bind(&input.user_id)
         .execute(&mut *tx)
         .await?;
@@ -311,7 +333,7 @@ impl FileStore {
                 SET status = 'verified', verified_at = COALESCE(verified_at, now())
                 WHERE tenant_id = $1 AND id = $2
                 RETURNING tenant_id, id, purpose, content_type, size_bytes, sha256_base64,
-                          uploaded_by_user_id, status, created_at, verified_at
+                          original_filename, uploaded_by_user_id, status, created_at, verified_at
                 "#,
             )
             .bind(tenant_id)
@@ -321,7 +343,8 @@ impl FileStore {
             tx.commit().await?;
         }
 
-        let (download_url, download_url_expires_at) = self.sign_get_url(tenant_id, file_id).await?;
+        let (download_url, download_url_expires_at) =
+            self.sign_get_url(tenant_id, file_id, None).await?;
         Ok(VerifiedFile {
             record,
             download_url,
@@ -339,12 +362,176 @@ impl FileStore {
             return Err(ConnectError::not_found("file has not been verified")
                 .with_reason(ERROR_REASON_MISSING));
         }
-        let (download_url, download_url_expires_at) = self.sign_get_url(tenant_id, file_id).await?;
+        let (download_url, download_url_expires_at) =
+            self.sign_get_url(tenant_id, file_id, None).await?;
         Ok(VerifiedFile {
             record,
             download_url,
             download_url_expires_at,
         })
+    }
+
+    /// Returns a 5-minute presigned `GET` URL with `Content-Disposition: attachment`, using
+    /// `filename_override`, then the stored `original_filename`, or bare `attachment`.
+    pub async fn presign_attachment_download(
+        &self,
+        tenant_id: Uuid,
+        file_id: Uuid,
+        filename_override: Option<&str>,
+    ) -> Result<VerifiedFile, ConnectError> {
+        let record = self.load_file(tenant_id, file_id).await?;
+        if record.status != "verified" {
+            return Err(ConnectError::not_found("file has not been verified")
+                .with_reason(ERROR_REASON_MISSING));
+        }
+        let chosen = match filename_override {
+            Some(raw) => sanitize_filename(raw)?,
+            None => record.original_filename.clone(),
+        };
+        let disposition = match chosen.as_deref() {
+            Some(name) => content_disposition_attachment(name)?,
+            None => "attachment".to_string(),
+        };
+        let (download_url, download_url_expires_at) = self
+            .sign_get_url(tenant_id, file_id, Some(&disposition))
+            .await?;
+        Ok(VerifiedFile {
+            record,
+            download_url,
+            download_url_expires_at,
+        })
+    }
+
+    /// Writes bytes directly from `apps/api` under the same purpose policy, SHA-256 checksum,
+    /// `If-None-Match: *`, `app.files`, and GC lifecycle as browser uploads.
+    pub async fn put_bytes(&self, input: PutFileInput) -> Result<FileRecord, ConnectError> {
+        let size_bytes = i64::try_from(input.bytes.len())
+            .map_err(|_| ConnectError::invalid_argument("file is too large"))?;
+        let (purpose, content_type) =
+            self.policies
+                .validate(&input.purpose, &input.content_type, size_bytes)?;
+        if !matches_magic_bytes(&content_type, &input.bytes) {
+            return Err(ConnectError::invalid_argument(
+                "file bytes do not match declared content type",
+            )
+            .with_reason(ERROR_REASON_TYPE_MISMATCH));
+        }
+        let original_filename = match input.original_filename.as_deref() {
+            Some(raw) => sanitize_filename(raw)?,
+            None => None,
+        };
+        let sha256_base64 = STANDARD.encode(Sha256::digest(&input.bytes));
+        let file_id = Uuid::new_v4();
+        let key = object_key(input.tenant_id, file_id);
+
+        // Insert the pending row before uploading so GC can remove orphaned objects on crash.
+        let mut tx = db::begin_tenant_tx(&self.pool, input.tenant_id).await?;
+        sqlx::query(
+            r#"
+            INSERT INTO app.files
+                (tenant_id, id, purpose, content_type, size_bytes, sha256_base64, original_filename, uploaded_by_user_id, status)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
+            "#,
+        )
+        .bind(input.tenant_id)
+        .bind(file_id)
+        .bind(&purpose)
+        .bind(&content_type)
+        .bind(size_bytes)
+        .bind(&sha256_base64)
+        .bind(original_filename.as_deref())
+        .bind(&input.user_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        self.s3
+            .put_object()
+            .bucket(&self.bucket)
+            .key(&key)
+            .content_type(&content_type)
+            .content_length(size_bytes)
+            .checksum_sha256(&sha256_base64)
+            .if_none_match("*")
+            .body(ByteStream::from(input.bytes))
+            .send()
+            .await
+            .map_err(|err| {
+                tracing::warn!(error = %DisplayErrorContext(&err), key = %key, "S3 PutObject failed");
+                ConnectError::unavailable("storage temporarily unavailable")
+            })?;
+
+        let mut tx = db::begin_tenant_tx(&self.pool, input.tenant_id).await?;
+        let record = sqlx::query_as::<_, FileRecord>(
+            r#"
+            UPDATE app.files
+            SET status = 'verified', verified_at = COALESCE(verified_at, now())
+            WHERE tenant_id = $1 AND id = $2
+            RETURNING tenant_id, id, purpose, content_type, size_bytes, sha256_base64,
+                      original_filename, uploaded_by_user_id, status, created_at, verified_at
+            "#,
+        )
+        .bind(input.tenant_id)
+        .bind(file_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(record)
+    }
+
+    /// Reads a verified tenant file into memory, enforcing `max_bytes` both before and during
+    /// streaming from S3.
+    pub async fn read_bytes(
+        &self,
+        tenant_id: Uuid,
+        file_id: Uuid,
+        max_bytes: usize,
+    ) -> Result<(FileRecord, Vec<u8>), ConnectError> {
+        let record = self.load_file(tenant_id, file_id).await?;
+        if record.status != "verified" {
+            return Err(ConnectError::not_found("file has not been verified")
+                .with_reason(ERROR_REASON_MISSING));
+        }
+        let max_i64 = i64::try_from(max_bytes).unwrap_or(i64::MAX);
+        if record.size_bytes > max_i64 {
+            return Err(ConnectError::invalid_argument(format!(
+                "file size {} exceeds read limit of {max_bytes} bytes",
+                record.size_bytes
+            ))
+            .with_reason(ERROR_REASON_TOO_LARGE));
+        }
+
+        let key = object_key(tenant_id, file_id);
+        let mut output = self
+            .s3
+            .get_object()
+            .bucket(&self.bucket)
+            .key(&key)
+            .send()
+            .await
+            .map_err(map_get_object_error)?;
+
+        let mut bytes = Vec::with_capacity((record.size_bytes as usize).min(max_bytes));
+        while let Some(chunk) = output.body.try_next().await.map_err(|err| {
+            tracing::warn!(error = %DisplayErrorContext(&err), key = %key, "failed reading file object from S3");
+            ConnectError::unavailable("storage temporarily unavailable")
+        })? {
+            if bytes.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(ConnectError::invalid_argument(format!(
+                    "file exceeds read limit of {max_bytes} bytes"
+                ))
+                .with_reason(ERROR_REASON_TOO_LARGE));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+
+        if bytes.len() as i64 != record.size_bytes {
+            return Err(
+                ConnectError::invalid_argument("stored file size does not match metadata")
+                    .with_reason(ERROR_REASON_TYPE_MISMATCH),
+            );
+        }
+        Ok((record, bytes))
     }
 
     pub(crate) async fn delete_object_ignoring_missing(
@@ -379,7 +566,7 @@ impl FileStore {
         let record = sqlx::query_as::<_, FileRecord>(
             r#"
             SELECT tenant_id, id, purpose, content_type, size_bytes, sha256_base64,
-                   uploaded_by_user_id, status, created_at, verified_at
+                   original_filename, uploaded_by_user_id, status, created_at, verified_at
             FROM app.files
             WHERE tenant_id = $1 AND id = $2
             "#,
@@ -398,23 +585,21 @@ impl FileStore {
         &self,
         tenant_id: Uuid,
         file_id: Uuid,
+        content_disposition: Option<&str>,
     ) -> Result<(String, DateTime<Utc>), ConnectError> {
         let key = object_key(tenant_id, file_id);
         let presign_cfg = PresigningConfig::expires_in(PRESIGN_TTL).map_err(|err| {
             tracing::error!(error = %err, "invalid presign TTL");
             ConnectError::internal("internal server error")
         })?;
-        let presigned = self
-            .presign_s3
-            .get_object()
-            .bucket(&self.bucket)
-            .key(&key)
-            .presigned(presign_cfg)
-            .await
-            .map_err(|err| {
-                tracing::error!(error = %DisplayErrorContext(&err), key = %key, "failed to presign GET");
-                ConnectError::unavailable("storage temporarily unavailable")
-            })?;
+        let mut req = self.presign_s3.get_object().bucket(&self.bucket).key(&key);
+        if let Some(disposition) = content_disposition {
+            req = req.response_content_disposition(disposition);
+        }
+        let presigned = req.presigned(presign_cfg).await.map_err(|err| {
+            tracing::error!(error = %DisplayErrorContext(&err), key = %key, "failed to presign GET");
+            ConnectError::unavailable("storage temporarily unavailable")
+        })?;
         let expires_at = Utc::now() + chrono::Duration::seconds(PRESIGN_TTL.as_secs() as i64);
         Ok((presigned.uri().to_string(), expires_at))
     }
@@ -448,7 +633,7 @@ pub async fn require_verified_file(
     sqlx::query_as::<_, FileRecord>(
         r#"
         SELECT tenant_id, id, purpose, content_type, size_bytes, sha256_base64,
-               uploaded_by_user_id, status, created_at, verified_at
+               original_filename, uploaded_by_user_id, status, created_at, verified_at
         FROM app.files
         WHERE tenant_id = $1 AND id = $2 AND purpose = $3 AND status = 'verified'
         FOR KEY SHARE
