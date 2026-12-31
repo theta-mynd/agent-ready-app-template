@@ -2,13 +2,12 @@ use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::AuthenticatedUser;
-use crate::connect::{ConnectCode, ConnectCodec, ConnectError};
+use crate::connect::{ConnectCodec, ConnectError};
 use crate::db::{self, TodoRecord};
 use crate::proto::datetime_to_proto_timestamp;
 use crate::proto::orchestration::v1::{
@@ -19,23 +18,12 @@ use crate::proto::todo::v1::Todo;
 use crate::AppState;
 
 use super::{
-    validate_request_id, OrchestrationRecord, OrchestrationStep, OrchestrationWorkflow,
-    StepContext, StepError, StepFuture,
+    from_payload, to_payload, validate_request_id, OrchestrationRecord, OrchestrationStep,
+    OrchestrationWorkflow, StepContext, StepError, StepFuture,
 };
 
 pub const CREATE_TODO_BATCH_OPERATION: &str = "todo.v1.create_batch";
 pub const MAX_TODO_BATCH_SIZE: usize = 20;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct CreatedTodoStepOutput {
-    id: Uuid,
-    tenant_id: Uuid,
-    created_by_user_id: String,
-    title: String,
-    completed: bool,
-    created_at: String,
-    updated_at: String,
-}
 
 struct CreateTodoStep {
     name: String,
@@ -68,17 +56,7 @@ impl OrchestrationStep for CreateTodoStep {
             .fetch_one(conn)
             .await?;
 
-            let out = CreatedTodoStepOutput {
-                id: row.id,
-                tenant_id: row.tenant_id,
-                created_by_user_id: row.created_by_user_id,
-                title: row.title,
-                completed: row.completed,
-                created_at: row.created_at.to_rfc3339(),
-                updated_at: row.updated_at.to_rfc3339(),
-            };
-            serde_json::to_value(out)
-                .map_err(|err| StepError::Unavailable(format!("serialize todo output: {err}")))
+            to_payload(&Todo::from(row))
         })
     }
 
@@ -90,10 +68,9 @@ impl OrchestrationStep for CreateTodoStep {
         result: &'a Value,
     ) -> StepFuture<'a, Result<(), StepError>> {
         Box::pin(async move {
-            let out: CreatedTodoStepOutput = serde_json::from_value(result.clone())
-                .map_err(|err| StepError::Unavailable(format!("parse todo step output: {err}")))?;
+            let todo: Todo = from_payload(result)?;
             sqlx::query("DELETE FROM app.todos WHERE id = $1 AND tenant_id = $2")
-                .bind(out.id)
+                .bind(db::parse_uuid(&todo.id, "id")?)
                 .bind(tenant_id)
                 .execute(conn)
                 .await?;
@@ -228,32 +205,8 @@ pub async fn create_todo_batch(
         )
         .await?;
 
-    let raw_todos = result
-        .get("todos")
-        .and_then(Value::as_array)
-        .ok_or_else(|| ConnectError::new(ConnectCode::Internal, "missing todos output"))?;
-    let mut todos = Vec::with_capacity(raw_todos.len());
-    for item in raw_todos {
-        let out: CreatedTodoStepOutput = serde_json::from_value(item.clone()).map_err(|err| {
-            tracing::error!(error = %err, "failed to decode todo batch output");
-            ConnectError::internal("internal server error")
-        })?;
-        let created_at = chrono::DateTime::parse_from_rfc3339(&out.created_at)
-            .map(|dt| datetime_to_proto_timestamp(dt.with_timezone(&chrono::Utc)))
-            .ok();
-        let updated_at = chrono::DateTime::parse_from_rfc3339(&out.updated_at)
-            .map(|dt| datetime_to_proto_timestamp(dt.with_timezone(&chrono::Utc)))
-            .ok();
-        todos.push(Todo {
-            id: out.id.to_string(),
-            tenant_id: out.tenant_id.to_string(),
-            created_by_user_id: out.created_by_user_id,
-            title: out.title,
-            completed: out.completed,
-            created_at,
-            updated_at,
-        });
-    }
-
-    codec.encode_response(&CreateTodoBatchResponse { request_id, todos })
+    codec.encode_response(&CreateTodoBatchResponse {
+        request_id,
+        ..from_payload(&result)?
+    })
 }

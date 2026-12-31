@@ -448,6 +448,11 @@ async fn crash_after_each_step_resumes_without_rerunning_completed_steps() {
             .await
             .unwrap_err();
         assert_eq!(err.code, ConnectCode::Unavailable);
+        // The caller can tell a run that goes on from a request that was never stored.
+        assert_eq!(
+            error_reason(&json!({ "details": err.details })).as_deref(),
+            Some(ERROR_REASON_IN_PROGRESS)
+        );
 
         let req_id = format!("req-crash-{fail_step}");
         let done = runtime

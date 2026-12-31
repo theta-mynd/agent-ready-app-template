@@ -17,7 +17,7 @@ Idempotent cross-domain orchestration backed by two tables in your existing Stan
 1. **Idempotent steps (`run_idempotent_step`):** Each step executes inside a tenant-scoped transaction (`db::begin_tenant_tx`) guarded by a transaction-local advisory lock (`pg_advisory_xact_lock`) and a `SAVEPOINT`. The step result is committed to `app.orchestration_step_results` in the same transaction as its domain writes. PostgreSQL ends a step transaction that is idle for 15 seconds, so an instance that stopped in the middle of a step does not block a retry on another one. A step must therefore not wait that long for something other than the database.
 2. **Conflict detection:** Reusing the same `(tenant_id, request_id)` with a different `operation`, canonical JSON `request_payload`, or user returns Connect `aborted` with `common.v1.ErrorReason = "request_conflict"`.
 3. **Reverse-order compensation:** When a domain step returns `StepError::Rejected`, completed forward steps are undone in reverse order under `undo:<step_name>` step keys so retries never re-run an already-undone compensation. An undo that fails, for whatever reason, is tried again; the run stays `compensating` until every undo succeeded.
-4. **Outages:** A step that cannot run now returns `StepError::Unavailable`. The caller gets Connect `unavailable`, the cause is only logged, and the run stays unfinished. Values that PostgreSQL refuses (SQLSTATE classes 22 and 23, such as a broken constraint) would fail again on every retry, so `?` on a `sqlx::Error` in a step turns them into a rejection. The `db::` functions of the API report them as `internal`, which counts as an outage: map the ones you expect to `StepError::Rejected`.
+4. **Outages:** A step that cannot run now returns `StepError::Unavailable`. The caller gets Connect `unavailable` (`reason = "orchestration_in_progress"`), the cause is only logged, and the run stays unfinished. Values that PostgreSQL refuses (SQLSTATE classes 22 and 23, such as a broken constraint) would fail again on every retry, so `?` on a `sqlx::Error` in a step turns them into a rejection. The `db::` functions of the API report them as `internal`, which counts as an outage: map the ones you expect to `StepError::Rejected`.
 5. **Caller `< 10s` deadline:** `ORCHESTRATION_CALLER_TIMEOUT_MS` defaults to `7000` ms (capped at `9500` ms), below `apps/web`'s `10_000` ms `DEFAULT_API_CALL_TIMEOUT_MS`. If work exceeds that window, the caller receives Connect `unavailable` (`reason = "orchestration_in_progress"`) while the background task continues running.
 6. **Cross-tenant recovery under `FORCE RLS`:** The API connects as `app_user` (`NOBYPASSRLS`). `app.list_unfinished_orchestration_tenants(p_limit)` is a `SECURITY DEFINER` SQL function that returns **only distinct `tenant_id` values** whose leases have expired (no payloads, request IDs, or caller IDs). Recovery then queries and resumes each run strictly inside that tenant's RLS transaction.
 
@@ -74,14 +74,144 @@ A repeated request with the same `request_id` always continues with the first un
 - **Stuck runs:** Every failed attempt logs a warning with `tenant_id`, `request_id`, `step`, and the cause. A run that can never finish is tried again until you end it. Repair its data, then set `status = 'failed'` in `app.orchestrations` as the `migrator` role; nothing else sets this status, and callers then get `internal`.
 - **Retention:** Runs and step results, including the request and response payloads, are kept until you delete them. A request ID protects against a second run only as long as its row exists, so delete only finished runs that are older than any possible retry.
 
-## Registering Custom Workflows
+## Writing a Workflow
 
-Implement `OrchestrationWorkflow` and `OrchestrationStep` from `crate::orchestration`, register your workflow in `OrchestrationRuntime::with_default_workflows` (`apps/api/src/orchestration/engine.rs`, used by the server and by `TestApp`), and expose a Connect RPC handler that authorizes the caller and then calls `state.orchestration.execute(...)`.
+The example reserves stock and then charges the account, which are two domains. A charge that is refused releases the stock.
+
+**1. Write each domain operation as one function on a connection.** The RPC of the domain and the step both call it, so both check and refuse the same things. Return `StepError`: with `?`, a broken constraint becomes a rejection and an outage is tried again.
+
+```rust
+// apps/api/src/service/stock.rs
+pub async fn reserve_stock(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    req: &ReserveStockRequest,
+) -> Result<ReserveStockResponse, StepError> {
+    let price: i32 = sqlx::query_scalar(
+        "UPDATE app.stock SET amount = amount - 1 WHERE tenant_id = $1 AND sku = $2 AND amount > 0 RETURNING price",
+    )
+    .bind(tenant_id)
+    .bind(&req.sku)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| ConnectError::aborted("out of stock").with_reason("out_of_stock"))?;
+    Ok(ReserveStockResponse { price })
+}
+
+// In the RPC of the domain, `?` turns the StepError into a ConnectError.
+let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
+let out = reserve_stock(&mut tx, tenant.id, &req).await?;
+tx.commit().await?;
+codec.encode_response(&out)
+```
+
+**2. Write the steps, the workflow, and the RPC that starts it.** The messages that `buf` generates can be stored as they are.
+
+```rust
+// apps/api/src/service/order_flow.rs
+const PLACE_ORDER: &str = "order_flow.v1.place_order";
+
+// In the RPC, after `db::resolve_and_authorize_tenant`:
+let out = state
+    .orchestration
+    .execute(tenant.id, &claims.sub, &req.request_id, PLACE_ORDER, &to_payload(&req)?)
+    .await?;
+codec.encode_response(&from_payload::<PlaceOrderResponse>(&out)?)
+
+pub struct PlaceOrder;
+
+impl OrchestrationWorkflow for PlaceOrder {
+    fn operation(&self) -> &str {
+        PLACE_ORDER
+    }
+
+    fn build_steps(
+        &self,
+        _caller_user_id: &str,
+        payload: &Value,
+    ) -> Result<Vec<Box<dyn OrchestrationStep>>, ConnectError> {
+        let req: PlaceOrderRequest = from_payload(payload)?;
+        Ok(vec![Box::new(ReserveStock(req.clone())), Box::new(Charge(req))])
+    }
+
+    fn build_response(&self, outputs: &[Value]) -> Result<Value, ConnectError> {
+        let charge: Option<ChargeResponse> = from_payload(&outputs[1])?;
+        Ok(to_payload(&PlaceOrderResponse {
+            charge_id: charge.map(|x| x.charge_id),
+        })?)
+    }
+}
+
+struct ReserveStock(PlaceOrderRequest);
+
+impl OrchestrationStep for ReserveStock {
+    fn name(&self) -> &str {
+        "reserve_stock"
+    }
+
+    fn run<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ctx: StepContext<'a>,
+    ) -> StepFuture<'a, Result<Value, StepError>> {
+        Box::pin(async move {
+            let req = ReserveStockRequest { sku: self.0.sku.clone() };
+            to_payload(&stock::reserve_stock(conn, ctx.tenant_id, &req).await?)
+        })
+    }
+
+    fn undo<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        tenant_id: Uuid,
+        _caller_user_id: &'a str,
+        _result: &'a Value, // what `run` returned
+    ) -> StepFuture<'a, Result<(), StepError>> {
+        Box::pin(async move {
+            let req = ReleaseStockRequest { sku: self.0.sku.clone() };
+            stock::release_stock(conn, tenant_id, &req).await?;
+            Ok(())
+        })
+    }
+}
+
+struct Charge(PlaceOrderRequest);
+
+impl OrchestrationStep for Charge {
+    // `name` is "charge". `undo` is `Box::pin(async { Ok(()) })`: no later step can be refused.
+    fn run<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        ctx: StepContext<'a>,
+    ) -> StepFuture<'a, Result<Value, StepError>> {
+        Box::pin(async move {
+            let reserved: ReserveStockResponse = from_payload(&ctx.outputs[0])?;
+            if reserved.price == 0 {
+                return Ok(Value::Null); // nothing to do
+            }
+            let req = ChargeRequest { account_id: self.0.account_id.clone(), amount: reserved.price };
+            to_payload(&billing::charge(conn, ctx.tenant_id, &req).await?)
+        })
+    }
+}
+```
+
+**3. Register the workflow** in `OrchestrationRuntime::with_default_workflows` (`apps/api/src/orchestration/engine.rs`), which the server and `TestApp` use:
+
+```rust
+runtime.register_workflow(Arc::new(crate::service::order_flow::PlaceOrder));
+```
+
+Keep in mind:
 
 - `build_steps` runs before a request is stored and again on every retry. Check the request there, and give the same steps for the same request.
-- `OrchestrationStep::run` receives a `StepContext` (`ctx.tenant_id`, `ctx.request_id`, `ctx.caller_user_id`, `ctx.outputs`). Read the stored results of earlier steps from `ctx.outputs` instead of sharing in-memory state between steps: a resumed run skips completed steps, so shared state would be empty. A step that has nothing to do for a request can return `null`, and its `undo` should check for it.
+- Read the results of earlier steps from `ctx.outputs` instead of sharing in-memory state between steps: a resumed run skips completed steps, so shared state would be empty. A step that has nothing to do for a request can return `null`, and its `undo` should check for it.
+- A step knows the ID of the caller (`ctx.caller_user_id`), but not the name or email of the token. Read them from `app.tenant_memberships`.
+- Only what a step writes through `conn` is stored together with its result. Anything else, such as a call to another service, can happen twice.
 - Step names are unique within a workflow, have at most 123 characters, and do not start with `undo:`. Do not rename the steps of a workflow while runs of it are unfinished.
 - `CreateTodoBatch` is a reference that uses the TODO sample. If your project removed the sample, also remove `CreateTodoBatch` from `rpc.rs`, `engine.rs`, `lib.rs`, `orchestration.proto`, the web helper, and the tests.
+
+To stop a run halfway in a test, rename a table of a later step through `app.admin` and send the request: it returns `unavailable` with the reason `orchestration_in_progress`. Rename the table back, and the same `request_id` finishes the run.
 
 ## Post-Install Commands
 

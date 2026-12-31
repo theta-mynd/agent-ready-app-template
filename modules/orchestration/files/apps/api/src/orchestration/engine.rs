@@ -134,6 +134,19 @@ impl From<ConnectError> for StepError {
     }
 }
 
+/// For an RPC that runs the same domain function as a step.
+impl From<StepError> for ConnectError {
+    fn from(err: StepError) -> Self {
+        match err {
+            StepError::Rejected(rejection) => rejection.into_connect_error(),
+            StepError::Unavailable(cause) => {
+                tracing::error!(error = %cause, "domain operation failed");
+                Self::unavailable("service temporarily unavailable")
+            }
+        }
+    }
+}
+
 /// The reason that `ConnectError::with_reason` attached to `err`.
 fn connect_error_reason(err: &ConnectError) -> Option<String> {
     err.details
@@ -947,6 +960,7 @@ impl OrchestrationRuntime {
         ConnectError::unavailable(format!(
             "orchestration step '{step_name}' is temporarily unavailable; retry with the same request_id"
         ))
+        .with_reason(ERROR_REASON_IN_PROGRESS)
     }
 }
 
@@ -1044,6 +1058,18 @@ mod tests {
             StepError::from(ConnectError::internal("internal server error")),
             StepError::Unavailable("internal server error".to_string())
         );
+    }
+
+    #[test]
+    fn rpc_that_shares_a_function_with_a_step_returns_the_same_rejection() {
+        let refused = ConnectError::aborted("out of stock").with_reason("out_of_stock");
+        let err = ConnectError::from(StepError::from(refused.clone()));
+        assert_eq!((err.code, err.message), (refused.code, refused.message));
+        assert_eq!(err.details, refused.details);
+
+        let outage = ConnectError::from(StepError::Unavailable("relation is missing".to_string()));
+        assert_eq!(outage.code, ConnectCode::Unavailable);
+        assert!(!outage.message.contains("relation"), "{}", outage.message);
     }
 
     #[test]
