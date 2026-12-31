@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Browser, type BrowserContext, type Page, request } from '@playwright/test';
 import type { QueryResult, QueryResultRow } from 'pg';
-import { test as base, expect } from './fixtures';
+import { test as base, expect, type StandardTestOptions } from './fixtures';
 import { LoginPage } from './pages/login-page';
 import {
 	E2E_TEST_EMAIL,
@@ -22,10 +22,6 @@ export type SqlQueryFn = <T extends QueryResultRow = Record<string, unknown>>(
 	text: string,
 	values?: readonly unknown[]
 ) => Promise<QueryResult<T>>;
-
-export interface StandardTestOptions {
-	uiLocale: string;
-}
 
 interface StandardTestFixtures extends StandardTestOptions {
 	other: Page;
@@ -174,7 +170,7 @@ export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
 					'sql() requires MIGRATOR_DATABASE_URL (run via bun run test:e2e:standard).'
 				);
 			}
-			// Lazy import so Light projects that prune `pg` can still load Playwright config/specs cleanly.
+			// Lazy import: only a run that uses `sql` needs `pg`.
 			const { Pool } = await import('pg');
 			const pool = new Pool({ connectionString, max: 2 });
 			try {

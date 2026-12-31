@@ -172,5 +172,10 @@ export const test = base.extend<object, { _screenCoverage: undefined }>({
 	]
 });
 
+/** Options of `test` in `standard-fixtures.ts`. `playwright.config.ts` sets them, also in projects without that file. */
+export interface StandardTestOptions {
+	uiLocale: string;
+}
+
 export type { BrowserContext, Page };
 export { expect };

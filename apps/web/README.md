@@ -189,7 +189,7 @@ bun run test:unit
 bun run --bun build
 ```
 
-`--bun` runs the `svelte-kit`, `svelte-check`, and `vite` shims under Bun instead of Node.js (matching CI). Before running `bun run test:e2e` or `bun run test:mock` on a new machine, install the Playwright Chromium browser once inside `apps/web/` (add `--with-deps` on Linux if OS libraries are missing):
+`--bun` runs the `svelte-kit`, `svelte-check`, and `vite` shims under Bun instead of Node.js (matching CI). `check` covers `src/`, `tests/`, the Playwright specs in `e2e/`, and the config files, so a mistake in a spec shows up without running it. Before running `bun run test:e2e` or `bun run test:mock` on a new machine, install the Playwright Chromium browser once inside `apps/web/` (add `--with-deps` on Linux if OS libraries are missing):
 
 ```bash
 bunx playwright install chromium
