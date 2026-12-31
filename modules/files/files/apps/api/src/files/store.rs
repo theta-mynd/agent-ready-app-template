@@ -1,11 +1,12 @@
 use aws_config::Region;
-use aws_sdk_s3::error::SdkError;
+use aws_sdk_s3::config::Credentials;
+use aws_sdk_s3::error::{DisplayErrorContext, SdkError};
 use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::presigning::PresigningConfig;
 use aws_sdk_s3::types::{BucketLocationConstraint, CreateBucketConfiguration};
 use aws_smithy_types::timeout::TimeoutConfig;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::connect::ConnectError;
@@ -24,6 +25,9 @@ pub struct FileStoreSettings {
     pub endpoint_url: Option<String>,
     pub public_endpoint_url: Option<String>,
     pub force_path_style: bool,
+    /// Access key ID and secret of the local S3 server. `None` uses the default chain of the AWS SDK
+    /// (on ECS, the task role).
+    pub credentials: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -102,12 +106,14 @@ impl FileStore {
             .operation_timeout(S3_OPERATION_TIMEOUT)
             .build();
 
-        let shared_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+        let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
             .region(Region::new(settings.region.clone()))
             .http_client(http_client)
-            .timeout_config(timeout_config)
-            .load()
-            .await;
+            .timeout_config(timeout_config);
+        if let Some((id, secret)) = settings.credentials {
+            loader = loader.credentials_provider(Credentials::new(id, secret, None, None, "files"));
+        }
+        let shared_config = loader.load().await;
 
         let s3 = build_s3_client(
             &shared_config,
@@ -144,7 +150,8 @@ impl FileStore {
         &self.bucket
     }
 
-    /// Ensures the bucket exists (used by local development and integration tests with `versitygw`).
+    /// Creates the bucket when it is missing. Only for the local S3 server (`versitygw`); on AWS, the
+    /// CDK stack creates the bucket.
     pub async fn ensure_bucket_exists(&self) -> Result<(), ConnectError> {
         match self.s3.head_bucket().bucket(&self.bucket).send().await {
             Ok(_) => Ok(()),
@@ -170,8 +177,7 @@ impl FileStore {
                             Ok(())
                         } else {
                             tracing::warn!(
-                                error = %err,
-                                service_error = ?err.as_service_error(),
+                                error = %DisplayErrorContext(&err),
                                 bucket = %self.bucket,
                                 region = %self.region,
                                 "failed to create bucket"
@@ -231,7 +237,7 @@ impl FileStore {
             .presigned(presign_cfg)
             .await
             .map_err(|err| {
-                tracing::error!(error = %err, bucket = %self.bucket, "failed to presign PUT");
+                tracing::error!(error = %DisplayErrorContext(&err), bucket = %self.bucket, "failed to presign PUT");
                 ConnectError::unavailable("storage temporarily unavailable")
             })?;
 
@@ -288,7 +294,7 @@ impl FileStore {
             }
 
             let head_bytes = output.body.collect().await.map_err(|err| {
-                tracing::warn!(error = %err, key = %key, "failed reading uploaded file header");
+                tracing::warn!(error = %DisplayErrorContext(&err), key = %key, "failed reading uploaded file header");
                 ConnectError::unavailable("storage temporarily unavailable")
             })?;
             if !matches_magic_bytes(&record.content_type, &head_bytes.into_bytes()) {
@@ -361,7 +367,7 @@ impl FileStore {
                 if matches!(code, Some("NoSuchKey" | "NotFound")) {
                     Ok(())
                 } else {
-                    tracing::warn!(error = %err, key = %key, "failed deleting file object from S3");
+                    tracing::warn!(error = %DisplayErrorContext(&err), key = %key, "failed deleting file object from S3");
                     Err(ConnectError::unavailable("storage temporarily unavailable"))
                 }
             }
@@ -406,7 +412,7 @@ impl FileStore {
             .presigned(presign_cfg)
             .await
             .map_err(|err| {
-                tracing::error!(error = %err, key = %key, "failed to presign GET");
+                tracing::error!(error = %DisplayErrorContext(&err), key = %key, "failed to presign GET");
                 ConnectError::unavailable("storage temporarily unavailable")
             })?;
         let expires_at = Utc::now() + chrono::Duration::seconds(PRESIGN_TTL.as_secs() as i64);
@@ -424,6 +430,37 @@ fn map_get_object_error(err: SdkError<GetObjectError>) -> ConnectError {
                 .with_reason(ERROR_REASON_MISSING);
         }
     }
-    tracing::warn!(error = %err, "S3 GetObject failed");
+    tracing::warn!(error = %DisplayErrorContext(&err), "S3 GetObject failed");
     ConnectError::unavailable("storage temporarily unavailable")
+}
+
+/// Checks a file ID from a request before a domain row refers to it. The foreign key alone also
+/// accepts a file that never arrived, and one that was uploaded under the policy of another purpose.
+///
+/// Call it in the tenant transaction that stores the ID (`db::begin_tenant_tx`). It locks the file
+/// row, so the garbage collection cannot remove the file before the transaction ends.
+pub async fn require_verified_file(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    file_id: Uuid,
+    purpose: &str,
+) -> Result<FileRecord, ConnectError> {
+    sqlx::query_as::<_, FileRecord>(
+        r#"
+        SELECT tenant_id, id, purpose, content_type, size_bytes, sha256_base64,
+               uploaded_by_user_id, status, created_at, verified_at
+        FROM app.files
+        WHERE tenant_id = $1 AND id = $2 AND purpose = $3 AND status = 'verified'
+        FOR KEY SHARE
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(file_id)
+    .bind(purpose)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| {
+        ConnectError::not_found(format!("no verified file for purpose '{purpose}'"))
+            .with_reason(ERROR_REASON_MISSING)
+    })
 }

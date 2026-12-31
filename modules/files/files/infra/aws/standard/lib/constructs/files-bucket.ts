@@ -57,6 +57,8 @@ export class FilesBucket extends Construct {
         {
           id: 'ExpireNoncurrentVersionsAfterDbBackups',
           noncurrentVersionExpiration: Duration.days(backupDays),
+          // Removes the marker of a deleted file once its last version is gone.
+          expiredObjectDeleteMarker: true,
           abortIncompleteMultipartUploadAfter: Duration.days(1),
         },
       ],

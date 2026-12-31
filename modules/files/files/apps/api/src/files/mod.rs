@@ -13,7 +13,8 @@ use crate::connect::ConnectError;
 
 pub use gc::{run_gc_pass, spawn_gc_worker, GcReport};
 pub use store::{
-    CreateUploadInput, FileRecord, FileStore, FileStoreSettings, PresignedUpload, VerifiedFile,
+    require_verified_file, CreateUploadInput, FileRecord, FileStore, FileStoreSettings,
+    PresignedUpload, VerifiedFile,
 };
 
 /// Lifetime of presigned `PUT` and `GET` links (5 minutes).
@@ -27,6 +28,10 @@ pub const DEFAULT_GC_INTERVAL_SECS: u64 = 86_400;
 
 /// Default minimum age before an unreferenced `app.files` row becomes eligible for GC (24 hours).
 pub const DEFAULT_GC_MIN_AGE_SECS: u64 = 86_400;
+
+/// Smallest accepted minimum age. A file has to outlive its upload link: an object that arrives after
+/// its row is gone would stay in the bucket forever.
+pub const MIN_GC_MIN_AGE_SECS: u64 = 2 * PRESIGN_TTL.as_secs();
 
 pub const ERROR_REASON_UNKNOWN_PURPOSE: &str = "file_unknown_purpose";
 pub const ERROR_REASON_WRONG_TYPE: &str = "file_wrong_type";
@@ -136,7 +141,8 @@ pub fn validate_sha256_base64(raw: &str) -> Result<String, ConnectError> {
     Ok(trimmed.to_string())
 }
 
-/// Checks whether the first bytes of an uploaded object match its declared MIME type.
+/// Checks whether the first bytes of an uploaded object match its declared MIME type. Types without
+/// a signature here, such as `text/csv`, pass: the policy of the purpose allows them.
 pub fn matches_magic_bytes(content_type: &str, bytes: &[u8]) -> bool {
     match content_type {
         "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
@@ -146,7 +152,12 @@ pub fn matches_magic_bytes(content_type: &str, bytes: &[u8]) -> bool {
         "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
         "image/webp" => bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
         "application/pdf" => bytes.starts_with(b"%PDF-"),
-        _ => false,
+        "application/zip" => bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06"),
+        // .docx, .xlsx, .pptx
+        office if office.starts_with("application/vnd.openxmlformats-officedocument.") => {
+            bytes.starts_with(b"PK\x03\x04")
+        }
+        _ => true,
     }
 }
 
@@ -187,6 +198,10 @@ mod tests {
         ));
         assert!(matches_magic_bytes("application/pdf", b"%PDF-1.7\n"));
         assert!(!matches_magic_bytes("application/pdf", b"hello"));
+        let xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        assert!(matches_magic_bytes(xlsx, b"PK\x03\x04\x14\x00"));
+        assert!(!matches_magic_bytes(xlsx, b"hello"));
+        assert!(matches_magic_bytes("text/csv", b"id,name\n"));
     }
 
     #[test]

@@ -4,16 +4,17 @@ import {
 	type FileMetadata as ProtoFileMetadata,
 	FileStatus as ProtoFileStatus
 } from '#lib/gen/files/v1/files_pb.js';
-import { getServerConfig, type ServerConfig } from '../env.js';
+import { m } from '#lib/paraglide/messages.js';
+import type { ApiClients } from '../tenant-clients.js';
 import {
 	API_TIMEOUT_ERROR_MESSAGE,
 	API_UNAVAILABLE_ERROR_MESSAGE,
-	type ApiCaller,
-	type ApiCallOptions,
 	ApiUnavailableError,
-	createApiClients,
-	resolveRemainingTimeoutMs
+	findApiErrorReason
 } from './api-client.js';
+
+/** The clients of `tenantClients(event, ...)`. */
+type FilesApi = Pick<ApiClients, 'files' | 'tenantId'>;
 
 export type FileStatusName = 'unspecified' | 'pending' | 'verified';
 
@@ -73,41 +74,42 @@ async function runCall<T>(call: () => Promise<T>): Promise<T> {
 	}
 }
 
-function buildCallOptions(timeoutMs: number, options?: ApiCallOptions) {
-	return {
-		timeoutMs,
-		...(options?.signal ? { signal: options.signal } : {})
-	};
+/**
+ * The message for a file that the API refused, or `undefined` for any other error. The reasons are
+ * the `ERROR_REASON_*` of `apps/api/src/files/mod.rs` that a user can do something about.
+ */
+export function fileRefusalMessage(err: unknown): string | undefined {
+	switch (findApiErrorReason(err)) {
+		case 'file_wrong_type':
+			return m.file_err_wrong_type();
+		case 'file_too_large':
+			return m.file_err_too_large();
+		case 'file_type_mismatch':
+			return m.file_err_type_mismatch();
+		case 'file_missing':
+			return m.file_err_missing();
+		default:
+			return undefined;
+	}
 }
 
 export async function createApiFileUpload(
-	caller: ApiCaller,
-	tenantId: string,
-	input: { purpose: string; contentType: string; sizeBytes: number; sha256Base64: string },
-	config: ServerConfig = getServerConfig(),
-	options?: ApiCallOptions
+	{ files, tenantId }: FilesApi,
+	input: { purpose: string; contentType: string; sizeBytes: number; sha256Base64: string }
 ): Promise<{
 	fileId: string;
 	uploadUrl: string;
 	requiredHeaders: Array<{ name: string; value: string }>;
 	expiresAt: string;
 }> {
-	const timeoutMs = resolveRemainingTimeoutMs(options);
-	const { files } = createApiClients(caller, tenantId, config, {
-		timeoutMs,
-		fetch: options?.fetch
-	});
 	const response = await runCall(() =>
-		files.createUpload(
-			{
-				tenantId,
-				purpose: input.purpose,
-				contentType: input.contentType,
-				sizeBytes: BigInt(input.sizeBytes),
-				sha256Base64: input.sha256Base64
-			},
-			buildCallOptions(timeoutMs, options)
-		)
+		files.createUpload({
+			tenantId,
+			purpose: input.purpose,
+			contentType: input.contentType,
+			sizeBytes: BigInt(input.sizeBytes),
+			sha256Base64: input.sha256Base64
+		})
 	);
 	return {
 		fileId: response.fileId,
@@ -118,21 +120,11 @@ export async function createApiFileUpload(
 }
 
 export async function verifyApiFileUpload(
-	caller: ApiCaller,
-	tenantId: string,
+	{ files, tenantId }: FilesApi,
 	fileId: string,
-	expectedPurpose = '',
-	config: ServerConfig = getServerConfig(),
-	options?: ApiCallOptions
+	expectedPurpose: string
 ): Promise<{ file: FileMetadataSummary; downloadUrl: string; downloadUrlExpiresAt: string }> {
-	const timeoutMs = resolveRemainingTimeoutMs(options);
-	const { files } = createApiClients(caller, tenantId, config, {
-		timeoutMs,
-		fetch: options?.fetch
-	});
-	const response = await runCall(() =>
-		files.verifyUpload({ tenantId, fileId, expectedPurpose }, buildCallOptions(timeoutMs, options))
-	);
+	const response = await runCall(() => files.verifyUpload({ tenantId, fileId, expectedPurpose }));
 	if (!response.file) {
 		throw new ApiUnavailableError('API did not return verified file metadata.');
 	}
@@ -144,20 +136,10 @@ export async function verifyApiFileUpload(
 }
 
 export async function getApiFileUrl(
-	caller: ApiCaller,
-	tenantId: string,
-	fileId: string,
-	config: ServerConfig = getServerConfig(),
-	options?: ApiCallOptions
+	{ files, tenantId }: FilesApi,
+	fileId: string
 ): Promise<{ file: FileMetadataSummary; downloadUrl: string; expiresAt: string }> {
-	const timeoutMs = resolveRemainingTimeoutMs(options);
-	const { files } = createApiClients(caller, tenantId, config, {
-		timeoutMs,
-		fetch: options?.fetch
-	});
-	const response = await runCall(() =>
-		files.getFileUrl({ tenantId, fileId }, buildCallOptions(timeoutMs, options))
-	);
+	const response = await runCall(() => files.getFileUrl({ tenantId, fileId }));
 	if (!response.file) {
 		throw new ApiUnavailableError('API did not return file metadata.');
 	}

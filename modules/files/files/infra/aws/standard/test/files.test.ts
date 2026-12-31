@@ -25,6 +25,7 @@ describe('optional files module (S3 bucket, CORS, IAM, and env wiring)', () => {
         Id: 'ExpireNoncurrentVersionsAfterDbBackups',
         Status: 'Enabled',
         NoncurrentVersionExpiration: { NoncurrentDays: 1 },
+        ExpiredObjectDeleteMarker: true,
         AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
       },
     ]);
@@ -79,6 +80,7 @@ describe('optional files module (S3 bucket, CORS, IAM, and env wiring)', () => {
         Id: 'ExpireNoncurrentVersionsAfterDbBackups',
         Status: 'Enabled',
         NoncurrentVersionExpiration: { NoncurrentDays: 14 },
+        ExpiredObjectDeleteMarker: true,
         AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
       },
     ]);

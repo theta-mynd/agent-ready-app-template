@@ -1,9 +1,14 @@
 <script lang="ts">
+import { Input } from '#lib/components/ui/input/index.js';
+import { Spinner } from '#lib/components/ui/spinner/index.js';
 import {
 	computeSha256Base64,
 	type UploadHeaderEntry,
+	UploadRefusedError,
 	uploadFileDirect
 } from '#lib/files/upload.js';
+import { m } from '#lib/paraglide/messages.js';
+import { getLocale } from '#lib/paraglide/runtime.js';
 
 interface UploadLink {
 	fileId: string;
@@ -13,17 +18,21 @@ interface UploadLink {
 
 interface Props {
 	id?: string;
+	/** Name of the hidden input that holds the ID of the verified file. It is empty without a file. */
 	name?: string;
 	purpose: string;
 	accept?: string;
 	maxBytes?: number;
+	required?: boolean;
 	disabled?: boolean;
+	/** Throw `UploadRefusedError` to show its message. Any other error is logged, and the user sees a general one. */
 	requestUpload: (input: {
 		purpose: string;
 		contentType: string;
 		sizeBytes: number;
 		sha256Base64: string;
 	}) => Promise<UploadLink>;
+	/** The same rule as for `requestUpload` applies to its errors. */
 	verifyUpload: (fileId: string, expectedPurpose: string) => Promise<{ downloadUrl: string }>;
 	onUploaded?: (result: { fileId: string; downloadUrl: string }) => void;
 }
@@ -34,6 +43,7 @@ let {
 	purpose,
 	accept = 'image/png,image/jpeg,image/webp',
 	maxBytes,
+	required = false,
 	disabled = false,
 	requestUpload,
 	verifyUpload,
@@ -42,61 +52,111 @@ let {
 
 let uploading = $state(false);
 let errorMessage = $state('');
-let uploadedFileId = $state('');
-let uploadedFileName = $state('');
+let uploaded = $state.raw<{ fileId: string; fileName: string } | null>(null);
+let upload: AbortController | undefined;
 
-async function handleChange(event: Event) {
-	const input = event.currentTarget as HTMLInputElement;
-	const file = input.files?.[0];
+/** Forgets the last file. The form must never send its ID with a newer choice or for the next record. */
+function clear() {
+	upload?.abort();
+	uploading = false;
 	errorMessage = '';
+	uploaded = null;
+}
+
+/** A reset does not change a hidden input, and `use:enhance` resets the form after every success. */
+function clearOnReset(input: HTMLInputElement) {
+	const { form } = input;
+	form?.addEventListener('reset', clear);
+	return () => {
+		form?.removeEventListener('reset', clear);
+		upload?.abort();
+	};
+}
+
+/** Keeps the browser from sending the form. This does not work on a disabled input. */
+function blockSubmitWhileUploading(input: HTMLInputElement) {
+	input.setCustomValidity(uploading ? m.file_field_uploading() : '');
+}
+
+function formatSize(bytes: number): string {
+	const kilobytes = bytes / 1024;
+	const [value, unit] = kilobytes < 1024 ? [kilobytes, 'kilobyte'] : [kilobytes / 1024, 'megabyte'];
+	return new Intl.NumberFormat(getLocale(), {
+		style: 'unit',
+		unit,
+		maximumFractionDigits: 1
+	}).format(value);
+}
+
+async function handleChange(event: Event & { currentTarget: HTMLInputElement }) {
+	const input = event.currentTarget;
+	clear();
+	const file = input.files?.[0];
 	if (!file) return;
 
 	if (maxBytes !== undefined && file.size > maxBytes) {
-		errorMessage = `File exceeds maximum size of ${Math.round(maxBytes / (1024 * 1024))} MB.`;
+		errorMessage = m.file_err_too_large_max({ max: formatSize(maxBytes) });
 		input.value = '';
 		return;
 	}
 
+	upload = new AbortController();
+	const { signal } = upload;
 	uploading = true;
 	try {
 		const sha256Base64 = await computeSha256Base64(file);
+		signal.throwIfAborted();
 		const link = await requestUpload({
 			purpose,
 			contentType: file.type || 'application/octet-stream',
 			sizeBytes: file.size,
 			sha256Base64
 		});
-		await uploadFileDirect(link.uploadUrl, link.requiredHeaders, file);
-		const verified = await verifyUpload(link.fileId, purpose);
-		uploadedFileId = link.fileId;
-		uploadedFileName = file.name;
-		onUploaded?.({ fileId: link.fileId, downloadUrl: verified.downloadUrl });
+		await uploadFileDirect(link.uploadUrl, link.requiredHeaders, file, signal);
+		const { downloadUrl } = await verifyUpload(link.fileId, purpose);
+		signal.throwIfAborted();
+		uploaded = { fileId: link.fileId, fileName: file.name };
+		onUploaded?.({ fileId: link.fileId, downloadUrl });
 	} catch (err) {
-		errorMessage = err instanceof Error ? err.message : 'Upload failed. Please try again.';
-		uploadedFileId = '';
-		uploadedFileName = '';
+		// A newer choice or a reset owns the field now.
+		if (signal.aborted) return;
+		if (err instanceof UploadRefusedError) {
+			errorMessage = err.message;
+		} else {
+			console.error('[files] upload failed:', err);
+			errorMessage = m.file_err_failed();
+		}
+		input.value = '';
 	} finally {
-		uploading = false;
+		if (!signal.aborted) uploading = false;
 	}
 }
 </script>
 
-<div class="space-y-2">
-	<input type="hidden" {name} value={uploadedFileId}>
-	<input
+<div>
+	<input type="hidden" {name} value={uploaded?.fileId ?? ''} {@attach clearOnReset}>
+	<Input
 		{id}
 		type="file"
 		{accept}
-		disabled={disabled || uploading}
+		{required}
+		{disabled}
 		onchange={handleChange}
-		class="block w-full text-sm file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1.5 file:text-sm file:font-medium hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
-	>
-	{#if uploading}
-		<p class="text-xs text-muted-foreground">Uploading…</p>
-	{:else if uploadedFileName}
-		<p class="text-xs text-muted-foreground">Uploaded: {uploadedFileName}</p>
-	{/if}
+		aria-invalid={errorMessage ? 'true' : undefined}
+		aria-describedby={errorMessage ? `${id}-error` : undefined}
+		{@attach blockSubmitWhileUploading}
+	/>
+	<div class="text-xs text-muted-foreground" aria-live="polite">
+		{#if uploading}
+			<p class="mt-2 flex items-center gap-2">
+				<Spinner class="size-3" />
+				{m.file_field_uploading()}
+			</p>
+		{:else if uploaded}
+			<p class="mt-2 break-all">{m.file_field_uploaded({ name: uploaded.fileName })}</p>
+		{/if}
+	</div>
 	{#if errorMessage}
-		<p class="text-xs text-destructive" role="alert">{errorMessage}</p>
+		<p id="{id}-error" class="mt-2 text-xs text-destructive" role="alert">{errorMessage}</p>
 	{/if}
 </div>

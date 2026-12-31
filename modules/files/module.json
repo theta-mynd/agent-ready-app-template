@@ -58,6 +58,10 @@
       "target": "apps/web/tests/server/files-csp.test.ts"
     },
     {
+      "source": "apps/web/tests/server/files.test.ts",
+      "target": "apps/web/tests/server/files.test.ts"
+    },
+    {
       "source": "infra/aws/standard/lib/constructs/files-bucket.ts",
       "target": "infra/aws/standard/lib/constructs/files-bucket.ts"
     },
@@ -75,7 +79,7 @@
       "kind": "anchor",
       "target": "apps/api/Cargo.toml",
       "anchor": "arat:module:api-dependencies",
-      "content": "aws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-credential-types = \"1\"\naws-sdk-s3 = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-types = \"1\""
+      "content": "aws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-sdk-s3 = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-types = \"1\""
     },
     {
       "kind": "anchor",
@@ -105,25 +109,25 @@
       "kind": "anchor",
       "target": "apps/api/src/config.rs",
       "anchor": "arat:module:api-config-fields",
-      "content": "pub files_bucket_name: Option<String>,\npub files_s3_region: String,\npub files_s3_endpoint: Option<String>,\npub files_s3_public_endpoint: Option<String>,\npub files_s3_force_path_style: bool,\npub files_gc_interval_secs: u64,\npub files_gc_min_age_secs: u64,"
+      "content": "pub files_bucket_name: Option<String>,\npub files_s3_region: String,\npub files_s3_endpoint: Option<String>,\npub files_s3_public_endpoint: Option<String>,\npub files_s3_force_path_style: bool,\npub files_s3_credentials: Option<(String, String)>,\npub files_gc_interval_secs: u64,\npub files_gc_min_age_secs: u64,"
     },
     {
       "kind": "anchor",
       "target": "apps/api/src/config.rs",
       "anchor": "arat:module:api-config-parse",
-      "content": "let files_bucket_name = lookup(\"FILES_BUCKET_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet files_s3_region = lookup(\"FILES_S3_REGION\")\n    .or_else(|| lookup(\"AWS_REGION\"))\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n    .unwrap_or_else(|| \"ap-northeast-1\".to_string());\nlet files_s3_endpoint = lookup(\"FILES_S3_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet files_s3_public_endpoint = lookup(\"FILES_S3_PUBLIC_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet files_s3_force_path_style = match lookup(\"FILES_S3_FORCE_PATH_STYLE\") {\n    Some(raw) if !raw.trim().is_empty() => match raw.trim().to_ascii_lowercase().as_str() {\n        \"true\" | \"1\" => true,\n        \"false\" | \"0\" => false,\n        _ => {\n            return Err(ConfigError::Invalid {\n                name: \"FILES_S3_FORCE_PATH_STYLE\",\n                reason: format!(\"expected true, false, 1, or 0, got '{}'\", raw.trim()),\n            });\n        }\n    },\n    _ => files_s3_endpoint.is_some(),\n};\nlet files_gc_interval_secs = match lookup(\"FILES_GC_INTERVAL_SECS\") {\n    Some(raw) if !raw.trim().is_empty() => {\n        raw.trim()\n            .parse::<u64>()\n            .map_err(|err| ConfigError::Invalid {\n                name: \"FILES_GC_INTERVAL_SECS\",\n                reason: err.to_string(),\n            })?\n    }\n    _ => crate::files::DEFAULT_GC_INTERVAL_SECS,\n};\nlet files_gc_min_age_secs = match lookup(\"FILES_GC_MIN_AGE_SECS\") {\n    Some(raw) if !raw.trim().is_empty() => {\n        let parsed = raw\n            .trim()\n            .parse::<u64>()\n            .map_err(|err| ConfigError::Invalid {\n                name: \"FILES_GC_MIN_AGE_SECS\",\n                reason: err.to_string(),\n            })?;\n        if parsed == 0 {\n            return Err(ConfigError::Invalid {\n                name: \"FILES_GC_MIN_AGE_SECS\",\n                reason: \"must be greater than 0\".to_string(),\n            });\n        }\n        parsed\n    }\n    _ => crate::files::DEFAULT_GC_MIN_AGE_SECS,\n};"
+      "content": "let files_bucket_name = lookup(\"FILES_BUCKET_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet files_s3_region = lookup(\"FILES_S3_REGION\")\n    .or_else(|| lookup(\"AWS_REGION\"))\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n    .unwrap_or_else(|| \"ap-northeast-1\".to_string());\nlet files_s3_endpoint = lookup(\"FILES_S3_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet files_s3_public_endpoint = lookup(\"FILES_S3_PUBLIC_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet files_s3_force_path_style = match lookup(\"FILES_S3_FORCE_PATH_STYLE\") {\n    Some(raw) if !raw.trim().is_empty() => match raw.trim().to_ascii_lowercase().as_str() {\n        \"true\" | \"1\" => true,\n        \"false\" | \"0\" => false,\n        _ => {\n            return Err(ConfigError::Invalid {\n                name: \"FILES_S3_FORCE_PATH_STYLE\",\n                reason: format!(\"expected true, false, 1, or 0, got '{}'\", raw.trim()),\n            });\n        }\n    },\n    _ => files_s3_endpoint.is_some(),\n};\nlet files_s3_access_key_id =\n    lookup(\"FILES_S3_ACCESS_KEY_ID\").filter(|raw| !raw.trim().is_empty());\nlet files_s3_secret_access_key =\n    lookup(\"FILES_S3_SECRET_ACCESS_KEY\").filter(|raw| !raw.trim().is_empty());\nlet files_s3_credentials = match (files_s3_access_key_id, files_s3_secret_access_key) {\n    (Some(id), Some(secret)) => Some((id, secret)),\n    (None, None) => None,\n    _ => {\n        return Err(ConfigError::Invalid {\n            name: \"FILES_S3_ACCESS_KEY_ID\",\n            reason: \"set it together with FILES_S3_SECRET_ACCESS_KEY, or set neither\"\n                .to_string(),\n        });\n    }\n};\nlet files_gc_interval_secs = match lookup(\"FILES_GC_INTERVAL_SECS\") {\n    Some(raw) if !raw.trim().is_empty() => {\n        let parsed = raw\n            .trim()\n            .parse::<u32>()\n            .map_err(|err| ConfigError::Invalid {\n                name: \"FILES_GC_INTERVAL_SECS\",\n                reason: err.to_string(),\n            })?;\n        u64::from(parsed)\n    }\n    _ => crate::files::DEFAULT_GC_INTERVAL_SECS,\n};\nlet files_gc_min_age_secs = match lookup(\"FILES_GC_MIN_AGE_SECS\") {\n    Some(raw) if !raw.trim().is_empty() => {\n        let parsed = raw\n            .trim()\n            .parse::<u32>()\n            .map_err(|err| ConfigError::Invalid {\n                name: \"FILES_GC_MIN_AGE_SECS\",\n                reason: err.to_string(),\n            })?;\n        let parsed = u64::from(parsed);\n        if parsed < crate::files::MIN_GC_MIN_AGE_SECS {\n            return Err(ConfigError::Invalid {\n                name: \"FILES_GC_MIN_AGE_SECS\",\n                reason: format!(\"must be at least {}\", crate::files::MIN_GC_MIN_AGE_SECS),\n            });\n        }\n        parsed\n    }\n    _ => crate::files::DEFAULT_GC_MIN_AGE_SECS,\n};"
     },
     {
       "kind": "anchor",
       "target": "apps/api/src/config.rs",
       "anchor": "arat:module:api-config-init",
-      "content": "files_bucket_name,\nfiles_s3_region,\nfiles_s3_endpoint,\nfiles_s3_public_endpoint,\nfiles_s3_force_path_style,\nfiles_gc_interval_secs,\nfiles_gc_min_age_secs,"
+      "content": "files_bucket_name,\nfiles_s3_region,\nfiles_s3_endpoint,\nfiles_s3_public_endpoint,\nfiles_s3_force_path_style,\nfiles_s3_credentials,\nfiles_gc_interval_secs,\nfiles_gc_min_age_secs,"
     },
     {
       "kind": "anchor",
       "target": "apps/api/src/main.rs",
       "anchor": "arat:module:api-server-setup",
-      "content": "let files = match config.files_bucket_name.as_deref() {\n    Some(bucket) => Some(Arc::new(\n        agent_ready_app_api::files::FileStore::from_settings(\n            pool.clone(),\n            agent_ready_app_api::files::FileStoreSettings {\n                bucket: bucket.to_string(),\n                region: config.files_s3_region.clone(),\n                endpoint_url: config.files_s3_endpoint.clone(),\n                public_endpoint_url: config.files_s3_public_endpoint.clone(),\n                force_path_style: config.files_s3_force_path_style,\n            },\n        )\n        .await?,\n    )),\n    None => None,\n};"
+      "content": "let files = match config.files_bucket_name.as_deref() {\n    Some(bucket) => {\n        let store = agent_ready_app_api::files::FileStore::from_settings(\n            pool.clone(),\n            agent_ready_app_api::files::FileStoreSettings {\n                bucket: bucket.to_string(),\n                region: config.files_s3_region.clone(),\n                endpoint_url: config.files_s3_endpoint.clone(),\n                public_endpoint_url: config.files_s3_public_endpoint.clone(),\n                force_path_style: config.files_s3_force_path_style,\n                credentials: config.files_s3_credentials.clone(),\n            },\n        )\n        .await?;\n        // Only the local S3 server has its own keys. It starts without a bucket.\n        if config.files_s3_credentials.is_some() && store.ensure_bucket_exists().await.is_err()\n        {\n            tracing::warn!(\n                \"uploads fail until the local S3 server runs and the API is restarted\"\n            );\n        }\n        Some(Arc::new(store))\n    }\n    None => None,\n};"
     },
     {
       "kind": "anchor",
@@ -141,7 +145,7 @@
       "kind": "anchor",
       "target": "apps/api/tests/common/mod.rs",
       "anchor": "arat:module:api-test-setup",
-      "content": "let files = match env_or_dotenv_for_tests(\"FILES_BUCKET_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n{\n    Some(bucket) => {\n        let endpoint_url = env_or_dotenv_for_tests(\"FILES_S3_ENDPOINT\")\n            .map(|raw| raw.trim().to_string())\n            .filter(|raw| !raw.is_empty());\n        let region = env_or_dotenv_for_tests(\"FILES_S3_REGION\")\n            .or_else(|| env_or_dotenv_for_tests(\"AWS_REGION\"))\n            .map(|raw| raw.trim().to_string())\n            .filter(|raw| !raw.is_empty())\n            .unwrap_or_else(|| \"ap-northeast-1\".to_string());\n        let force_path_style = endpoint_url.is_some();\n        Some(Arc::new(\n            agent_ready_app_api::files::FileStore::from_settings(\n                pool.clone(),\n                agent_ready_app_api::files::FileStoreSettings {\n                    bucket,\n                    region,\n                    endpoint_url,\n                    public_endpoint_url: None,\n                    force_path_style,\n                },\n            )\n            .await\n            .expect(\"initialize test FileStore\"),\n        ))\n    }\n    None => None,\n};"
+      "content": "let files = match env_or_dotenv_for_tests(\"FILES_BUCKET_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n{\n    Some(bucket) => {\n        let setting = |name| {\n            env_or_dotenv_for_tests(name)\n                .map(|raw| raw.trim().to_string())\n                .filter(|raw| !raw.is_empty())\n        };\n        let endpoint_url = setting(\"FILES_S3_ENDPOINT\");\n        let force_path_style = endpoint_url.is_some();\n        Some(Arc::new(\n            agent_ready_app_api::files::FileStore::from_settings(\n                pool.clone(),\n                agent_ready_app_api::files::FileStoreSettings {\n                    bucket,\n                    region: setting(\"FILES_S3_REGION\")\n                        .unwrap_or_else(|| \"ap-northeast-1\".to_string()),\n                    endpoint_url,\n                    public_endpoint_url: None,\n                    force_path_style,\n                    credentials: setting(\"FILES_S3_ACCESS_KEY_ID\")\n                        .zip(setting(\"FILES_S3_SECRET_ACCESS_KEY\")),\n                },\n            )\n            .await\n            .expect(\"initialize test FileStore\"),\n        ))\n    }\n    None => None,\n};"
     },
     {
       "kind": "anchor",
@@ -153,7 +157,7 @@
       "kind": "anchor",
       "target": "apps/api/.env.example",
       "anchor": "arat:module:api-env",
-      "content": "# Amazon S3 / local versitygw configuration for optional `files` module.\n# FILES_BUCKET_NAME=app-files-local\n# FILES_S3_REGION=ap-northeast-1\n# FILES_S3_ENDPOINT=http://127.0.0.1:7070\n# FILES_S3_FORCE_PATH_STYLE=true\n# AWS_ACCESS_KEY_ID=local-dev-s3-access-key\n# AWS_SECRET_ACCESS_KEY=local-dev-s3-secret-key\n# FILES_GC_INTERVAL_SECS=86400\n# FILES_GC_MIN_AGE_SECS=86400"
+      "content": "# Local S3 server of the `files` module (versitygw in root `compose.yaml`). The API creates the bucket.\n# The port is S3_PORT from the shell or the root `.env`; change it here and in apps/web/.env, too.\n# Without FILES_BUCKET_NAME, the file RPCs answer `unavailable`.\nFILES_BUCKET_NAME=app-files-local\nFILES_S3_REGION=ap-northeast-1\nFILES_S3_ENDPOINT=http://127.0.0.1:7070\n# Keys of the local server only. Leave them unset on AWS: the API then uses its ECS task role.\nFILES_S3_ACCESS_KEY_ID=local-dev-s3-access-key\nFILES_S3_SECRET_ACCESS_KEY=local-dev-s3-secret-key\n# Endpoint in the links for the browser, when it differs from FILES_S3_ENDPOINT:\n# FILES_S3_PUBLIC_ENDPOINT=http://127.0.0.1:7070\n# Garbage collection: seconds between two passes (0 turns it off), and the minimum age of a file.\n# FILES_GC_INTERVAL_SECS=86400\n# FILES_GC_MIN_AGE_SECS=86400"
     },
     {
       "kind": "anchor",
@@ -178,7 +182,7 @@
       "kind": "anchor",
       "target": "apps/web/.env.example",
       "anchor": "arat:module:web-env",
-      "content": "# Origin of the S3 bucket (or local versitygw) allowed in CSP img-src and connect-src.\n# FILES_BUCKET_ORIGIN=http://127.0.0.1:7070"
+      "content": "# Origin of the S3 bucket (here the local versitygw) that the CSP allows in img-src and connect-src.\nFILES_BUCKET_ORIGIN=http://127.0.0.1:7070"
     },
     {
       "kind": "anchor",
@@ -194,16 +198,112 @@
       "content": "files: createClient(FileService, transport)"
     },
     {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_field_uploading"],
+      "value": "Uploading the file…"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_field_uploaded"],
+      "value": "Uploaded: {name}"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_err_wrong_type"],
+      "value": "This type of file is not accepted here."
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_err_too_large"],
+      "value": "The file is too large."
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_err_too_large_max"],
+      "value": "The file must be {max} or smaller."
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_err_type_mismatch"],
+      "value": "The content of the file does not match its type. Choose another file."
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_err_missing"],
+      "value": "The file is no longer available. Upload it again."
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/en.json",
+      "path": ["file_err_failed"],
+      "value": "The file could not be uploaded. Please try again."
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_field_uploading"],
+      "value": "ファイルをアップロードしています…"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_field_uploaded"],
+      "value": "アップロード済み: {name}"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_err_wrong_type"],
+      "value": "この種類のファイルは使用できません。"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_err_too_large"],
+      "value": "ファイルのサイズが上限を超えています。"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_err_too_large_max"],
+      "value": "ファイルのサイズは {max} 以下にしてください。"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_err_type_mismatch"],
+      "value": "ファイルの内容が種類と一致しません。別のファイルを選択してください。"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_err_missing"],
+      "value": "ファイルが見つかりません。もう一度アップロードしてください。"
+    },
+    {
+      "kind": "json",
+      "target": "apps/web/messages/ja.json",
+      "path": ["file_err_failed"],
+      "value": "ファイルをアップロードできませんでした。もう一度お試しください。"
+    },
+    {
       "kind": "anchor",
       "target": "compose.yaml",
       "anchor": "arat:module:compose-wslc",
-      "content": "#   Optional `files` module (versitygw S3-compatible server):\n#     wslc run -d --rm --name s3 -p 127.0.0.1:7070:7070 \\\n#       -e ROOT_ACCESS_KEY=local-dev-s3-access-key \\\n#       -e ROOT_SECRET_KEY=local-dev-s3-secret-key \\\n#       -e VGW_BACKEND=posix -e VGW_BACKEND_ARGS=/data -e VGW_PORT=:7070 -e VGW_HEALTH=/health -e VGW_REGION=ap-northeast-1 \\\n#       versity/versitygw:v1.12.0"
+      "content": "#   Optional `files` module (versitygw S3-compatible server):\n#     wslc run -d --rm --name s3 -p 127.0.0.1:7070:7070 \\\n#       -e ROOT_ACCESS_KEY=local-dev-s3-access-key \\\n#       -e ROOT_SECRET_KEY=local-dev-s3-secret-key \\\n#       -e VGW_BACKEND=posix -e VGW_BACKEND_ARGS=/data -e VGW_PORT=:7070 -e VGW_HEALTH=/health -e VGW_REGION=ap-northeast-1 \\\n#       -e VGW_CORS_ALLOW_ORIGIN=\"*\" \\\n#       versity/versitygw:v1.12.0"
     },
     {
       "kind": "anchor",
       "target": "compose.yaml",
       "anchor": "arat:module:compose-services",
-      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  ports:\n    - \"${COMPOSE_HOST_IP:-127.0.0.1}:${S3_PORT:-7070}:7070\"\n  environment:\n    # Local development dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /data\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n    VGW_CORS_ALLOW_ORIGIN: \"${PUBLIC_APP_URL:-http://localhost:5173}\"\n  volumes:\n    - s3-data:/data\n  healthcheck:\n    test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"]\n    interval: 5s\n    timeout: 5s\n    retries: 10"
+      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  ports:\n    - \"${COMPOSE_HOST_IP:-127.0.0.1}:${S3_PORT:-7070}:7070\"\n  environment:\n    # Local development dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /data\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n    # Any origin: the dev server, the E2E tests, and other worktrees use different ports.\n    VGW_CORS_ALLOW_ORIGIN: \"*\"\n  volumes:\n    - s3-data:/data\n  healthcheck:\n    test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"]\n    interval: 5s\n    timeout: 5s\n    retries: 10"
     },
     {
       "kind": "anchor",
@@ -221,19 +321,19 @@
       "kind": "anchor",
       "target": ".github/workflows/rust-api-ci.yml",
       "anchor": "arat:module:ci-api-test-env",
-      "content": "FILES_BUCKET_NAME: app-files-ci\nFILES_S3_REGION: ap-northeast-1\nFILES_S3_ENDPOINT: http://127.0.0.1:7070\nFILES_S3_FORCE_PATH_STYLE: \"true\"\nAWS_ACCESS_KEY_ID: local-dev-s3-access-key\nAWS_SECRET_ACCESS_KEY: local-dev-s3-secret-key"
+      "content": "FILES_BUCKET_NAME: app-files-ci\nFILES_S3_REGION: ap-northeast-1\nFILES_S3_ENDPOINT: http://127.0.0.1:7070\nFILES_S3_ACCESS_KEY_ID: local-dev-s3-access-key\nFILES_S3_SECRET_ACCESS_KEY: local-dev-s3-secret-key"
     },
     {
       "kind": "anchor",
       "target": ".github/workflows/web-app-ci.yml",
       "anchor": "arat:module:ci-e2e-services",
-      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  env:\n    # Local CI dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /tmp\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n  ports:\n    - 7070:7070\n  options: >-\n    --health-cmd \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
+      "content": "s3:\n  image: versity/versitygw:v1.12.0\n  env:\n    # Local CI dummy credentials only — never use in production.\n    ROOT_ACCESS_KEY: local-dev-s3-access-key\n    ROOT_SECRET_KEY: local-dev-s3-secret-key\n    VGW_BACKEND: posix\n    VGW_BACKEND_ARGS: /tmp\n    VGW_PORT: \":7070\"\n    VGW_HEALTH: /health\n    VGW_REGION: ap-northeast-1\n    VGW_CORS_ALLOW_ORIGIN: \"*\"\n  ports:\n    - 7070:7070\n  options: >-\n    --health-cmd \"wget -qO- http://127.0.0.1:7070/health >/dev/null || exit 1\"\n    --health-interval 5s\n    --health-timeout 5s\n    --health-retries 10"
     },
     {
       "kind": "anchor",
       "target": ".github/workflows/web-app-ci.yml",
       "anchor": "arat:module:ci-e2e-test-env",
-      "content": "FILES_BUCKET_ORIGIN: http://127.0.0.1:7070"
+      "content": "FILES_BUCKET_ORIGIN: http://127.0.0.1:7070\nFILES_BUCKET_NAME: app-files-ci\nFILES_S3_REGION: ap-northeast-1\nFILES_S3_ENDPOINT: http://127.0.0.1:7070\nFILES_S3_ACCESS_KEY_ID: local-dev-s3-access-key\nFILES_S3_SECRET_ACCESS_KEY: local-dev-s3-secret-key"
     },
     {
       "kind": "anchor",

@@ -4,7 +4,8 @@ const privateEnv = env as Record<string, string | undefined>;
 
 /**
  * Parses and validates `FILES_BUCKET_ORIGIN` for CSP `img-src` and `connect-src`.
- * Only `https:` origins and loopback `http:` origins (for local `versitygw`) are accepted.
+ * Only `https:` origins and `http:` on `localhost` or `127.0.0.1` (for local `versitygw`) are
+ * accepted. A CSP cannot name an IPv6 address.
  */
 export function parseFilesBucketOrigin(raw: string | undefined): string | undefined {
 	const trimmed = raw?.trim();
@@ -13,8 +14,7 @@ export function parseFilesBucketOrigin(raw: string | undefined): string | undefi
 		const url = new URL(trimmed);
 		const isHttps = url.protocol === 'https:';
 		const isLoopbackHttp =
-			url.protocol === 'http:' &&
-			(url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '::1');
+			url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
 		if (!isHttps && !isLoopbackHttp) {
 			return undefined;
 		}

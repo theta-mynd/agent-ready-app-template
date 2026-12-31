@@ -3,6 +3,14 @@ export interface UploadHeaderEntry {
 	value: string;
 }
 
+/** The server refused the file. `message` is localized, and `FileField` shows it to the user. */
+export class UploadRefusedError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'UploadRefusedError';
+	}
+}
+
 /** Computes a standard Base64-encoded SHA-256 checksum for S3 `x-amz-checksum-sha256`. */
 export async function computeSha256Base64(file: Blob): Promise<string> {
 	const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
@@ -18,7 +26,8 @@ export async function computeSha256Base64(file: Blob): Promise<string> {
 export async function uploadFileDirect(
 	uploadUrl: string,
 	requiredHeaders: UploadHeaderEntry[],
-	file: Blob
+	file: Blob,
+	signal?: AbortSignal
 ): Promise<void> {
 	const headers = new Headers();
 	for (const entry of requiredHeaders) {
@@ -27,7 +36,8 @@ export async function uploadFileDirect(
 	const response = await fetch(uploadUrl, {
 		method: 'PUT',
 		headers,
-		body: file
+		body: file,
+		signal
 	});
 	if (!response.ok) {
 		throw new Error(`Direct upload failed with HTTP ${response.status}`);

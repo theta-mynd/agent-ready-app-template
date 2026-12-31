@@ -1,11 +1,12 @@
 -- Tenant-scoped immutable file metadata table with strict FORCE RLS.
 -- Domain tables reference uploaded files via composite foreign key:
 --   FOREIGN KEY (tenant_id, <col>) REFERENCES app.files(tenant_id, id)
--- The daily GC deletes unreferenced rows older than the configured grace period;
--- PostgreSQL raises SQLSTATE 23503 for any row still referenced by a domain table.
+-- The daily GC deletes rows older than the configured grace period that no foreign key refers to.
 
 CREATE TABLE IF NOT EXISTS app.files (
-  tenant_id uuid NOT NULL REFERENCES app.tenants(id) ON DELETE CASCADE,
+  -- No cascade, unlike the other tenant tables: without its row, nothing leads to an S3 object again.
+  -- docs/modules/files.md describes how to delete a tenant that has files.
+  tenant_id uuid NOT NULL REFERENCES app.tenants(id),
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   purpose text NOT NULL CHECK (char_length(btrim(purpose)) BETWEEN 1 AND 64),
   content_type text NOT NULL CHECK (char_length(btrim(content_type)) BETWEEN 1 AND 128),
@@ -18,8 +19,8 @@ CREATE TABLE IF NOT EXISTS app.files (
   PRIMARY KEY (tenant_id, id)
 );
 
-CREATE INDEX IF NOT EXISTS files_created_at_idx
-  ON app.files (created_at ASC, tenant_id);
+CREATE INDEX IF NOT EXISTS files_tenant_created_at_idx
+  ON app.files (tenant_id, created_at, id);
 
 -- Enable AND force Row-Level Security on app.files.
 ALTER TABLE app.files ENABLE ROW LEVEL SECURITY;
@@ -45,12 +46,14 @@ BEGIN
 END
 $$;
 
--- Return only distinct tenant IDs that have files older than `p_older_than`.
+-- Return only distinct tenant IDs that have files older than `p_older_than`, in ID order.
+-- `p_after` is the last tenant of the page before, so that a GC pass reaches every tenant.
 -- No object keys, sizes, content types, or user IDs cross tenants; actual FK checks
 -- and deletions run strictly per tenant under FORCE RLS.
 CREATE OR REPLACE FUNCTION app.list_gc_candidate_file_tenants(
   p_older_than timestamptz,
-  p_limit integer DEFAULT 50
+  p_limit integer DEFAULT 50,
+  p_after uuid DEFAULT NULL
 )
 RETURNS TABLE (
   tenant_id uuid
@@ -62,12 +65,13 @@ AS $$
   SELECT f.tenant_id
   FROM app.files AS f
   WHERE f.created_at < p_older_than
+    AND (p_after IS NULL OR f.tenant_id > p_after)
   GROUP BY f.tenant_id
-  ORDER BY min(f.created_at) ASC, f.tenant_id ASC
+  ORDER BY f.tenant_id ASC
   LIMIT LEAST(GREATEST(COALESCE(p_limit, 50), 1), 200);
 $$;
 
-REVOKE ALL ON FUNCTION app.list_gc_candidate_file_tenants(timestamptz, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app.list_gc_candidate_file_tenants(timestamptz, integer, uuid) FROM PUBLIC;
 
 DO $$
 DECLARE
@@ -77,7 +81,7 @@ BEGIN
   LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
       EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE app.files TO %I', v_role);
-      EXECUTE format('GRANT EXECUTE ON FUNCTION app.list_gc_candidate_file_tenants(timestamptz, integer) TO %I', v_role);
+      EXECUTE format('GRANT EXECUTE ON FUNCTION app.list_gc_candidate_file_tenants(timestamptz, integer, uuid) TO %I', v_role);
     END IF;
   END LOOP;
 END

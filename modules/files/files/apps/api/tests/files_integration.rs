@@ -11,13 +11,17 @@ use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
+use sqlx::AssertSqlSafe;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use agent_ready_app_api::connect::ConnectCode;
+use agent_ready_app_api::db;
+use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::files::{
-    run_gc_pass, FileStore, FileStoreSettings, ERROR_REASON_MISSING, ERROR_REASON_TOO_LARGE,
-    ERROR_REASON_TYPE_MISMATCH, ERROR_REASON_UNKNOWN_PURPOSE, ERROR_REASON_WRONG_TYPE,
+    require_verified_file, run_gc_pass, FileStore, FileStoreSettings, GcReport,
+    ERROR_REASON_MISSING, ERROR_REASON_TOO_LARGE, ERROR_REASON_TYPE_MISMATCH,
+    ERROR_REASON_UNKNOWN_PURPOSE, ERROR_REASON_WRONG_TYPE,
 };
 
 use common::{error_reason, TestApp, TestUser};
@@ -42,23 +46,17 @@ async fn ensure_tenant(app: &TestApp, user: &TestUser) -> Uuid {
 }
 
 async fn build_test_store(app: &TestApp) -> Option<FileStore> {
-    let bucket = std::env::var("FILES_BUCKET_NAME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())?;
-    let endpoint = std::env::var("FILES_S3_ENDPOINT")
-        .ok()
-        .filter(|s| !s.trim().is_empty())?;
-    let region = std::env::var("FILES_S3_REGION")
-        .or_else(|_| std::env::var("AWS_REGION"))
-        .unwrap_or_else(|_| "ap-northeast-1".to_string());
+    let setting = |name| env_or_dotenv_for_tests(name).filter(|raw| !raw.trim().is_empty());
     let store = FileStore::from_settings(
         app.pool.clone(),
         FileStoreSettings {
-            bucket,
-            region,
-            endpoint_url: Some(endpoint),
+            bucket: setting("FILES_BUCKET_NAME")?,
+            region: setting("FILES_S3_REGION").unwrap_or_else(|| "ap-northeast-1".to_string()),
+            endpoint_url: Some(setting("FILES_S3_ENDPOINT")?),
             public_endpoint_url: None,
             force_path_style: true,
+            credentials: setting("FILES_S3_ACCESS_KEY_ID")
+                .zip(setting("FILES_S3_SECRET_ACCESS_KEY")),
         },
     )
     .await
@@ -368,8 +366,94 @@ async fn validation_refusals_and_magic_byte_mismatch_return_machine_reasons() {
     );
 }
 
+const DAY: Duration = Duration::from_secs(86_400);
+
+/// Creates a domain table that refers to `app.files` (tenant_id, id).
+async fn create_ref_table(app: &TestApp, table: &str, on_delete: &str) {
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE TABLE app.{table} (tenant_id uuid NOT NULL, file_id uuid, \
+         FOREIGN KEY (tenant_id, file_id) REFERENCES app.files (tenant_id, id) {on_delete})"
+    )))
+    .execute(&app.admin)
+    .await
+    .unwrap();
+}
+
+/// Adds `count` verified files of the given age, without objects. With `used_by`, a row of that table
+/// refers to each of them.
+async fn add_files(
+    app: &TestApp,
+    tenant_id: Uuid,
+    count: i32,
+    age_days: i32,
+    used_by: Option<&str>,
+) -> Vec<Uuid> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        INSERT INTO app.files (tenant_id, purpose, content_type, size_bytes, sha256_base64,
+                               uploaded_by_user_id, status, created_at)
+        SELECT $1, 'avatar', 'image/png', 1, repeat('A', 43) || '=', 'gc', 'verified',
+               now() - make_interval(days => $3)
+        FROM generate_series(1, $2)
+        RETURNING id
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(count)
+    .bind(age_days)
+    .fetch_all(&app.admin)
+    .await
+    .unwrap();
+    if let Some(table) = used_by {
+        sqlx::query(AssertSqlSafe(format!(
+            "INSERT INTO app.{table} (tenant_id, file_id) SELECT $1, unnest($2::uuid[])"
+        )))
+        .bind(tenant_id)
+        .bind(&ids)
+        .execute(&app.admin)
+        .await
+        .unwrap();
+    }
+    ids
+}
+
+async fn existing_files(app: &TestApp, ids: &[Uuid]) -> Vec<Uuid> {
+    sqlx::query_scalar("SELECT id FROM app.files WHERE id = ANY($1) ORDER BY id")
+        .bind(ids)
+        .fetch_all(&app.admin)
+        .await
+        .unwrap()
+}
+
+/// Uploads a PNG as `user` and returns its file ID. It is not verified yet.
+async fn upload_png(app: &TestApp, user: &TestUser, tenant_id: Uuid) -> Uuid {
+    let (status, body) = app
+        .call(
+            "/files.v1.FileService/CreateUpload",
+            user,
+            json!({
+                "tenantId": tenant_id,
+                "purpose": "avatar",
+                "contentType": "image/png",
+                "sizeBytes": VALID_PNG.len(),
+                "sha256Base64": sha256_b64(VALID_PNG)
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "CreateUpload failed: {body}");
+    let (put_status, _) = http_request(
+        Method::PUT,
+        body["uploadUrl"].as_str().unwrap(),
+        &headers_from_response(&body),
+        VALID_PNG.to_vec(),
+    )
+    .await;
+    assert!(put_status.is_success());
+    Uuid::parse_str(body["fileId"].as_str().unwrap()).unwrap()
+}
+
 #[tokio::test]
-async fn gc_keeps_fk_referenced_files_and_deletes_unreferenced_old_files() {
+async fn gc_removes_old_unused_files_with_their_objects() {
     let app = TestApp::new().await;
     let Some(store) = build_test_store(&app).await else {
         eprintln!("skipping files_integration: FILES_S3_ENDPOINT / FILES_BUCKET_NAME not set");
@@ -377,89 +461,169 @@ async fn gc_keeps_fk_referenced_files_and_deletes_unreferenced_old_files() {
     };
     let user = TestUser::new("user-files-gc", "files-gc@example.com");
     let tenant_id = ensure_tenant(&app, &user).await;
+    create_ref_table(&app, "test_file_refs", "").await;
 
-    // Create a temporary domain table referencing app.files (tenant_id, id).
-    sqlx::query(
-        r#"
-        CREATE TABLE app.test_file_refs (
-          tenant_id uuid NOT NULL,
-          file_id uuid NOT NULL,
-          PRIMARY KEY (tenant_id, file_id),
-          FOREIGN KEY (tenant_id, file_id) REFERENCES app.files(tenant_id, id)
-        )
-        "#,
-    )
-    .execute(&app.admin)
-    .await
-    .unwrap();
-
-    let mut ids = Vec::new();
-    for _ in 0..2 {
-        let (status, body) = app
-            .call(
-                "/files.v1.FileService/CreateUpload",
-                &user,
-                json!({
-                    "tenantId": tenant_id,
-                    "purpose": "avatar",
-                    "contentType": "image/png",
-                    "sizeBytes": VALID_PNG.len(),
-                    "sha256Base64": sha256_b64(VALID_PNG)
-                }),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK);
-        let (put_status, _) = http_request(
-            Method::PUT,
-            body["uploadUrl"].as_str().unwrap(),
-            &headers_from_response(&body),
-            VALID_PNG.to_vec(),
-        )
-        .await;
-        assert!(put_status.is_success());
-        ids.push(Uuid::parse_str(body["fileId"].as_str().unwrap()).unwrap());
-    }
-
-    let kept_id = ids[0];
-    let orphan_id = ids[1];
-
-    // Reference `kept_id` via FK and backdate both rows past 24h.
+    let used = upload_png(&app, &user, tenant_id).await;
+    let unused = upload_png(&app, &user, tenant_id).await;
+    let recent = upload_png(&app, &user, tenant_id).await;
     sqlx::query("INSERT INTO app.test_file_refs (tenant_id, file_id) VALUES ($1, $2)")
         .bind(tenant_id)
-        .bind(kept_id)
+        .bind(used)
         .execute(&app.admin)
         .await
         .unwrap();
-    sqlx::query(
-        "UPDATE app.files SET created_at = now() - interval '2 days' WHERE tenant_id = $1 AND id = ANY($2)",
-    )
-    .bind(tenant_id)
-    .bind(&ids)
-    .execute(&app.admin)
-    .await
-    .unwrap();
-
-    let report = run_gc_pass(&store, Duration::from_secs(86_400), 50)
+    sqlx::query("UPDATE app.files SET created_at = now() - interval '2 days' WHERE id = ANY($1)")
+        .bind(vec![used, unused])
+        .execute(&app.admin)
         .await
         .unwrap();
-    assert_eq!(report.deleted, 1);
-    assert_eq!(report.skipped_in_use, 1);
-    assert_eq!(report.errors, 0);
 
-    let remaining: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM app.files WHERE tenant_id = $1 ORDER BY id")
-            .bind(tenant_id)
-            .fetch_all(&app.admin)
-            .await
-            .unwrap();
-    assert_eq!(remaining, vec![kept_id]);
-
-    // Orphan object is gone from S3 too.
-    let err = store
-        .verify_uploaded_file(tenant_id, orphan_id, None)
+    let verified = store
+        .verify_uploaded_file(tenant_id, unused, None)
         .await
-        .unwrap_err();
-    assert_eq!(err.code, ConnectCode::NotFound);
+        .unwrap();
+    let report = run_gc_pass(&store, DAY).await.unwrap();
+    assert_eq!(
+        report,
+        GcReport {
+            tenants_scanned: 1,
+            deleted: 1,
+            ..GcReport::default()
+        }
+    );
+
+    let mut kept = vec![used, recent];
+    kept.sort();
+    assert_eq!(existing_files(&app, &[used, unused, recent]).await, kept);
+    let (status, _) = http_request(Method::GET, &verified.download_url, &[], Vec::new()).await;
+    assert_eq!(status, http::StatusCode::NOT_FOUND, "the object is gone");
+}
+
+#[tokio::test]
+async fn gc_reaches_unused_files_behind_files_in_use_and_every_tenant() {
+    let app = TestApp::new().await;
+    let Some(store) = build_test_store(&app).await else {
+        eprintln!("skipping files_integration: FILES_S3_ENDPOINT / FILES_BUCKET_NAME not set");
+        return;
+    };
+    create_ref_table(&app, "test_file_refs", "").await;
+    // The API cannot read this table, so only the foreign key protects its files.
+    create_ref_table(&app, "test_private_refs", "").await;
+    sqlx::query("REVOKE ALL ON app.test_private_refs FROM app_user")
+        .execute(&app.admin)
+        .await
+        .unwrap();
+
+    // More tenants, and more older files in use, than one page of a pass holds.
+    let tenants: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO app.tenants (name, slug) SELECT 'GC ' || n, 'gc-' || n \
+         FROM generate_series(1, 60) AS n RETURNING id",
+    )
+    .fetch_all(&app.admin)
+    .await
+    .unwrap();
+    let mut unused = Vec::new();
+    for tenant_id in &tenants {
+        add_files(&app, *tenant_id, 1, 3, Some("test_file_refs")).await;
+        unused.extend(add_files(&app, *tenant_id, 1, 2, None).await);
+    }
+    add_files(&app, tenants[0], 101, 4, Some("test_file_refs")).await;
+    add_files(&app, tenants[0], 101, 4, Some("test_private_refs")).await;
+
+    let report = run_gc_pass(&store, DAY).await.unwrap();
+    assert_eq!(
+        report,
+        GcReport {
+            tenants_scanned: 60,
+            deleted: 60,
+            skipped_in_use: 101,
+            errors: 0
+        }
+    );
+    assert!(existing_files(&app, &unused).await.is_empty());
+}
+
+#[tokio::test]
+async fn gc_keeps_files_in_use_whatever_the_foreign_key_does_on_delete() {
+    let app = TestApp::new().await;
+    let Some(store) = build_test_store(&app).await else {
+        eprintln!("skipping files_integration: FILES_S3_ENDPOINT / FILES_BUCKET_NAME not set");
+        return;
+    };
+    let user = TestUser::new("user-files-fk", "files-fk@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+
+    for (table, on_delete) in [
+        ("test_refs_cascade", "ON DELETE CASCADE"),
+        ("test_refs_set_null", "ON DELETE SET NULL (file_id)"),
+    ] {
+        create_ref_table(&app, table, on_delete).await;
+        let used = add_files(&app, tenant_id, 1, 2, Some(table)).await;
+
+        let report = run_gc_pass(&store, DAY).await.unwrap();
+        assert_eq!((report.deleted, report.errors), (0, 0), "{on_delete}");
+        let referenced: Vec<Option<Uuid>> =
+            sqlx::query_scalar(AssertSqlSafe(format!("SELECT file_id FROM app.{table}")))
+                .fetch_all(&app.admin)
+                .await
+                .unwrap();
+        assert_eq!(referenced, vec![Some(used[0])], "{on_delete}");
+    }
+}
+
+#[tokio::test]
+async fn domain_rows_accept_only_verified_files_of_the_tenant_and_purpose() {
+    let app = TestApp::new().await;
+    let Some(store) = build_test_store(&app).await else {
+        eprintln!("skipping files_integration: FILES_S3_ENDPOINT / FILES_BUCKET_NAME not set");
+        return;
+    };
+    let alice = TestUser::new("user-files-domain-a", "files-domain-a@example.com");
+    let bob = TestUser::new("user-files-domain-b", "files-domain-b@example.com");
+    let tenant_a = ensure_tenant(&app, &alice).await;
+    let tenant_b = ensure_tenant(&app, &bob).await;
+    let file_id = upload_png(&app, &alice, tenant_a).await;
+
+    let check = async |tenant_id: Uuid, purpose: &str| {
+        let mut tx = db::begin_tenant_tx(&app.pool, tenant_id).await.unwrap();
+        require_verified_file(&mut tx, tenant_id, file_id, purpose).await
+    };
+    let err = check(tenant_a, "avatar").await.unwrap_err();
+    assert_eq!(err.code, ConnectCode::NotFound, "not verified yet");
+
+    store
+        .verify_uploaded_file(tenant_a, file_id, Some("avatar"))
+        .await
+        .unwrap();
+    assert_eq!(check(tenant_a, "avatar").await.unwrap().id, file_id);
+    for (tenant_id, purpose) in [(tenant_a, "attachment"), (tenant_b, "avatar")] {
+        let err = check(tenant_id, purpose).await.unwrap_err();
+        assert_eq!(err.code, ConnectCode::NotFound, "{tenant_id} {purpose}");
+    }
+}
+
+#[tokio::test]
+async fn a_tenant_with_files_cannot_be_deleted() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-files-tenant", "files-tenant@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let ids = add_files(&app, tenant_id, 1, 0, None).await;
+
+    let delete_tenant = async || {
+        sqlx::query("DELETE FROM app.tenants WHERE id = $1")
+            .bind(tenant_id)
+            .execute(&app.admin)
+            .await
+    };
+    assert!(delete_tenant().await.is_err(), "its objects would be lost");
+    assert_eq!(existing_files(&app, &ids).await, ids);
+
+    sqlx::query("DELETE FROM app.files WHERE tenant_id = $1")
+        .bind(tenant_id)
+        .execute(&app.admin)
+        .await
+        .unwrap();
+    assert_eq!(delete_tenant().await.unwrap().rows_affected(), 1);
 }
 
 #[tokio::test]
@@ -480,6 +644,7 @@ async fn storage_outage_maps_to_unavailable_without_leaking_endpoint() {
             endpoint_url: Some(format!("http://127.0.0.1:{dead_port}")),
             public_endpoint_url: None,
             force_path_style: true,
+            credentials: Some(("local-key".to_string(), "local-secret".to_string())),
         },
     )
     .await
@@ -497,10 +662,13 @@ async fn storage_outage_maps_to_unavailable_without_leaking_endpoint() {
         .await
         .unwrap();
 
-    let err = dead_store
-        .verify_uploaded_file(tenant_id, upload.file_id, None)
-        .await
-        .unwrap_err();
+    let (result, log) =
+        common::logged(dead_store.verify_uploaded_file(tenant_id, upload.file_id, None)).await;
+    let err = result.unwrap_err();
     assert_eq!(err.code, ConnectCode::Unavailable);
+    assert!(
+        log.contains("Connection refused"),
+        "log names no cause: {log}"
+    );
     assert!(!err.message.contains(&dead_port.to_string()));
 }
