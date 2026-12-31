@@ -170,7 +170,7 @@ export const test = base.extend<StandardTestFixtures, StandardWorkerFixtures>({
 					'sql() requires MIGRATOR_DATABASE_URL (run via bun run test:e2e:standard).'
 				);
 			}
-			// Lazy import so Light projects that prune `pg` can still load Playwright config/specs cleanly.
+			// Lazy import: only a run that uses `sql` needs `pg`.
 			const { Pool } = await import('pg');
 			const pool = new Pool({ connectionString, max: 2 });
 			try {
