@@ -176,17 +176,30 @@ struct StepResultRow {
     error_reason: Option<String>,
 }
 
+/// What a step knows about its run. A field that is added later does not change the steps of a
+/// project.
+#[derive(Debug, Clone, Copy)]
+pub struct StepContext<'a> {
+    pub tenant_id: Uuid,
+    pub request_id: &'a str,
+    pub caller_user_id: &'a str,
+    /// The stored results of the steps before this one, in order.
+    pub outputs: &'a [Value],
+}
+
 pub trait OrchestrationStep: Send + Sync {
     /// Unique within the workflow, 1 to 123 characters, and not starting with `undo:`. Results are
     /// stored under this name, so keep it stable while runs are unfinished.
     fn name(&self) -> &str;
 
     /// Changes the data of one domain through `conn`, the transaction that also stores the result.
+    ///
+    /// Take the results of earlier steps from `ctx.outputs`, not from state that the steps share: a
+    /// run that resumes after an outage skips finished steps.
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        tenant_id: Uuid,
-        caller_user_id: &'a str,
+        ctx: StepContext<'a>,
     ) -> StepFuture<'a, Result<Value, StepError>>;
 
     /// Undoes `run`, given its stored result. There is no way back from here: every error, also a
@@ -802,12 +815,18 @@ impl OrchestrationRuntime {
             for step in &steps {
                 let step_name = step.name();
                 let caller = record.caller_user_id.as_str();
+                let ctx = StepContext {
+                    tenant_id,
+                    request_id,
+                    caller_user_id: caller,
+                    outputs: &outputs,
+                };
                 match run_idempotent_step(
                     &self.pool,
                     tenant_id,
                     request_id,
                     step_name,
-                    async |conn| step.run(conn, tenant_id, caller).await,
+                    async |conn| step.run(conn, ctx).await,
                 )
                 .await
                 {

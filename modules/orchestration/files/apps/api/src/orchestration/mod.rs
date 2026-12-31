@@ -11,7 +11,7 @@ use crate::connect::ConnectError;
 
 pub use engine::{
     run_idempotent_step, DomainRejection, OrchestrationRecord, OrchestrationRuntime,
-    OrchestrationStep, OrchestrationWorkflow, StepError, StepFuture,
+    OrchestrationStep, OrchestrationWorkflow, StepContext, StepError, StepFuture,
 };
 pub use worker::{run_recovery_pass, spawn_recovery_worker};
 

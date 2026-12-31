@@ -14,8 +14,8 @@ use agent_ready_app_api::connect::{ConnectCode, ConnectError};
 use agent_ready_app_api::db;
 use agent_ready_app_api::orchestration::{
     run_idempotent_step, run_recovery_pass, DomainRejection, OrchestrationRuntime,
-    OrchestrationStep, OrchestrationWorkflow, StepError, StepFuture, ERROR_REASON_IN_PROGRESS,
-    ERROR_REASON_REQUEST_CONFLICT,
+    OrchestrationStep, OrchestrationWorkflow, StepContext, StepError, StepFuture,
+    ERROR_REASON_IN_PROGRESS, ERROR_REASON_REQUEST_CONFLICT,
 };
 
 use common::{error_reason, logged, TestApp, TestUser};
@@ -123,8 +123,7 @@ impl OrchestrationStep for TrackedStep {
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        tenant_id: Uuid,
-        _caller_user_id: &'a str,
+        ctx: StepContext<'a>,
     ) -> StepFuture<'a, Result<Value, StepError>> {
         Box::pin(async move {
             let step_started = self.tracker.step_started.lock().unwrap().clone();
@@ -173,12 +172,22 @@ impl OrchestrationStep for TrackedStep {
                 RETURNING id
                 "#,
             )
-            .bind(tenant_id)
+            .bind(ctx.tenant_id)
             .bind(&title)
             .fetch_one(conn)
             .await?;
 
-            Ok(json!({ "step": self.name, "todo_id": id }))
+            let after: Vec<&str> = ctx
+                .outputs
+                .iter()
+                .filter_map(|v| v.get("step").and_then(Value::as_str))
+                .collect();
+            Ok(json!({
+                "step": self.name,
+                "todo_id": id,
+                "request_id": ctx.request_id,
+                "after": after,
+            }))
         })
     }
 
@@ -440,17 +449,20 @@ async fn crash_after_each_step_resumes_without_rerunning_completed_steps() {
             .unwrap_err();
         assert_eq!(err.code, ConnectCode::Unavailable);
 
+        let req_id = format!("req-crash-{fail_step}");
         let done = runtime
-            .execute(
-                tenant_id,
-                &user.id,
-                &format!("req-crash-{fail_step}"),
-                TEST_OPERATION,
-                &json!({}),
-            )
+            .execute(tenant_id, &user.id, &req_id, TEST_OPERATION, &json!({}))
             .await
             .expect("retry completes orchestration");
         assert_eq!(done["steps"].as_array().unwrap().len(), 3);
+        // Each step received the stored results of every earlier step (and request_id),
+        // even for steps that this retry skipped.
+        assert_eq!(done["steps"][0]["after"], json!([]));
+        assert_eq!(done["steps"][1]["after"], json!(["step_0"]));
+        assert_eq!(done["steps"][2]["after"], json!(["step_0", "step_1"]));
+        for idx in 0..3 {
+            assert_eq!(done["steps"][idx]["request_id"], json!(req_id));
+        }
         assert_eq!(count_todos(&app, tenant_id).await, 3);
 
         // Failed step attempted twice; all other steps executed exactly once.
