@@ -22,16 +22,24 @@ export async function clearCache(): Promise<void> {
 	if (!host) {
 		return; // The API runs without the cache.
 	}
+	if (/^(true|1)$/i.test(apiSetting('CACHE_TLS') ?? '')) {
+		throw new Error(
+			'clearCache empties only the local Valkey, which has no TLS. Set CACHE_TLS=false.'
+		);
+	}
 	const port = Number(apiSetting('CACHE_PORT') || 6379);
 	await new Promise<void>((resolve, reject) => {
 		const socket = connect(port, host, () => socket.write('FLUSHALL\r\n'));
+		socket.setTimeout(5_000, () =>
+			socket.destroy(new Error('Valkey did not answer within 5 seconds'))
+		);
 		socket.once('data', (reply) => {
 			if (reply.toString().startsWith('+OK')) {
 				resolve();
 			} else {
-				reject(new Error(`Valkey did not empty the cache: ${reply}`));
+				reject(new Error(`Valkey did not empty the cache: ${reply.toString().trim()}`));
 			}
-			socket.end();
+			socket.destroy();
 		});
 		socket.once('error', reject);
 		socket.once('close', () => reject(new Error('Valkey closed the connection')));
