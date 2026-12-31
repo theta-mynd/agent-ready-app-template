@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2027-01-01
+
+Improves developer ergonomics and testability for the `orchestration` ([#489](https://github.com/theta-mynd/agent-ready-app-template/issues/489), [#490](https://github.com/theta-mynd/agent-ready-app-template/pull/490)) and `cache` ([#491](https://github.com/theta-mynd/agent-ready-app-template/issues/491), [#492](https://github.com/theta-mynd/agent-ready-app-template/pull/492)) optional modules.
+
+### Added
+
+- **`orchestration` Optional Module — Shared Domain Functions & Workflow Guide (`modules/orchestration/`, [#489](https://github.com/theta-mynd/agent-ready-app-template/issues/489), [#490](https://github.com/theta-mynd/agent-ready-app-template/pull/490)):**
+  - Implemented `From<StepError> for ConnectError` so a single domain function can be shared between a Connect RPC and an orchestration step while preserving rejection codes, messages, and reasons and logging outage causes internally.
+  - Returned `ERROR_REASON_IN_PROGRESS` (`orchestration_in_progress`) when a step or undo encounters an outage, added `to_payload` / `from_payload` payload helpers (simplifying `CreateTodoBatch` to store `Todo` directly while remaining backward-compatible with `v0.12.0` stored results), attached a `tenant_id` / `request_id` tracing span to spawned orchestration tasks, and added a **Writing a Workflow** guide section to `docs/modules/orchestration.md`.
+- **`cache` Optional Module — E2E Cache Reset Helper & Testing Guide (`modules/cache/`, [#491](https://github.com/theta-mynd/agent-ready-app-template/issues/491), [#492](https://github.com/theta-mynd/agent-ready-app-template/pull/492)):**
+  - Added self-contained `apps/web/e2e/cache.ts` (`clearCache()`) reading `CACHE_ENDPOINT` and `CACHE_PORT` from the shell or `apps/api/.env` via `node:util` `parseEnv`, failing fast on timeouts (5 s) or `CACHE_TLS=true` without modifying `apps/web/e2e/env-file.ts`, and added a **Testing with the Cache** section to `docs/modules/cache.md`.
+
 ## [0.12.0] - 2026-12-31
 
 Adds Standard organization tenants with member and invitation management ([#440](https://github.com/theta-mynd/agent-ready-app-template/issues/440)), introduces the Standard Optional Modules Architecture (`ADR-0009`, [#434](https://github.com/theta-mynd/agent-ready-app-template/issues/434)) along with four optional modules — `orchestration` ([#439](https://github.com/theta-mynd/agent-ready-app-template/issues/439)), `files` ([#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435)), `kvs` ([#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436)), and `cache` ([#438](https://github.com/theta-mynd/agent-ready-app-template/issues/438)) — records the settled Aurora DSQL re-evaluation decision ([#437](https://github.com/theta-mynd/agent-ready-app-template/issues/437), [#486](https://github.com/theta-mynd/agent-ready-app-template/pull/486)), and lands extensive Standard API, Web, and E2E developer-experience and reliability improvements ([#426](https://github.com/theta-mynd/agent-ready-app-template/issues/426)–[#433](https://github.com/theta-mynd/agent-ready-app-template/issues/433), [#444](https://github.com/theta-mynd/agent-ready-app-template/issues/444), [#459](https://github.com/theta-mynd/agent-ready-app-template/pull/459)–[#463](https://github.com/theta-mynd/agent-ready-app-template/pull/463), [#468](https://github.com/theta-mynd/agent-ready-app-template/issues/468)–[#470](https://github.com/theta-mynd/agent-ready-app-template/issues/470), [#476](https://github.com/theta-mynd/agent-ready-app-template/issues/476)–[#485](https://github.com/theta-mynd/agent-ready-app-template/pull/485)).
@@ -554,7 +566,8 @@ First public release establishing both **Light** (`<$10/month`, scale-to-zero) a
   - GitHub Actions workflows for Web App CI (check, unit tests, build, Playwright E2E, Docker), Rust API CI (fmt, clippy, RLS integration tests against PostgreSQL 18), Terraform Validate matrix, Gitleaks secret scanning, and keyless GCP deploys (`deploy-gcp.yml`, `deploy-gcp-standard.yml`).
   - Architecture diagrams (`docs/architecture/gcp/`), OKF v0.3 ADRs (`ADR-0001`, `ADR-0002`), synchronized Japanese documentation (`docs/jp/`), `.github/release.yml`, and repository release policy (`AGENTS.md §7`).
 
-[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.10.7...v0.11.0
