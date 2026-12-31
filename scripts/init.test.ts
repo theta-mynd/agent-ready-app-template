@@ -406,6 +406,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard.spec.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard-fixtures.ts'))).toBe(true);
 			expect(
 				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
 			).toBe(true);
@@ -729,6 +731,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard.spec.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard-fixtures.ts'))).toBe(false);
 			expect(
 				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
 			).toBe(false);
@@ -859,6 +863,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(true);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard.spec.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard-fixtures.ts'))).toBe(false);
 			expect(
 				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
 			).toBe(false);
@@ -1113,6 +1119,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard.spec.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard-fixtures.ts'))).toBe(true);
 			expect(
 				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
 			).toBe(true);
@@ -1274,6 +1282,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard.spec.ts'))).toBe(false);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard-fixtures.ts'))).toBe(false);
 			expect(
 				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
 			).toBe(false);
@@ -1468,6 +1478,8 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/bundle-lambda.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/migrate-local.ts'))).toBe(false);
 			expect(existsSync(join(tempRoot, 'apps/web/scripts/test-e2e-standard.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard.spec.ts'))).toBe(true);
+			expect(existsSync(join(tempRoot, 'apps/web/e2e/standard-fixtures.ts'))).toBe(true);
 			expect(
 				existsSync(join(tempRoot, 'apps/web/tests/scripts/test-e2e-standard.test.ts'))
 			).toBe(true);

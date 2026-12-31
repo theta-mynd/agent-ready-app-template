@@ -2915,6 +2915,11 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			'apps/web/tests/scripts/test-e2e-standard.test.ts',
 			'Remove Standard full-stack E2E runner unit tests'
 		);
+		addDelete('apps/web/e2e/standard.spec.ts', 'Remove Standard full-stack E2E spec');
+		addDelete(
+			'apps/web/e2e/standard-fixtures.ts',
+			'Remove Standard E2E fixtures (they need the pg package)'
+		);
 		pruneUnusedCloudCerts();
 
 		if (options.cloud === 'aws') {

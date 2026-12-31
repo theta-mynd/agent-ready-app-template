@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { envFileValue } from './e2e/env-file';
-import type { StandardTestOptions } from './e2e/standard-fixtures';
+import type { StandardTestOptions } from './e2e/fixtures';
 import {
 	E2E_BETTER_AUTH_SECRET,
 	E2E_TEST_EMAIL,

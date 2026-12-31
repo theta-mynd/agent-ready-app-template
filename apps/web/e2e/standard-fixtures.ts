@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Browser, type BrowserContext, type Page, request } from '@playwright/test';
 import type { QueryResult, QueryResultRow } from 'pg';
-import { test as base, expect } from './fixtures';
+import { test as base, expect, type StandardTestOptions } from './fixtures';
 import { LoginPage } from './pages/login-page';
 import {
 	E2E_TEST_EMAIL,
@@ -22,10 +22,6 @@ export type SqlQueryFn = <T extends QueryResultRow = Record<string, unknown>>(
 	text: string,
 	values?: readonly unknown[]
 ) => Promise<QueryResult<T>>;
-
-export interface StandardTestOptions {
-	uiLocale: string;
-}
 
 interface StandardTestFixtures extends StandardTestOptions {
 	other: Page;
