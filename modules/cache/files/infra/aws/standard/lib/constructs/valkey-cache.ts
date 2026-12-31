@@ -92,7 +92,7 @@ export class ValkeyCache extends Construct {
     });
     this.serverlessCache.addResourceDependency(userGroup);
     // Recomputable data, so never retained: a leftover cache would keep billing its fixed minimum
-    // and block the deletion of its user group and Security Group.
+    // and keep its Security Group in use, which then cannot be deleted.
     this.serverlessCache.applyRemovalPolicy(RemovalPolicy.DESTROY);
 
     this.endpointAddress = this.serverlessCache.attrEndpointAddress;
