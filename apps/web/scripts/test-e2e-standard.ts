@@ -30,7 +30,7 @@ import {
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { type AddressInfo, createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, matchesGlob, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 
@@ -72,6 +72,11 @@ Options:
                    The temporary databases are always migrated, also with --no-migrate.
                    Cannot be combined with Playwright's --shard, --reporter, --output,
                    --last-failed, or --test-list.
+  --split <glob>   With --parallel: also distributes the tests inside matching spec files
+                   (relative to e2e/, e.g. 'orders-*.spec.ts'), so one long spec file no
+                   longer sets the total time. Only for specs whose tests do not depend on
+                   each other. Repeatable; E2E_SPLIT_SPECS (comma-separated) applies when
+                   this flag is not passed.
   -h, --help       Show this help message and exit 0
 
 Any other arguments (or everything after \`--\`) are forwarded to \`playwright test\`.
@@ -106,6 +111,7 @@ export interface StandardE2eCliOptions {
 	noDb: boolean;
 	noMigrate: boolean;
 	parallel: number;
+	split: string[];
 	help: boolean;
 	playwrightArgs: string[];
 }
@@ -163,6 +169,14 @@ export function parseParallel(raw: string | undefined, source = '--parallel'): n
 	return value;
 }
 
+/** Reads comma-separated globs from `E2E_SPLIT_SPECS`. */
+function splitFromEnv(raw: string | undefined): string[] {
+	return (raw ?? '')
+		.split(',')
+		.map((glob) => glob.trim())
+		.filter(Boolean);
+}
+
 /**
  * Playwright options the parallel runner sets itself for every group. A forwarded copy would override
  * them (no blob report, one shared output directory) or select different tests than `--list` reported.
@@ -195,6 +209,7 @@ export function parseStandardE2eArgs(argv: readonly string[]): StandardE2eCliOpt
 		noDb: false,
 		noMigrate: false,
 		parallel: 1,
+		split: [],
 		help: false,
 		playwrightArgs: []
 	};
@@ -224,6 +239,13 @@ export function parseStandardE2eArgs(argv: readonly string[]): StandardE2eCliOpt
 			i += 1;
 		} else if (arg.startsWith('--parallel=')) {
 			options.parallel = parseParallel(arg.slice('--parallel='.length), '--parallel');
+		} else if (arg === '--split' || arg.startsWith('--split=')) {
+			const glob = arg === '--split' ? argv[i + 1] : arg.slice('--split='.length);
+			if (!glob || glob === '--' || glob.startsWith('-')) {
+				throw new PrerequisiteError('--split requires a glob of spec files.');
+			}
+			options.split.push(glob);
+			if (arg === '--split') i += 1;
 		} else {
 			options.playwrightArgs.push(arg);
 		}
@@ -973,7 +995,10 @@ function isValidDuration(value: unknown): value is number {
 }
 
 export interface ParallelSpecGroup {
+	/** Spec files that run completely in this group. */
 	specFiles: string[];
+	/** `--test-list` lines for individual tests from split spec files. */
+	tests: string[];
 	estimatedWeight: number;
 }
 
@@ -1090,77 +1115,124 @@ export function writeE2eTestTimes(timesPath: string, report: unknown): void {
 }
 
 /**
- * Formats spec file paths (relative to Playwright `testDir`) for `--test-list=<file>`.
+ * Formats spec file paths (relative to Playwright `testDir`) and single tests for
+ * `--test-list=<file>`.
  */
-export function formatPlaywrightTestList(specFiles: readonly string[]): string {
-	const lines = specFiles.map((file) => normalizeSpecFilePath(file)).filter(Boolean);
+export function formatPlaywrightTestList(
+	specFiles: readonly string[],
+	tests: readonly string[] = []
+): string {
+	const lines = [...specFiles.map((file) => normalizeSpecFilePath(file)).filter(Boolean), ...tests];
 	return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+}
+
+/**
+ * Returns one `--test-list` line per test in a spec file, or `undefined` when any line could
+ * select another test: Playwright splits lines at `›`, trims parts, and matches title paths by
+ * prefix.
+ */
+function formatSingleTests(keys: readonly string[]): string[] | undefined {
+	const paths = keys.map((key) => JSON.parse(key) as string[]);
+	const isExact = paths.every(([, , ...titles]) =>
+		titles.every((title) => title !== '' && title === title.trim() && !/[›\r\n]/.test(title))
+	);
+	const seen = new Set(keys);
+	const hasPrefix = paths.some((path) =>
+		path.some((_, end) => end > 2 && seen.has(JSON.stringify(path.slice(0, end))))
+	);
+	if (!isExact || hasPrefix || seen.size !== keys.length) {
+		return undefined;
+	}
+	return paths.map(([file, project, ...titles]) =>
+		[...(project ? [`[${project}]`] : []), file, ...titles].join(' › ')
+	);
 }
 
 /**
  * Distributes spec files across up to `groupCount` groups using longest-processing-time-first
  * (LPT) greedy balancing. Uses recorded durations when any test in `expectedReport` has a saved
  * time (scoring unmeasured tests as the average of known ones); otherwise balances by test count.
- * Tests that `--list` already reports as skipped weigh nothing. Spec files are never split, and
- * every returned group is non-empty.
+ * Tests that `--list` already reports as skipped weigh nothing. Spec files stay whole unless they
+ * match one of the `split` globs and have unambiguous `--test-list` lines. Every returned group
+ * is non-empty.
  */
 export function planParallelSpecGroups(options: {
 	expectedReport: unknown;
 	groupCount: number;
 	recordedTimes?: Readonly<Record<string, number>>;
+	split?: readonly string[];
 }): ParallelSpecGroup[] {
-	const { expectedReport, groupCount, recordedTimes = {} } = options;
-	const runnableByFile = new Map<string, string[]>();
+	const { expectedReport, groupCount, recordedTimes = {}, split = [] } = options;
+	const testsByFile = new Map<string, Array<{ key: string; skipped: boolean }>>();
 	forEachPlaywrightTest(expectedReport, ({ key, specFile, test }) => {
 		if (!specFile) return;
-		const keys = runnableByFile.get(specFile) ?? [];
-		if (test.expectedStatus !== 'skipped') {
-			keys.push(key);
-		}
-		runnableByFile.set(specFile, keys);
+		const tests = testsByFile.get(specFile) ?? [];
+		tests.push({ key, skipped: test.expectedStatus === 'skipped' });
+		testsByFile.set(specFile, tests);
 	});
 
-	if (runnableByFile.size === 0 || groupCount <= 0) {
+	if (testsByFile.size === 0 || groupCount <= 0) {
 		return [];
 	}
 
-	const knownTimes = [...runnableByFile.values()]
+	const knownTimes = [...testsByFile.values()]
 		.flat()
-		.map((key) => recordedTimes[key])
+		.filter((t) => !t.skipped)
+		.map((t) => recordedTimes[t.key])
 		.filter(isValidDuration);
-	// Without any recorded time every test weighs 1, which balances the groups by test count.
+	// Without any recorded time every runnable test weighs 1, balancing groups by test count.
 	const defaultWeight =
 		knownTimes.length > 0
 			? Math.max(knownTimes.reduce((sum, time) => sum + time, 0) / knownTimes.length, 1)
 			: 1;
+	const weightOf = (entry: { key: string; skipped: boolean }): number => {
+		if (entry.skipped) return 0;
+		const time = recordedTimes[entry.key];
+		return isValidDuration(time) ? time : defaultWeight;
+	};
 
-	const weightedFiles = [...runnableByFile.entries()]
-		.map(([specFile, keys]) => ({
-			specFile,
-			weight: keys.reduce((sum, key) => {
-				const time = recordedTimes[key];
-				return sum + (isValidDuration(time) ? time : defaultWeight);
-			}, 0)
-		}))
-		.sort((a, b) => b.weight - a.weight || a.specFile.localeCompare(b.specFile));
+	const units: Array<{ specFile?: string; test?: string; label: string; weight: number }> = [];
+	for (const [specFile, tests] of testsByFile) {
+		const shouldSplit = tests.length > 1 && split.some((glob) => matchesGlob(specFile, glob));
+		const lines = shouldSplit ? formatSingleTests(tests.map((t) => t.key)) : undefined;
+		if (lines) {
+			for (let i = 0; i < tests.length; i += 1) {
+				units.push({ test: lines[i], label: lines[i], weight: weightOf(tests[i]) });
+			}
+		} else {
+			units.push({
+				specFile,
+				label: specFile,
+				weight: tests.reduce((sum, t) => sum + weightOf(t), 0)
+			});
+		}
+	}
 
-	const effectiveGroups = Math.min(groupCount, weightedFiles.length);
+	units.sort((a, b) => b.weight - a.weight || a.label.localeCompare(b.label));
+
+	const effectiveGroups = Math.min(groupCount, units.length);
 	const groups: ParallelSpecGroup[] = Array.from({ length: effectiveGroups }, () => ({
 		specFiles: [],
+		tests: [],
 		estimatedWeight: 0
 	}));
 
-	for (const entry of weightedFiles) {
-		// Equal weights go to the group with fewer files, so files that weigh 0 still fill empty groups.
-		const target = groups.reduce((best, group) =>
-			group.estimatedWeight < best.estimatedWeight ||
-			(group.estimatedWeight === best.estimatedWeight &&
-				group.specFiles.length < best.specFiles.length)
+	for (const unit of units) {
+		// Equal weights go to the group with fewer items so weight-0 units still fill empty groups.
+		const target = groups.reduce((best, group) => {
+			const groupSize = group.specFiles.length + group.tests.length;
+			const bestSize = best.specFiles.length + best.tests.length;
+			return group.estimatedWeight < best.estimatedWeight ||
+				(group.estimatedWeight === best.estimatedWeight && groupSize < bestSize)
 				? group
-				: best
-		);
-		target.specFiles.push(entry.specFile);
-		target.estimatedWeight += entry.weight;
+				: best;
+		});
+		if (unit.specFile !== undefined) {
+			target.specFiles.push(unit.specFile);
+		} else if (unit.test !== undefined) {
+			target.tests.push(unit.test);
+		}
+		target.estimatedWeight += unit.weight;
 	}
 
 	return groups;
@@ -2055,20 +2127,23 @@ export async function runStandardE2e(
 		}
 
 		const recordedTimes = readE2eTestTimes(e2eTimesPath);
+		const split = options.split.length > 0 ? options.split : splitFromEnv(baseEnv.E2E_SPLIT_SPECS);
 		const plannedGroups = planParallelSpecGroups({
 			expectedReport,
 			groupCount: options.parallel,
-			recordedTimes
+			recordedTimes,
+			split
 		});
 		const effectiveParallel = plannedGroups.length;
 		if (effectiveParallel < options.parallel) {
+			const unitLabel = split.length > 0 ? 'spec file(s) / split test(s)' : 'spec file(s)';
 			console.log(
-				`[test:e2e:standard] Capping parallel groups from ${options.parallel} to ${effectiveParallel} (${expectedInventory.specFiles.size} matching spec file(s)).`
+				`[test:e2e:standard] Capping parallel groups from ${options.parallel} to ${effectiveParallel} (${expectedInventory.specFiles.size} matching ${unitLabel}).`
 			);
 		}
 		if (effectiveParallel <= 1) {
 			console.log(
-				'[test:e2e:standard] Only 1 spec file matched; running serially in a single group.'
+				'[test:e2e:standard] Only 1 spec file (or test) matched; running serially in a single group.'
 			);
 			return await runSerialExecution(apiBinPath);
 		}
@@ -2119,7 +2194,7 @@ export async function runStandardE2e(
 			const testListPath = join(testListsRoot, `group-${i}.txt`);
 			mkdirSync(outputDir, { recursive: true });
 			mkdirSync(blobDir, { recursive: true });
-			writeFileSync(testListPath, formatPlaywrightTestList(group.specFiles), 'utf8');
+			writeFileSync(testListPath, formatPlaywrightTestList(group.specFiles, group.tests), 'utf8');
 			shards.push({
 				index: i,
 				label: `group ${i}/${effectiveParallel}`,

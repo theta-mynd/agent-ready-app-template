@@ -70,6 +70,7 @@ describe('parseStandardE2eArgs', () => {
 			noDb: false,
 			noMigrate: false,
 			parallel: 1,
+			split: [],
 			help: false,
 			playwrightArgs: []
 		});
@@ -92,11 +93,20 @@ describe('parseStandardE2eArgs', () => {
 			noDb: true,
 			noMigrate: true,
 			parallel: 3,
+			split: [],
 			help: true,
 			playwrightArgs: []
 		});
 
 		expect(parseStandardE2eArgs(['--parallel=4'])).toMatchObject({ parallel: 4 });
+		expect(parseStandardE2eArgs(['--split', 'a-*.spec.ts', '--split=b.spec.ts'])).toMatchObject({
+			split: ['a-*.spec.ts', 'b.spec.ts'],
+			playwrightArgs: []
+		});
+		expect(() => parseStandardE2eArgs(['--split'])).toThrow(PrerequisiteError);
+		expect(() => parseStandardE2eArgs(['--split', '--no-build'])).toThrow(PrerequisiteError);
+		expect(() => parseStandardE2eArgs(['--split', '--'])).toThrow(PrerequisiteError);
+		expect(() => parseStandardE2eArgs(['--split='])).toThrow(PrerequisiteError);
 		expect(parseStandardE2eArgs(['--help'])).toMatchObject({ help: true });
 	});
 
@@ -141,6 +151,7 @@ describe('parseStandardE2eArgs', () => {
 			noDb: false,
 			noMigrate: false,
 			parallel: 1,
+			split: [],
 			help: false,
 			playwrightArgs: ['e2e/standard.spec.ts', '--grep', 'RLS']
 		});
@@ -153,6 +164,7 @@ describe('parseStandardE2eArgs', () => {
 			noDb: false,
 			noMigrate: false,
 			parallel: 1,
+			split: [],
 			help: false,
 			playwrightArgs: ['e2e/standard.spec.ts', '--help', '--no-db']
 		});
@@ -1216,11 +1228,127 @@ describe('time-balanced parallel grouping', () => {
 		expect(capped.every((g) => g.specFiles.length === 1)).toBe(true);
 	});
 
+	it('distributes the tests inside a spec file only when it matches a split glob', () => {
+		const report = makeReport([
+			{
+				file: 'orders-1.spec.ts',
+				specs: [{ title: 'a' }, { title: 'b' }, { title: 'c' }, { title: 'd' }]
+			},
+			{ file: 'flow.spec.ts', specs: [{ title: 'step 1' }, { title: 'step 2' }] }
+		]);
+		const recordedTimes = Object.fromEntries(
+			[
+				['orders-1.spec.ts', 'a', 40],
+				['orders-1.spec.ts', 'b', 30],
+				['orders-1.spec.ts', 'c', 20],
+				['orders-1.spec.ts', 'd', 10],
+				['flow.spec.ts', 'step 1', 5],
+				['flow.spec.ts', 'step 2', 5]
+			].map(([file, title, ms]) => [JSON.stringify([file, 'chromium', title]), ms as number])
+		);
+		const plan = (split?: string[]) =>
+			planParallelSpecGroups({ expectedReport: report, groupCount: 3, recordedTimes, split });
+
+		expect(plan().map((g) => [g.specFiles, g.tests])).toEqual([
+			[['orders-1.spec.ts'], []],
+			[['flow.spec.ts'], []]
+		]);
+
+		const groups = plan(['orders-*.spec.ts']);
+		expect(groups.map((g) => g.estimatedWeight)).toEqual([40, 40, 30]);
+		expect(groups.flatMap((g) => g.specFiles)).toEqual(['flow.spec.ts']);
+		expect(groups.flatMap((g) => g.tests).sort()).toEqual(
+			['a', 'b', 'c', 'd'].map((title) => `[chromium] › orders-1.spec.ts › ${title}`)
+		);
+	});
+
+	it('keeps a split spec file whole when a test-list line could select another test', () => {
+		for (const titles of [
+			['a › b', 'c'],
+			[' a', 'c'],
+			['a ', 'c'],
+			['a\nb', 'c'],
+			['', 'c'],
+			['same', 'same']
+		]) {
+			const groups = planParallelSpecGroups({
+				expectedReport: makeReport([
+					{ file: 'orders-1.spec.ts', specs: titles.map((title) => ({ title })) }
+				]),
+				groupCount: 2,
+				split: ['orders-*.spec.ts']
+			});
+			expect(groups.map((g) => [g.specFiles, g.tests])).toEqual([[['orders-1.spec.ts'], []]]);
+		}
+
+		// Title-path prefix collision: ["orders-1.spec.ts", "chromium", "group"] vs [..., "group", "sub"].
+		const prefixReport = {
+			suites: [
+				{
+					file: 'orders-1.spec.ts',
+					title: 'orders-1.spec.ts',
+					specs: [
+						{
+							title: 'group',
+							file: 'orders-1.spec.ts',
+							tests: [{ projectName: 'chromium', expectedStatus: 'expected', results: [] }]
+						}
+					],
+					suites: [
+						{
+							title: 'group',
+							file: 'orders-1.spec.ts',
+							specs: [
+								{
+									title: 'sub',
+									file: 'orders-1.spec.ts',
+									tests: [{ projectName: 'chromium', expectedStatus: 'expected', results: [] }]
+								}
+							]
+						}
+					]
+				}
+			]
+		};
+		const groups = planParallelSpecGroups({
+			expectedReport: prefixReport,
+			groupCount: 2,
+			split: ['orders-*.spec.ts']
+		});
+		expect(groups.map((g) => [g.specFiles, g.tests])).toEqual([[['orders-1.spec.ts'], []]]);
+	});
+
+	it('keeps skipped tests in a split spec file with weight 0 so none are dropped', () => {
+		const report = makeReport([
+			{
+				file: 'orders-1.spec.ts',
+				specs: [
+					{ title: 'live-1' },
+					{ title: 'live-2' },
+					{ title: 'skip-me', expectedStatus: 'skipped' }
+				]
+			}
+		]);
+		const groups = planParallelSpecGroups({
+			expectedReport: report,
+			groupCount: 2,
+			split: ['orders-*.spec.ts']
+		});
+		expect(groups.flatMap((g) => g.tests).sort()).toEqual([
+			'[chromium] › orders-1.spec.ts › live-1',
+			'[chromium] › orders-1.spec.ts › live-2',
+			'[chromium] › orders-1.spec.ts › skip-me'
+		]);
+	});
+
 	it('formats Playwright --test-list files relative to testDir with forward slashes', () => {
 		expect(formatPlaywrightTestList(['smoke.spec.ts', 'nested\\a.spec.ts'])).toBe(
 			'smoke.spec.ts\nnested/a.spec.ts\n'
 		);
 		expect(formatPlaywrightTestList([])).toBe('');
+		expect(formatPlaywrightTestList(['a.spec.ts'], ['[chromium] › b.spec.ts › t'])).toBe(
+			'a.spec.ts\n[chromium] › b.spec.ts › t\n'
+		);
 	});
 });
 
