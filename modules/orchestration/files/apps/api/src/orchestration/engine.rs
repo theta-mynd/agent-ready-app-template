@@ -176,17 +176,32 @@ struct StepResultRow {
     error_reason: Option<String>,
 }
 
+/// Context passed to [`OrchestrationStep::run`].
+///
+/// `outputs` holds the stored results of every earlier step in order. Take values from here
+/// instead of sharing in-memory state across steps: a resumed run skips completed steps.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct StepContext<'a> {
+    pub tenant_id: Uuid,
+    pub request_id: &'a str,
+    pub caller_user_id: &'a str,
+    pub outputs: &'a [Value],
+}
+
 pub trait OrchestrationStep: Send + Sync {
     /// Unique within the workflow, 1 to 123 characters, and not starting with `undo:`. Results are
     /// stored under this name, so keep it stable while runs are unfinished.
     fn name(&self) -> &str;
 
     /// Changes the data of one domain through `conn`, the transaction that also stores the result.
+    ///
+    /// Use `ctx.outputs` to read the stored results of earlier steps in order rather than sharing
+    /// in-memory state: a run that resumes after an outage skips finished steps.
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        tenant_id: Uuid,
-        caller_user_id: &'a str,
+        ctx: StepContext<'a>,
     ) -> StepFuture<'a, Result<Value, StepError>>;
 
     /// Undoes `run`, given its stored result. There is no way back from here: every error, also a
@@ -802,12 +817,18 @@ impl OrchestrationRuntime {
             for step in &steps {
                 let step_name = step.name();
                 let caller = record.caller_user_id.as_str();
+                let ctx = StepContext {
+                    tenant_id,
+                    request_id,
+                    caller_user_id: caller,
+                    outputs: &outputs,
+                };
                 match run_idempotent_step(
                     &self.pool,
                     tenant_id,
                     request_id,
                     step_name,
-                    async |conn| step.run(conn, tenant_id, caller).await,
+                    async |conn| step.run(conn, ctx).await,
                 )
                 .await
                 {

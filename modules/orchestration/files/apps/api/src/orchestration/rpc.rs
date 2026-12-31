@@ -19,8 +19,8 @@ use crate::proto::todo::v1::Todo;
 use crate::AppState;
 
 use super::{
-    validate_request_id, OrchestrationRecord, OrchestrationStep, OrchestrationWorkflow, StepError,
-    StepFuture,
+    validate_request_id, OrchestrationRecord, OrchestrationStep, OrchestrationWorkflow,
+    StepContext, StepError, StepFuture,
 };
 
 pub const CREATE_TODO_BATCH_OPERATION: &str = "todo.v1.create_batch";
@@ -50,8 +50,7 @@ impl OrchestrationStep for CreateTodoStep {
     fn run<'a>(
         &'a self,
         conn: &'a mut PgConnection,
-        tenant_id: Uuid,
-        caller_user_id: &'a str,
+        ctx: StepContext<'a>,
     ) -> StepFuture<'a, Result<Value, StepError>> {
         Box::pin(async move {
             let title = db::validate_todo_title(&self.title)?;
@@ -63,8 +62,8 @@ impl OrchestrationStep for CreateTodoStep {
                 RETURNING id, tenant_id, created_by_user_id, title, completed, created_at, updated_at
                 "#,
             )
-            .bind(tenant_id)
-            .bind(caller_user_id)
+            .bind(ctx.tenant_id)
+            .bind(ctx.caller_user_id)
             .bind(&title)
             .fetch_one(conn)
             .await?;
