@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS app.files (
   content_type text NOT NULL CHECK (char_length(btrim(content_type)) BETWEEN 1 AND 128),
   size_bytes bigint NOT NULL CHECK (size_bytes > 0),
   sha256_base64 text NOT NULL CHECK (char_length(sha256_base64) = 44),
+  original_filename text CHECK (original_filename IS NULL OR char_length(btrim(original_filename)) BETWEEN 1 AND 255),
   uploaded_by_user_id text NOT NULL,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified')),
   created_at timestamptz NOT NULL DEFAULT now(),

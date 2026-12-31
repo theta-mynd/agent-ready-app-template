@@ -25,6 +25,7 @@ export interface FileMetadataSummary {
 	contentType: string;
 	sizeBytes: number;
 	status: FileStatusName;
+	originalFilename: string;
 	createdAt: string;
 	verifiedAt: string;
 }
@@ -53,6 +54,7 @@ function mapFile(file: ProtoFileMetadata): FileMetadataSummary {
 		contentType: file.contentType,
 		sizeBytes: Number(file.sizeBytes),
 		status: formatStatus(file.status),
+		originalFilename: file.originalFilename,
 		createdAt: formatTimestamp(file.createdAt),
 		verifiedAt: formatTimestamp(file.verifiedAt)
 	};
@@ -95,7 +97,13 @@ export function fileRefusalMessage(err: unknown): string | undefined {
 
 export async function createApiFileUpload(
 	{ files, tenantId }: FilesApi,
-	input: { purpose: string; contentType: string; sizeBytes: number; sha256Base64: string }
+	input: {
+		purpose: string;
+		contentType: string;
+		sizeBytes: number;
+		sha256Base64: string;
+		originalFilename?: string;
+	}
 ): Promise<{
 	fileId: string;
 	uploadUrl: string;
@@ -108,7 +116,8 @@ export async function createApiFileUpload(
 			purpose: input.purpose,
 			contentType: input.contentType,
 			sizeBytes: BigInt(input.sizeBytes),
-			sha256Base64: input.sha256Base64
+			sha256Base64: input.sha256Base64,
+			originalFilename: input.originalFilename ?? ''
 		})
 	);
 	return {
@@ -137,9 +146,17 @@ export async function verifyApiFileUpload(
 
 export async function getApiFileUrl(
 	{ files, tenantId }: FilesApi,
-	fileId: string
+	fileId: string,
+	options?: { download?: boolean; filename?: string }
 ): Promise<{ file: FileMetadataSummary; downloadUrl: string; expiresAt: string }> {
-	const response = await runCall(() => files.getFileUrl({ tenantId, fileId }));
+	const response = await runCall(() =>
+		files.getFileUrl({
+			tenantId,
+			fileId,
+			download: options?.download ?? false,
+			filename: options?.filename ?? ''
+		})
+	);
 	if (!response.file) {
 		throw new ApiUnavailableError('API did not return file metadata.');
 	}

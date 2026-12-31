@@ -21,6 +21,7 @@ message FileMetadata {
   FileStatus status = 6;
   google.protobuf.Timestamp created_at = 7;
   google.protobuf.Timestamp verified_at = 8;
+  string original_filename = 9;
 }
 
 // HTTP header required when sending a direct presigned PUT to S3.
@@ -36,6 +37,7 @@ message CreateUploadRequest {
   string content_type = 3;
   int64 size_bytes = 4;
   string sha256_base64 = 5;
+  string original_filename = 6;
 }
 
 // Response containing the presigned PUT URL and exact headers to send.
@@ -65,6 +67,10 @@ message VerifyUploadResponse {
 message GetFileUrlRequest {
   string tenant_id = 1;
   string file_id = 2;
+  // When true (or when filename is non-empty), signs Content-Disposition: attachment.
+  bool download = 3;
+  // Optional filename override for Content-Disposition: attachment.
+  string filename = 4;
 }
 
 // Response containing a short-lived presigned GET URL.

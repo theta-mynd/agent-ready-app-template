@@ -40,6 +40,7 @@ fn record_to_proto(record: FileRecord) -> FileMetadata {
         status: status_to_proto(&record.status) as i32,
         created_at: Some(datetime_to_proto_timestamp(record.created_at)),
         verified_at: record.verified_at.map(datetime_to_proto_timestamp),
+        original_filename: record.original_filename.unwrap_or_default(),
     }
 }
 
@@ -69,6 +70,11 @@ pub async fn create_upload(
             content_type: req.content_type,
             size_bytes: req.size_bytes,
             sha256_base64: req.sha256_base64,
+            original_filename: if req.original_filename.trim().is_empty() {
+                None
+            } else {
+                Some(req.original_filename)
+            },
         })
         .await?;
 
@@ -140,7 +146,18 @@ pub async fn get_file_url(
     )
     .await?;
 
-    let verified = store.presign_download(tenant.id, file_id).await?;
+    let verified = if req.download || !req.filename.trim().is_empty() {
+        let filename_override = if req.filename.trim().is_empty() {
+            None
+        } else {
+            Some(req.filename.as_str())
+        };
+        store
+            .presign_attachment_download(tenant.id, file_id, filename_override)
+            .await?
+    } else {
+        store.presign_download(tenant.id, file_id).await?
+    };
     codec.encode_response(&GetFileUrlResponse {
         file: Some(record_to_proto(verified.record)),
         download_url: verified.download_url,

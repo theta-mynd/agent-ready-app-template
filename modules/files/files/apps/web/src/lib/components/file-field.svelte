@@ -31,6 +31,7 @@ interface Props {
 		contentType: string;
 		sizeBytes: number;
 		sha256Base64: string;
+		originalFilename?: string;
 	}) => Promise<UploadLink>;
 	/** The same rule as for `requestUpload` applies to its errors. */
 	verifyUpload: (fileId: string, expectedPurpose: string) => Promise<{ downloadUrl: string }>;
@@ -110,7 +111,8 @@ async function handleChange(event: Event & { currentTarget: HTMLInputElement }) 
 			purpose,
 			contentType: file.type || 'application/octet-stream',
 			sizeBytes: file.size,
-			sha256Base64
+			sha256Base64,
+			originalFilename: file.name
 		});
 		await uploadFileDirect(link.uploadUrl, link.requiredHeaders, file, signal);
 		const { downloadUrl } = await verifyUpload(link.fileId, purpose);
