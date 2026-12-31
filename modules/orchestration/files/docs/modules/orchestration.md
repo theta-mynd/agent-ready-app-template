@@ -207,6 +207,7 @@ runtime.register_workflow(Arc::new(crate::service::order_flow::PlaceOrder));
 Keep in mind:
 
 - `build_steps` runs before a request is stored and again on every retry. Check the request there, and give the same steps for the same request.
+- A retry must send the same request. The example stores the whole message, so a retry that leaves out the `tenant_id` of the first request, or adds one, gets `request_conflict`, even for the same tenant. If your callers can differ in such a field, store only the fields of the domain, as `CreateTodoBatch` does.
 - A shared domain function does not check the role of the caller. If the RPC of a domain requires one (`tenant.role`), the RPC of the workflow must require it, too, before it calls `execute`. Otherwise the workflow is a way around the check.
 - Read the results of earlier steps from `ctx.outputs` instead of sharing in-memory state between steps: a resumed run skips completed steps, so shared state would be empty. A step that has nothing to do for a request can return `null`, and its `undo` should check for it.
 - A step knows the ID of the caller (`ctx.caller_user_id`), but not the name or email of the token. Read them from `app.tenant_memberships`.

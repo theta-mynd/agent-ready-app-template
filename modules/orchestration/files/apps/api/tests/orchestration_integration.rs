@@ -13,7 +13,7 @@ use uuid::Uuid;
 use agent_ready_app_api::connect::{ConnectCode, ConnectError};
 use agent_ready_app_api::db;
 use agent_ready_app_api::orchestration::{
-    run_idempotent_step, run_recovery_pass, DomainRejection, OrchestrationRuntime,
+    from_payload, run_idempotent_step, run_recovery_pass, DomainRejection, OrchestrationRuntime,
     OrchestrationStep, OrchestrationWorkflow, StepContext, StepError, StepFuture,
     ERROR_REASON_IN_PROGRESS, ERROR_REASON_REQUEST_CONFLICT,
 };
@@ -668,6 +668,48 @@ async fn failure_text_is_logged_and_not_returned_to_the_caller() {
     assert!(log.contains("req-log"), "{log}");
 }
 
+/// Has no steps, and its response cannot be built.
+struct UnreadableWorkflow;
+
+impl OrchestrationWorkflow for UnreadableWorkflow {
+    fn operation(&self) -> &str {
+        "test.v1.unreadable"
+    }
+
+    fn build_steps(
+        &self,
+        _caller_user_id: &str,
+        _request_payload: &Value,
+    ) -> Result<Vec<Box<dyn OrchestrationStep>>, ConnectError> {
+        Ok(Vec::new())
+    }
+
+    fn build_response(&self, _step_outputs: &[Value]) -> Result<Value, ConnectError> {
+        Ok(from_payload(&json!(1)).map(Value::String)?)
+    }
+}
+
+#[tokio::test]
+async fn failure_outside_a_step_is_logged_with_its_run() {
+    let app = TestApp::new().await;
+    let user = TestUser::new("user-orch-span", "span@example.com");
+    let tenant_id = ensure_tenant(&app, &user).await;
+    let mut runtime = OrchestrationRuntime::new(app.pool.clone(), Duration::from_secs(7));
+    runtime.register_workflow(Arc::new(UnreadableWorkflow));
+    let runtime = Arc::new(runtime);
+
+    let operation = UnreadableWorkflow.operation();
+    let (result, log) =
+        logged(runtime.execute(tenant_id, &user.id, "req-span", operation, &json!({}))).await;
+    result.unwrap_err();
+    let line = log
+        .lines()
+        .find(|line| line.contains("read an orchestration payload"))
+        .unwrap_or_else(|| panic!("no cause in {log}"));
+    assert!(line.contains("req-span"), "{line}");
+    assert!(line.contains(&tenant_id.to_string()), "{line}");
+}
+
 #[tokio::test]
 async fn database_outage_returns_unavailable_within_the_caller_timeout() {
     let app = TestApp::new().await;
@@ -687,6 +729,8 @@ async fn database_outage_returns_unavailable_within_the_caller_timeout() {
         .unwrap_err();
     assert_eq!(err.code, ConnectCode::Unavailable);
     assert!(started.elapsed() < Duration::from_secs(5));
+    // Nothing was stored, so the caller must not hear that the run goes on.
+    assert_eq!(error_reason(&json!({ "details": err.details })), None);
     drop(held);
 
     app.pool.close().await;
@@ -695,6 +739,7 @@ async fn database_outage_returns_unavailable_within_the_caller_timeout() {
         .await
         .unwrap_err();
     assert_eq!(err.code, ConnectCode::Unavailable);
+    assert_eq!(error_reason(&json!({ "details": err.details })), None);
 }
 
 #[tokio::test]

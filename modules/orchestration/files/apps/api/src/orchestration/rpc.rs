@@ -210,3 +210,36 @@ pub async fn create_todo_batch(
         ..from_payload(&result)?
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn results_stored_by_v0_12_0_are_still_read() {
+        let stored = json!({
+            "id": "11111111-1111-4111-8111-111111111111",
+            "tenant_id": "22222222-2222-4222-8222-222222222222",
+            "created_by_user_id": "alice",
+            "title": "Buy milk",
+            "completed": false,
+            "created_at": "2026-12-31T01:02:03.123456+00:00",
+            "updated_at": "2026-12-31T01:02:04+00:00",
+        });
+        let time = |seconds, nanos| Some(pbjson_types::Timestamp { seconds, nanos });
+        let todo = Todo {
+            id: "11111111-1111-4111-8111-111111111111".to_string(),
+            tenant_id: "22222222-2222-4222-8222-222222222222".to_string(),
+            created_by_user_id: "alice".to_string(),
+            title: "Buy milk".to_string(),
+            completed: false,
+            created_at: time(1_798_678_923, 123_456_000),
+            updated_at: time(1_798_678_924, 0),
+        };
+        assert_eq!(from_payload::<Todo>(&stored).unwrap(), todo);
+
+        let response: CreateTodoBatchResponse =
+            from_payload(&json!({ "todos": [stored] })).unwrap();
+        assert_eq!(response.todos, [todo]);
+    }
+}

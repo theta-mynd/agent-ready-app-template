@@ -14,6 +14,7 @@ use sqlx::{PgConnection, PgPool};
 use std::future::Future;
 use tokio::sync::watch;
 use tokio::time::Instant;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::connect::{ConnectCode, ConnectError, ERROR_REASON_TYPE};
@@ -557,14 +558,17 @@ impl OrchestrationRuntime {
 
         let runtime = Arc::clone(self);
         let in_flight = Arc::clone(&self.in_flight);
-        tokio::spawn(async move {
+        // A spawned task does not inherit the span of the request, and recovery has none.
+        let span = tracing::error_span!("orchestration", %tenant_id, request_id);
+        let run = async move {
             let _guard = InFlightGuard {
                 map: in_flight,
                 key,
             };
             let result = runtime.drive_orchestration(tenant_id, &request_id).await;
             let _ = tx.send(Some(result));
-        });
+        };
+        tokio::spawn(run.instrument(span));
         rx
     }
 
