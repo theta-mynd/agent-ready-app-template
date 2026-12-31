@@ -1092,10 +1092,10 @@ describe('real modules/ catalog end-to-end installation', () => {
 		}
 	});
 
-	it('installs orchestration, files, and kvs together on AWS Standard (both orders) without duplicate Cargo keys', () => {
+	it('installs orchestration, files, kvs, and cache together on AWS Standard (both orders) without duplicate Cargo keys', () => {
 		for (const order of [
-			['orchestration', 'files', 'kvs'],
-			['kvs', 'files']
+			['orchestration', 'files', 'kvs', 'cache'],
+			['cache', 'kvs', 'files']
 		]) {
 			const combinedRoot = copyTemplateRepo();
 			try {
@@ -1120,6 +1120,8 @@ describe('real modules/ catalog end-to-end installation', () => {
 				expect(cargo.match(/^aws-smithy-types\s*=/gm)?.length).toBe(1);
 				expect(cargo).toContain('aws-sdk-s3');
 				expect(cargo).toContain('aws-sdk-dynamodb');
+				expect(cargo).toContain('redis =');
+				expect(cargo).toContain('aws-sigv4 =');
 				const networkStack = readFileSync(
 					join(combinedRoot, 'infra/lib/network-stack.ts'),
 					'utf8'
@@ -1131,6 +1133,7 @@ describe('real modules/ catalog end-to-end installation', () => {
 				);
 				expect(serviceStack).toContain('FilesBucket');
 				expect(serviceStack).toContain('KvsTable');
+				expect(serviceStack).toContain('ValkeyCache');
 			} finally {
 				rmSync(combinedRoot, { recursive: true, force: true });
 			}

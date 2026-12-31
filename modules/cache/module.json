@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "id": "cache",
+  "title": "Shared Cache in ElastiCache Serverless for Valkey",
+  "description": "Tenant-scoped Valkey 9 cluster-mode cache with marker-based stale-write protection (SET ... IFEQ), graceful fallback on outages, IAM SigV4 authentication, local valkey/valkey:9-alpine cluster, and AWS CDK. Fixed minimum cost ~$7/mo in Tokyo; add only after measuring PostgreSQL.",
+  "supportedVariants": ["standard"],
+  "supportedClouds": ["aws"],
+  "requires": [],
+  "monthlyCost": "~$7/month fixed min (100 MB floor in Tokyo) + ECPU usage",
+  "docsPath": "docs/modules/cache.md",
+  "files": [
+    {
+      "source": "apps/api/src/cache/mod.rs",
+      "target": "apps/api/src/cache/mod.rs"
+    },
+    {
+      "source": "apps/api/src/cache/auth.rs",
+      "target": "apps/api/src/cache/auth.rs"
+    },
+    {
+      "source": "apps/api/src/cache/store.rs",
+      "target": "apps/api/src/cache/store.rs"
+    },
+    {
+      "source": "apps/api/tests/cache_integration.rs",
+      "target": "apps/api/tests/cache_integration.rs"
+    },
+    {
+      "source": "infra/aws/standard/lib/constructs/valkey-cache.ts",
+      "target": "infra/aws/standard/lib/constructs/valkey-cache.ts"
+    },
+    {
+      "source": "infra/aws/standard/test/cache.test.ts",
+      "target": "infra/aws/standard/test/cache.test.ts"
+    },
+    {
+      "source": "docs/modules/cache.md",
+      "target": "docs/modules/cache.md"
+    }
+  ],
+  "patches": [
+    {
+      "kind": "anchor",
+      "target": "apps/api/Cargo.toml",
+      "anchor": "arat:module:api-dependencies",
+      "dedupeTomlKeys": true,
+      "content": "aws-config = { version = \"1\", default-features = false, features = [\"behavior-version-latest\", \"rt-tokio\"] }\naws-credential-types = \"1\"\naws-sigv4 = { version = \"1\", default-features = false, features = [\"sign-http\", \"http1\"] }\naws-smithy-http-client = { version = \"1\", default-features = false, features = [\"rustls-ring\", \"rt-tokio\"] }\naws-smithy-runtime-api = { version = \"1\", features = [\"client\"] }\naws-smithy-types = \"1\"\nfutures-util = \"0.3\"\nhttp = \"1\"\nredis = { version = \"1\", default-features = false, features = [\"cluster-async\", \"tokio-rustls-comp\", \"tls-rustls-webpki-roots\", \"token-based-authentication\"] }\nrustls = { version = \"0.23\", default-features = false, features = [\"ring\", \"std\", \"tls12\"] }"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-mods",
+      "content": "pub mod cache;"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-state-fields",
+      "content": "pub cache: Arc<cache::CacheStore>,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-fields",
+      "content": "pub cache_endpoint: Option<String>,\npub cache_port: u16,\npub cache_tls: bool,\npub cache_cluster_name: Option<String>,\npub cache_iam_user: Option<String>,\npub cache_aws_region: String,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-parse",
+      "content": "let cache_endpoint = lookup(\"CACHE_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet cache_port = match lookup(\"CACHE_PORT\") {\n    Some(raw) if !raw.trim().is_empty() => {\n        let parsed = raw\n            .trim()\n            .parse::<u16>()\n            .map_err(|err| ConfigError::Invalid {\n                name: \"CACHE_PORT\",\n                reason: err.to_string(),\n            })?;\n        if parsed == 0 {\n            return Err(ConfigError::Invalid {\n                name: \"CACHE_PORT\",\n                reason: \"must be between 1 and 65535\".to_string(),\n            });\n        }\n        parsed\n    }\n    _ => 6379,\n};\nlet cache_tls = match lookup(\"CACHE_TLS\") {\n    Some(raw) if !raw.trim().is_empty() => match raw.trim().to_ascii_lowercase().as_str() {\n        \"true\" | \"1\" => true,\n        \"false\" | \"0\" => false,\n        _ => {\n            return Err(ConfigError::Invalid {\n                name: \"CACHE_TLS\",\n                reason: format!(\"expected true, false, 1, or 0, got '{}'\", raw.trim()),\n            });\n        }\n    },\n    _ => false,\n};\nlet cache_cluster_name = lookup(\"CACHE_CLUSTER_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet cache_iam_user = lookup(\"CACHE_IAM_USER\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty());\nlet cache_aws_region = lookup(\"CACHE_AWS_REGION\")\n    .or_else(|| lookup(\"AWS_REGION\"))\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n    .unwrap_or_else(|| \"ap-northeast-1\".to_string());\nif cache_cluster_name.is_some() != cache_iam_user.is_some() {\n    return Err(ConfigError::Invalid {\n        name: \"CACHE_CLUSTER_NAME\",\n        reason: \"set it together with CACHE_IAM_USER, or set neither\".to_string(),\n    });\n}\nif cache_cluster_name.is_some() && !cache_tls {\n    return Err(ConfigError::Invalid {\n        name: \"CACHE_TLS\",\n        reason: \"must be true when ElastiCache IAM authentication is enabled\".to_string(),\n    });\n}"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/config.rs",
+      "anchor": "arat:module:api-config-init",
+      "content": "cache_endpoint,\ncache_port,\ncache_tls,\ncache_cluster_name,\ncache_iam_user,\ncache_aws_region,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-server-setup",
+      "content": "let cache = match config.cache_endpoint.as_deref() {\n    Some(endpoint) => {\n        use agent_ready_app_api::cache::{CacheIamAuth, CacheSettings, CacheStore};\n        let iam_auth = config\n            .cache_cluster_name\n            .clone()\n            .zip(config.cache_iam_user.clone())\n            .map(|(cluster_name, user_id)| CacheIamAuth {\n                cluster_name,\n                user_id,\n                region: config.cache_aws_region.clone(),\n            });\n        let settings =\n            CacheSettings::new(endpoint, config.cache_port, config.cache_tls, iam_auth);\n        let store = CacheStore::from_settings(settings).await?;\n        Arc::new(store)\n    }\n    None => Arc::new(agent_ready_app_api::cache::CacheStore::disabled()),\n};"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/main.rs",
+      "anchor": "arat:module:api-state-init",
+      "content": "cache,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/tests/common/mod.rs",
+      "anchor": "arat:module:api-test-setup",
+      "content": "let cache = match env_or_dotenv_for_tests(\"CACHE_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n{\n    Some(endpoint) => {\n        use agent_ready_app_api::cache::{CacheIamAuth, CacheSettings, CacheStore};\n        let setting = |name| {\n            env_or_dotenv_for_tests(name)\n                .map(|raw| raw.trim().to_string())\n                .filter(|raw| !raw.is_empty())\n        };\n        let port = setting(\"CACHE_PORT\")\n            .map(|raw| raw.parse::<u16>().expect(\"valid CACHE_PORT\"))\n            .unwrap_or(6379);\n        let tls = setting(\"CACHE_TLS\")\n            .map(|raw| matches!(raw.to_ascii_lowercase().as_str(), \"true\" | \"1\"))\n            .unwrap_or(false);\n        let region =\n            setting(\"CACHE_AWS_REGION\").unwrap_or_else(|| \"ap-northeast-1\".to_string());\n        let iam_auth = setting(\"CACHE_CLUSTER_NAME\")\n            .zip(setting(\"CACHE_IAM_USER\"))\n            .map(|(cluster_name, user_id)| CacheIamAuth {\n                cluster_name,\n                user_id,\n                region,\n            });\n        let settings = CacheSettings::new(endpoint, port, tls, iam_auth);\n        let store = CacheStore::from_settings(settings)\n            .await\n            .expect(\"initialize test CacheStore\");\n        Arc::new(store)\n    }\n    None => Arc::new(agent_ready_app_api::cache::CacheStore::disabled()),\n};"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/tests/common/mod.rs",
+      "anchor": "arat:module:api-test-state-init",
+      "content": "cache,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/.env.example",
+      "anchor": "arat:module:api-env",
+      "content": "# Local Valkey 9 cluster of the `cache` module (`valkey/valkey:9-alpine` in root `compose.yaml`).\n# Override VALKEY_PORT in the shell or root `.env` when running parallel worktrees.\nCACHE_ENDPOINT=127.0.0.1\nCACHE_PORT=6379\nCACHE_TLS=false\n# Set CACHE_TLS=true, CACHE_CLUSTER_NAME, CACHE_IAM_USER, and CACHE_AWS_REGION on AWS (ECS task role signs IAM tokens)."
+    },
+    {
+      "kind": "anchor",
+      "target": "compose.yaml",
+      "anchor": "arat:module:compose-wslc",
+      "content": "#   Optional `cache` module (Valkey 9, single-node cluster mode):\n#     wslc run -d --rm --name valkey -p 127.0.0.1:6379:6379 valkey/valkey:9-alpine \\\n#       valkey-server --port 6379 --cluster-enabled yes --cluster-config-file /tmp/nodes.conf \\\n#       --cluster-node-timeout 5000 --cluster-announce-ip 127.0.0.1 \\\n#       --cluster-announce-port 6379 --appendonly no --save \"\"\n#     wslc exec valkey valkey-cli cluster addslotsrange 0 16383"
+    },
+    {
+      "kind": "anchor",
+      "target": "compose.yaml",
+      "anchor": "arat:module:compose-services",
+      "content": "valkey:\n  image: valkey/valkey:9-alpine\n  environment:\n    VALKEY_ANNOUNCE_PORT: \"${VALKEY_PORT:-6379}\"\n  command:\n    - sh\n    - -ec\n    - |\n      valkey-server --port 6379 --cluster-enabled yes --cluster-config-file /tmp/nodes.conf --cluster-node-timeout 5000 --cluster-announce-ip 127.0.0.1 --cluster-announce-port \"$$VALKEY_ANNOUNCE_PORT\" --appendonly no --save \"\" &\n      pid=$$!\n      trap 'kill -TERM $$pid 2>/dev/null || true; wait $$pid 2>/dev/null || true' TERM INT\n      until valkey-cli -h 127.0.0.1 -p 6379 ping >/dev/null 2>&1; do sleep 0.2; done\n      if ! valkey-cli -h 127.0.0.1 -p 6379 cluster info | grep -q 'cluster_state:ok'; then\n        valkey-cli -h 127.0.0.1 -p 6379 cluster addslotsrange 0 16383 >/dev/null\n      fi\n      wait $$pid\n  ports:\n    - \"${COMPOSE_HOST_IP:-127.0.0.1}:${VALKEY_PORT:-6379}:6379\"\n  healthcheck:\n    test: [\"CMD-SHELL\", \"valkey-cli -h 127.0.0.1 -p 6379 cluster info | grep -q 'cluster_state:ok'\"]\n    interval: 2s\n    timeout: 5s\n    retries: 20"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/rust-api-ci.yml",
+      "anchor": "arat:module:ci-api-setup",
+      "content": "- name: Start Valkey 9 (Cluster Mode)\n  if: steps.check-api.outputs.exists == 'true'\n  run: |\n    set -euo pipefail\n    docker run -d --rm --name valkey -p 127.0.0.1:6379:6379 valkey/valkey:9-alpine \\\n      valkey-server --port 6379 --cluster-enabled yes --cluster-config-file /tmp/nodes.conf \\\n      --cluster-node-timeout 5000 --cluster-announce-ip 127.0.0.1 \\\n      --cluster-announce-port 6379 --appendonly no --save \"\"\n    for _ in $(seq 1 60); do\n      if docker exec valkey valkey-cli ping >/dev/null 2>&1; then break; fi\n      sleep 0.5\n    done\n    docker exec valkey valkey-cli cluster addslotsrange 0 16383 >/dev/null\n    for _ in $(seq 1 60); do\n      if docker exec valkey valkey-cli cluster info | grep -q 'cluster_state:ok'; then exit 0; fi\n      sleep 0.5\n    done\n    echo \"Valkey cluster did not reach cluster_state:ok\" >&2\n    exit 1"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/rust-api-ci.yml",
+      "anchor": "arat:module:ci-api-test-env",
+      "content": "CACHE_ENDPOINT: 127.0.0.1\nCACHE_PORT: \"6379\"\nCACHE_TLS: \"false\""
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/web-app-ci.yml",
+      "anchor": "arat:module:ci-e2e-setup",
+      "content": "- name: Start Valkey 9 (Cluster Mode)\n  if: steps.check-api.outputs.exists == 'true'\n  run: |\n    set -euo pipefail\n    docker run -d --rm --name valkey -p 127.0.0.1:6379:6379 valkey/valkey:9-alpine \\\n      valkey-server --port 6379 --cluster-enabled yes --cluster-config-file /tmp/nodes.conf \\\n      --cluster-node-timeout 5000 --cluster-announce-ip 127.0.0.1 \\\n      --cluster-announce-port 6379 --appendonly no --save \"\"\n    for _ in $(seq 1 60); do\n      if docker exec valkey valkey-cli ping >/dev/null 2>&1; then break; fi\n      sleep 0.5\n    done\n    docker exec valkey valkey-cli cluster addslotsrange 0 16383 >/dev/null\n    for _ in $(seq 1 60); do\n      if docker exec valkey valkey-cli cluster info | grep -q 'cluster_state:ok'; then exit 0; fi\n      sleep 0.5\n    done\n    echo \"Valkey cluster did not reach cluster_state:ok\" >&2\n    exit 1"
+    },
+    {
+      "kind": "anchor",
+      "target": ".github/workflows/web-app-ci.yml",
+      "anchor": "arat:module:ci-e2e-test-env",
+      "content": "CACHE_ENDPOINT: 127.0.0.1\nCACHE_PORT: \"6379\"\nCACHE_TLS: \"false\""
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-service-imports",
+      "content": "import { ValkeyCache } from './constructs/valkey-cache.ts';"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-service-constructs",
+      "content": "const cache = new ValkeyCache(this, 'Cache', { config, vpc });"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-api-env",
+      "content": "CACHE_ENDPOINT: cache.endpointAddress,\nCACHE_PORT: cache.endpointPort,\nCACHE_CLUSTER_NAME: cache.cacheName,\nCACHE_IAM_USER: cache.apiUserId,\nCACHE_AWS_REGION: this.region,\nCACHE_TLS: 'true',"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-api-grants",
+      "content": "cache.grantApiAccess(apiTask.taskRole);"
+    },
+    {
+      "kind": "anchor",
+      "target": "infra/aws/standard/lib/service-stack.ts",
+      "anchor": "arat:module:cdk-service-connections",
+      "content": "cache.allowFromApi(apiService.connections.securityGroups[0]);"
+    }
+  ],
+  "postInstallCommands": [
+    "cd apps/api && cargo check && cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs",
+    "cd infra && bun install && bun run lint && bun run check && bun run test"
+  ]
+}

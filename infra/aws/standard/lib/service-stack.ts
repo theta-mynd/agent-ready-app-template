@@ -548,6 +548,7 @@ export class ServiceStack extends Stack {
         description: `${key} to Aurora PostgreSQL`,
       });
     }
+    // arat:module:cdk-service-connections
 
     // ---- Outputs consumed by deploy scripts & GitHub Actions ----
     const output = (key: string, value: string) => new CfnOutput(this, key, { value });
