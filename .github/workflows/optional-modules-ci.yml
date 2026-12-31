@@ -187,8 +187,8 @@ jobs:
           KVS_TABLE_NAME: ${{ matrix.id == 'kvs' && 'app-kvs-ci' || '' }}
           KVS_DYNAMODB_REGION: ap-northeast-1
           KVS_DYNAMODB_ENDPOINT: ${{ matrix.id == 'kvs' && 'http://127.0.0.1:8000' || '' }}
-          KVS_DYNAMODB_ACCESS_KEY_ID: local-dev-dynamodb-key
-          KVS_DYNAMODB_SECRET_ACCESS_KEY: local-dev-dynamodb-secret
+          KVS_DYNAMODB_ACCESS_KEY_ID: localdevdynamodbkey
+          KVS_DYNAMODB_SECRET_ACCESS_KEY: localdevdynamodbsecret
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR/apps/api"

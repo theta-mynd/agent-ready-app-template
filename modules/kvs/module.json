@@ -104,7 +104,7 @@
       "kind": "anchor",
       "target": "apps/api/.env.example",
       "anchor": "arat:module:api-env",
-      "content": "# Local DynamoDB server of the `kvs` module (amazon/dynamodb-local in root `compose.yaml`).\n# The port is DYNAMODB_PORT from the shell or root `.env`. The API creates the table at startup.\nKVS_TABLE_NAME=app-kvs-local\nKVS_DYNAMODB_REGION=ap-northeast-1\nKVS_DYNAMODB_ENDPOINT=http://127.0.0.1:8000\n# Keys of DynamoDB Local only. Leave them unset on AWS: the API then uses its ECS task role.\nKVS_DYNAMODB_ACCESS_KEY_ID=local-dev-dynamodb-key\nKVS_DYNAMODB_SECRET_ACCESS_KEY=local-dev-dynamodb-secret"
+      "content": "# Local DynamoDB server of the `kvs` module (amazon/dynamodb-local in root `compose.yaml`).\n# The port is DYNAMODB_PORT from the shell or root `.env`. The API creates the table at startup.\nKVS_TABLE_NAME=app-kvs-local\nKVS_DYNAMODB_REGION=ap-northeast-1\nKVS_DYNAMODB_ENDPOINT=http://127.0.0.1:8000\n# Keys of DynamoDB Local only. Leave them unset on AWS: the API then uses its ECS task role.\nKVS_DYNAMODB_ACCESS_KEY_ID=localdevdynamodbkey\nKVS_DYNAMODB_SECRET_ACCESS_KEY=localdevdynamodbsecret"
     },
     {
       "kind": "anchor",
@@ -128,7 +128,7 @@
       "kind": "anchor",
       "target": ".github/workflows/rust-api-ci.yml",
       "anchor": "arat:module:ci-api-test-env",
-      "content": "KVS_TABLE_NAME: app-kvs-ci\nKVS_DYNAMODB_REGION: ap-northeast-1\nKVS_DYNAMODB_ENDPOINT: http://127.0.0.1:8000\nKVS_DYNAMODB_ACCESS_KEY_ID: local-dev-dynamodb-key\nKVS_DYNAMODB_SECRET_ACCESS_KEY: local-dev-dynamodb-secret"
+      "content": "KVS_TABLE_NAME: app-kvs-ci\nKVS_DYNAMODB_REGION: ap-northeast-1\nKVS_DYNAMODB_ENDPOINT: http://127.0.0.1:8000\nKVS_DYNAMODB_ACCESS_KEY_ID: localdevdynamodbkey\nKVS_DYNAMODB_SECRET_ACCESS_KEY: localdevdynamodbsecret"
     },
     {
       "kind": "anchor",
@@ -140,7 +140,7 @@
       "kind": "anchor",
       "target": ".github/workflows/web-app-ci.yml",
       "anchor": "arat:module:ci-e2e-test-env",
-      "content": "KVS_TABLE_NAME: app-kvs-ci\nKVS_DYNAMODB_REGION: ap-northeast-1\nKVS_DYNAMODB_ENDPOINT: http://127.0.0.1:8000\nKVS_DYNAMODB_ACCESS_KEY_ID: local-dev-dynamodb-key\nKVS_DYNAMODB_SECRET_ACCESS_KEY: local-dev-dynamodb-secret"
+      "content": "KVS_TABLE_NAME: app-kvs-ci\nKVS_DYNAMODB_REGION: ap-northeast-1\nKVS_DYNAMODB_ENDPOINT: http://127.0.0.1:8000\nKVS_DYNAMODB_ACCESS_KEY_ID: localdevdynamodbkey\nKVS_DYNAMODB_SECRET_ACCESS_KEY: localdevdynamodbsecret"
     },
     {
       "kind": "anchor",

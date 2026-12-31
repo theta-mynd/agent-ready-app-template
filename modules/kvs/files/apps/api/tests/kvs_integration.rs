@@ -96,10 +96,10 @@ async fn test_store() -> KvsStore {
         .unwrap_or_else(|| "ap-northeast-1".to_string());
     let access_key = env_or_dotenv_for_tests("KVS_DYNAMODB_ACCESS_KEY_ID")
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "local-dev-dynamodb-key".to_string());
+        .unwrap_or_else(|| "localdevdynamodbkey".to_string());
     let secret_key = env_or_dotenv_for_tests("KVS_DYNAMODB_SECRET_ACCESS_KEY")
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "local-dev-dynamodb-secret".to_string());
+        .unwrap_or_else(|| "localdevdynamodbsecret".to_string());
 
     let store = KvsStore::from_settings(KvsStoreSettings {
         table_name,

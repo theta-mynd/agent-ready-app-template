@@ -114,7 +114,7 @@ Root `compose.yaml` includes `amazon/dynamodb-local:3.3.2` (`-sharedDb -inMemory
 
 - **macOS / Linux:** `docker compose --profile standard up -d` starts both PostgreSQL 18 and DynamoDB Local.
 - **Windows (`wslc`):** run the `wslc run` command commented at the top of `compose.yaml`.
-- **Environment (`apps/api/.env`):** `KVS_TABLE_NAME=app-kvs-local`, `KVS_DYNAMODB_REGION=ap-northeast-1`, `KVS_DYNAMODB_ENDPOINT=http://127.0.0.1:8000`, and local-only `KVS_DYNAMODB_ACCESS_KEY_ID` / `KVS_DYNAMODB_SECRET_ACCESS_KEY`. When those credentials are set, the API creates the table and enables TTL automatically at startup. Leave them unset on AWS so the API uses its ECS task role.
+- **Environment (`apps/api/.env`):** `KVS_TABLE_NAME=app-kvs-local`, `KVS_DYNAMODB_REGION=ap-northeast-1`, `KVS_DYNAMODB_ENDPOINT=http://127.0.0.1:8000`, and local-only alphanumeric `KVS_DYNAMODB_ACCESS_KEY_ID` / `KVS_DYNAMODB_SECRET_ACCESS_KEY` (DynamoDB Local rejects hyphens and underscores in access keys). When those credentials are set, the API creates the table and enables TTL automatically at startup. Leave them unset on AWS so the API uses its ECS task role.
 - **Parallel worktrees:** override `DYNAMODB_PORT` in your shell or root `.env`, and match `KVS_DYNAMODB_ENDPOINT` in `apps/api/.env`.
 
 ## AWS Operations & Live Verification Checklist
