@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-31T19:16:00+09:00"
+  at: "2026-12-31T21:40:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -62,7 +62,7 @@ sources:
 # ADR-0009: Optional Modules Architecture for the Standard Variant
 
 - **Related ADRs:** [ADR-0002: Standard (GCP)](./0002-standard-architecture.md) | [ADR-0004: Standard (AWS)](./0004-aws-standard-architecture.md) | [ADR-0006: Standard (Azure)](./0006-azure-standard-architecture.md)
-- **Implementation Tracking:** [Issue #434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) (framework) | [Issue #439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) (Pilot 1: `orchestration`) | [Issue #435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) (Pilot 2: `files`) | [Issue #436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) (`kvs`) | [Issue #438](https://github.com/theta-mynd/agent-ready-app-template/issues/438) (`cache`, later priority) | [Issue #437](https://github.com/theta-mynd/agent-ready-app-template/issues/437) (Aurora DSQL, held for re-evaluation)
+- **Implementation Tracking:** [Issue #434](https://github.com/theta-mynd/agent-ready-app-template/issues/434) (framework) | [Issue #439](https://github.com/theta-mynd/agent-ready-app-template/issues/439) (Pilot 1: `orchestration`) | [Issue #435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) (Pilot 2: `files`) | [Issue #436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) (`kvs`) | [Issue #438](https://github.com/theta-mynd/agent-ready-app-template/issues/438) (`cache`, later priority) | [Issue #437](https://github.com/theta-mynd/agent-ready-app-template/issues/437) (Aurora DSQL, not planned)
 
 ---
 
@@ -197,7 +197,7 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
 | **2 (Pilot 2)** | [#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) | `files` | Amazon S3 presigned `PUT` (checksum + `If-None-Match`), `app.files` FK, daily GC, local `versity/versitygw`[^issue-435] | `aws` initially | `$0` fixed (`~$0.025/GB-mo` + requests) | Implemented |
 | **3** | [#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) | `kvs` | Amazon DynamoDB on-demand (tenant+kind PK, TTL + read-time expiry filter, strong reads), local `amazon/dynamodb-local`[^issue-436] | `aws` initially | `$0` fixed (`~$0.72/M` W, `~$0.14/M` R) | Implemented |
 | **4 (Later)** | [#438](https://github.com/theta-mynd/agent-ready-app-template/issues/438) | `cache` | ElastiCache Serverless for Valkey (cluster mode, `SET ... IFEQ` marker against stale writes after `forget`, IAM auth)[^issue-438] | `aws` initially | **`~$7/mo` fixed min** (100 MB floor) | Implemented |
-| **Hold** | [#437](https://github.com/theta-mynd/agent-ready-app-template/issues/437) | *(tbd)* | Aurora DSQL alongside Aurora PostgreSQL 18 (`40001` retry, no RLS, separate migrations)[^issue-437] | `aws` | `$0` fixed (free tier + DPU usage) | Held for re-evaluation |
+| **Not planned** | [#437](https://github.com/theta-mynd/agent-ready-app-template/issues/437) | *(none)* | Aurora DSQL alongside Aurora PostgreSQL 18 (`40001` retry, no RLS, separate migrations)[^issue-437] | `aws` | `$0` fixed (free tier + DPU usage) | Not planned |
 
 > **Cloud scope note:** Per Issue `#434`, cloud-specific infrastructure modules start with AWS Standard (`infra/aws/standard/`). Because `module.json` declares `supportedClouds` explicitly, GCP (e.g., GCS / Firestore / Memorystore) and Azure (e.g., Blob Storage / Cosmos DB / Managed Redis) implementations can be added later under the same module IDs without changing the CLI contract.
 
@@ -213,6 +213,13 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
 
 ### 4.3 Heuristic or AST-based automatic code rewriting without anchors
 - **Rejected:** Brittle on downstream repositories that have renamed symbols, split routers, or reformatted files. Explicit comment anchors paired with a deterministic, non-guessing manual fallback work reliably for both humans and coding agents.
+
+### 4.4 Adding Aurora DSQL alongside Aurora PostgreSQL 18 (`#437`)
+- **Not planned:** Re-evaluated after `#434`, `#439`, `#435`, `#436`, and `#438` shipped:
+  - **Covered by existing Standard options:** Aurora PostgreSQL 18 already serves read-heavy master/reference tables with `FORCE RLS`, foreign keys, atomic transactions, `sqlx::migrate!`, and optional `prod` read replicas. Where latency warrants offloading reads, `cache` (Valkey 9) accelerates PostgreSQL tables without splitting SQL state, and `kvs` (DynamoDB + free Gateway VPC Endpoint) handles `$0`-fixed simple key lookups.
+  - **Structural mismatch with Standard's guardrails:** Aurora DSQL lacks PostgreSQL RLS (reducing database-enforced tenant isolation to static SQL source checks that miss dynamic queries, CTEs, joins, and subqueries) and has no official local emulator (PostgreSQL 18 cannot validate DSQL transaction limits, `OC000`/`OC001` OCC conflicts, `CREATE INDEX ASYNC`, or `AWS IAM GRANT` role mapping in CI).
+  - **Extra cost and toolchain friction:** Unlike S3 and DynamoDB, DSQL has no free Gateway VPC Endpoint—private ECS tasks require NAT Gateway egress or a paid VPC Interface Endpoint (`~$10/month/AZ`). It also adds a second migration/IAM-grant pipeline, and the official `aurora-dsql-sqlx-connector` crate unconditionally enables `sqlx/tls-rustls-aws-lc-rs` and default `aws-config` features (`aws-lc-sys`), breaking `apps/api/Dockerfile` cross-compilation.
+  - **Guidance:** Keep read-heavy master tables in Aurora PostgreSQL 18 (adding `cache` or read replicas only after measuring), use `kvs` for `$0`-fixed key lookups, or choose **AWS Light** ([ADR-0003](./0003-aws-light-architecture.md)) when Aurora DSQL is the primary database.
 
 ---
 
@@ -234,7 +241,7 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
   - *(Settled in `#436`)* `kvs` ships a pure `rustls-ring` DynamoDB store (`apps/api/src/kvs/`, using `dedupeTomlKeys` on `Cargo.toml` anchor patches so AWS modules `files` and `kvs` share `aws-config` / `aws-smithy-*` without duplicate TOML keys), `\x1F`-delimited sortable composite keys, exact millisecond read-time expiry filtering alongside DynamoDB TTL, conditional writes for requests that meet at one key (`put_new`, `update`, and a `delete` that tells whether it removed a live item), cursor safety (`k` and the requested key range checked, and `pk` always rebuilt from caller `tenant_id`), local `amazon/dynamodb-local:3.3.2`, free DynamoDB Gateway VPC Endpoint, and AWS CDK `KvsTable` (`infra/aws/standard/lib/constructs/kvs-table.ts`).
   - *(Settled in `#438`)* `cache` ships a lazy Valkey 9 cluster-mode client (`apps/api/src/cache/`, `redis` v1 with `rustls`/`ring` + `webpki-roots` and `aws-sigv4` RustCrypto — zero `aws-lc-sys`), marker-based stale-write prevention (`SET ... NX GET PX 10000` + `SET ... IFEQ ... PX <keep>`), graceful fallback on outages/timeouts/oversized payloads/schema mismatches with reconnect cooldown, connections opened in the background, `forget` retried in the background until Valkey confirms the `DEL` (the calling task stops reading the key at once), streaming IAM SigV4 token refresh (15-min token TTL, 10-min refresh), single-node cluster `valkey/valkey:9-alpine`, and AWS CDK `ValkeyCache` (`infra/aws/standard/lib/constructs/valkey-cache.ts`) with TLS, IAM-only user, storage/ECPU caps, TCP `6379-6380` ingress strictly from the API SG, and deletion with the stack in every environment (recomputable data must not keep billing). Adds `api-accepted-licenses` (`apps/api/about.toml`, for `BSL-1.0` via `redis`/`xxhash-rust`), `ci-api-setup`, `ci-e2e-setup`, and `cdk-service-connections` anchors.
   - Live AWS verification of S3 CORS + `If-None-Match` + `x-amz-checksum-sha256` + `ListBucket` behavior (`#435`), DynamoDB PITR + VPC Gateway Endpoint (`#436`), and ElastiCache Serverless Valkey 9 TLS + IAM token refresh (`#438`).
-  - Re-evaluation of Aurora DSQL (`#437`) after `#434`, `#439`, `#435`, and `#436` are proven.
+  - *(Settled in `#437`)* Aurora DSQL alongside Aurora PostgreSQL 18 was evaluated after `#434`–`#439` and closed as not planned (see §4.4).
 
 [^issue-434]: Issue #434: Optional modules for the Standard variant that can be added at scaffold time or later — https://github.com/theta-mynd/agent-ready-app-template/issues/434
 [^issue-439]: Issue #439: apps/api: idempotent orchestration for updates that span several domain APIs — https://github.com/theta-mynd/agent-ready-app-template/issues/439
