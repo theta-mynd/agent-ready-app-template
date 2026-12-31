@@ -3,7 +3,7 @@
 # ADR-0009: Standard バリアント向けオプションモジュール構成アーキテクチャ設計
 
 - **関連 ADR:** [ADR-0002: Standard（GCP）](./0002-standard-architecture.md) | [ADR-0004: Standard（AWS）](./0004-aws-standard-architecture.md) | [ADR-0006: Standard（Azure）](./0006-azure-standard-architecture.md)
-- **実装トラッキング:** [Issue #434](https://github.com/theta-mynd/agent-ready-app-template/issues/434)（基盤フレームワーク） | [Issue #439](https://github.com/theta-mynd/agent-ready-app-template/issues/439)（Pilot 1: `orchestration`） | [Issue #435](https://github.com/theta-mynd/agent-ready-app-template/issues/435)（Pilot 2: `files`） | [Issue #436](https://github.com/theta-mynd/agent-ready-app-template/issues/436)（`kvs`） | [Issue #438](https://github.com/theta-mynd/agent-ready-app-template/issues/438)（`cache`、後順位） | [Issue #437](https://github.com/theta-mynd/agent-ready-app-template/issues/437)（Aurora DSQL、再評価待ち）
+- **実装トラッキング:** [Issue #434](https://github.com/theta-mynd/agent-ready-app-template/issues/434)（基盤フレームワーク） | [Issue #439](https://github.com/theta-mynd/agent-ready-app-template/issues/439)（Pilot 1: `orchestration`） | [Issue #435](https://github.com/theta-mynd/agent-ready-app-template/issues/435)（Pilot 2: `files`） | [Issue #436](https://github.com/theta-mynd/agent-ready-app-template/issues/436)（`kvs`） | [Issue #438](https://github.com/theta-mynd/agent-ready-app-template/issues/438)（`cache`、後順位） | [Issue #437](https://github.com/theta-mynd/agent-ready-app-template/issues/437)（Aurora DSQL、不採用）
 
 ---
 
@@ -138,7 +138,7 @@ modules/<id>/
 | **2 (Pilot 2)** | [#435](https://github.com/theta-mynd/agent-ready-app-template/issues/435) | `files` | Amazon S3 署名付き `PUT`（チェックサム＋`If-None-Match`）・`app.files` FK・日次 GC・ローカル `versity/versitygw` | 初期は `aws` | 固定費 `$0`（`~$0.025/GB・月`＋リクエスト） | 実装済み |
 | **3** | [#436](https://github.com/theta-mynd/agent-ready-app-template/issues/436) | `kvs` | Amazon DynamoDB オンデマンド（tenant+kind PK・TTL＋読取時期限検査・強整合読取）・ローカル `amazon/dynamodb-local` | 初期は `aws` | 固定費 `$0`（`~$0.72/M` 書込、`~$0.14/M` 読取） | 実装済み |
 | **4 (後順位)** | [#438](https://github.com/theta-mynd/agent-ready-app-template/issues/438) | `cache` | ElastiCache Serverless for Valkey（クラスターモード、`forget` 後の古い書込を防ぐ `SET ... IFEQ` マーカー、IAM 認証） | 初期は `aws` | **固定最低 `~$7/月`**（100 MB 下限） | 実装済み |
-| **保留** | [#437](https://github.com/theta-mynd/agent-ready-app-template/issues/437) | *(未定)* | Aurora PostgreSQL 18 と併設する Aurora DSQL（`40001` 再試行・RLS なし・別マイグレーション） | `aws` | 固定費 `$0`（無料枠＋DPU 従量） | 再評価待ち |
+| **不採用** | [#437](https://github.com/theta-mynd/agent-ready-app-template/issues/437) | *(なし)* | Aurora PostgreSQL 18 と併設する Aurora DSQL（`40001` 再試行・RLS なし・別マイグレーション） | `aws` | 固定費 `$0`（無料枠＋DPU 従量） | 不採用 |
 
 > **クラウド範囲の注記:** Issue `#434` の方針に従い、クラウド固有インフラモジュールはまず AWS Standard（`infra/aws/standard/`）を対象とします。`module.json` の `supportedClouds` により、将来 GCP（GCS / Firestore / Memorystore）や Azure（Blob Storage / Cosmos DB / Managed Redis）の実装を CLI 契約を変えずに同じモジュール ID へ追加できます。
 
@@ -154,6 +154,13 @@ modules/<id>/
 
 ### 4.3 アンカーなしのヒューリスティック／AST 自動書き換え
 - **不採用理由:** 識別子変更・ルーター分割・整形済みの派生リポジトリで脆くなりやすい。明示コメントアンカー＋推測しない手動適用フォールバックの方が、人間とコーディングエージェントの双方にとって決定的かつ安全。
+
+### 4.4 Aurora PostgreSQL 18 との Aurora DSQL 併設（`#437`）
+- **不採用:** `#434`・`#439`・`#435`・`#436`・`#438` の実装完了後に再評価し、次の理由により Standard のオプションモジュールとしては採用しないこととした。
+  - **既存の Standard 構成で代替可能:** 読取中心のマスタ／参照テーブルは Aurora PostgreSQL 18 上に置けば、`FORCE RLS`・外部キー・原子トランザクション・`sqlx::migrate!`・`prod` リードレプリカをそのまま利用できる。読取負荷が問題になる場合は `cache`（Valkey 9）で SQL ストアを分割せずに高速化でき、固定費 `$0` の単純キー検索には `kvs`（DynamoDB ＋ 無料 Gateway VPC Endpoint）が使える。
+  - **Standard のセキュリティ／検証方針との不整合:** Aurora DSQL には PostgreSQL RLS がないため、DB 強制のテナント分離が静的 SQL 文字列チェック（動的クエリ・CTE・JOIN・サブクエリで見落としが生じる）へ後退する。また公式ローカルエミュレータがなく、PostgreSQL 18 ではトランザクション上限・`OC000`/`OC001` 競合・`CREATE INDEX ASYNC`・`AWS IAM GRANT` マッピングを CI で検証できない。
+  - **追加コストとツールチェーン制約:** S3 / DynamoDB と異なり無料の Gateway VPC Endpoint がないため、Private Subnet の ECS タスクからは NAT Gateway 経由か有料の VPC Interface Endpoint（`~$10/月/AZ`）が必要になる。第 2 のマイグレーション／IAM 付与パイプラインも増え、公式の `aurora-dsql-sqlx-connector` クレートは無条件で `sqlx/tls-rustls-aws-lc-rs` と `aws-config` 既定 feature（`aws-lc-sys`）を有効化するため `apps/api/Dockerfile` のクロスコンパイルを壊す。
+  - **運用指針:** 読取中心のマスタテーブルは Aurora PostgreSQL 18 に保持し（実測後に必要なら `cache` またはリードレプリカを追加）、固定費 `$0` のキー検索には `kvs` を使用し、Aurora DSQL を主 DB としたい場合は **AWS Light**（[ADR-0003](./0003-aws-light-architecture.md)）を選定する。
 
 ---
 
@@ -175,4 +182,4 @@ modules/<id>/
   - *（`#436` で確定）* `kvs` に pure `rustls-ring` の DynamoDB ストア（`Cargo.toml` アンカーパッチに `dedupeTomlKeys` を導入し、`files` と `kvs` で `aws-config` / `aws-smithy-*` を重複キーなく共有する `apps/api/src/kvs/`）・`\x1F` 区切りソート可能複合キー・DynamoDB TTL と併用のミリ秒単位読取時期限検査・同じキーに同時に届くリクエストのための条件付き書込（`put_new`・`update`、および有効な項目を削除したかを返す `delete`）・安全なカーソル（`k` と要求されたキー範囲を検証し `pk` は常に呼び出し元 `tenant_id` から再構成）・ローカル `amazon/dynamodb-local:3.3.2`・無料 DynamoDB Gateway VPC Endpoint・AWS CDK `KvsTable` Construct（`infra/aws/standard/lib/constructs/kvs-table.ts`）を同梱する。
   - *（`#438` で確定）* `cache` に遅延接続の Valkey 9 クラスターモードクライアント（`apps/api/src/cache/`、`rustls`/`ring` + `webpki-roots` 構成の `redis` v1 と RustCrypto 版 `aws-sigv4` を採用し `aws-lc-sys` ゼロ）・マーカー方式の古い書込防止（`SET ... NX GET PX 10000` ＋ `SET ... IFEQ ... PX <keep>`）・障害/タイムアウト/サイズ超過/スキーマ不一致時のグレースフルフォールバック＋再接続クールダウン・バックグラウンドでの接続・Valkey が `DEL` を確認するまで `forget` をバックグラウンドで再試行（呼び出したタスクはそのキーの読み取りを直ちにやめる）・IAM SigV4 トークンのストリーミング更新（15 分有効期限・10 分周期更新）・シングルノードクラスター `valkey/valkey:9-alpine`・AWS CDK `ValkeyCache` Construct（`infra/aws/standard/lib/constructs/valkey-cache.ts`、TLS・IAM 専用ユーザー・ストレージ/ECPU 上限・API SG のみ許可の TCP `6379-6380`・再計算できるデータに課金が残らないよう全環境でスタックと一緒に削除）を同梱する。あわせて `api-accepted-licenses`（`apps/api/about.toml`、`redis`/`xxhash-rust` 由来の `BSL-1.0` 用）・`ci-api-setup`・`ci-e2e-setup`・`cdk-service-connections` アンカーを追加した。
   - S3 の CORS＋`If-None-Match`＋`x-amz-checksum-sha256`＋`ListBucket` 挙動（`#435`）、DynamoDB PITR＋VPC Gateway Endpoint（`#436`）、および ElastiCache Serverless Valkey 9 の TLS・IAM トークン更新（`#438`）の実 AWS 検証。
-  - `#434`・`#439`・`#435`・`#436` の実績を踏まえた Aurora DSQL（`#437`）の再評価。
+  - *（`#437` で確定）* Aurora PostgreSQL 18 との Aurora DSQL 併設は `#434`〜`#439` 完了後に再評価し、不採用（not planned）としてクローズした（§4.4 参照）。
