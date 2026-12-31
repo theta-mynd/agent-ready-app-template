@@ -96,9 +96,9 @@ pub enum StepError {
     Unavailable(String),
 }
 
-/// For the statements of a step. Data that PostgreSQL refuses (SQLSTATE class 22, "data exception",
-/// and 23, "integrity constraint violation") is refused again on every retry, so it is a rejection.
-/// Everything else counts as an outage.
+/// For the statements of a step or of a function that it shares with an RPC. Data that PostgreSQL
+/// refuses (SQLSTATE class 22, "data exception", and 23, "integrity constraint violation") is
+/// refused again on every retry, so it is a rejection. Everything else counts as an outage.
 impl From<sqlx::Error> for StepError {
     fn from(err: sqlx::Error) -> Self {
         let sqlstate = err.as_database_error().and_then(|db_err| db_err.code());
@@ -113,7 +113,7 @@ impl From<sqlx::Error> for StepError {
             ),
             _ => return Self::Unavailable(err.to_string()),
         };
-        tracing::warn!(error = %err, "database refused the data of an orchestration step");
+        tracing::warn!(error = %err, "database refused the data of a domain operation");
         Self::Rejected(rejection)
     }
 }

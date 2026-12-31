@@ -28,6 +28,8 @@ Create the ID in `load()`, not in the component: a component runs on the server 
 - **Unknown outcome** (`ApiUnavailableError`, `internal`): keep the ID. The run may still finish, and a new ID would run the operation twice.
 - **Known outcome** (success or a rejection): use a new ID. A corrected form that is sent with the old ID gets `request_conflict`.
 
+To tell the user that the request is stored and that sending it again finishes it, check `findApiErrorReason(err.cause) === 'orchestration_in_progress'` on the `ApiUnavailableError`. `findApiErrorReason(err)` finds nothing, because the web helper wraps the error of the API. Without the reason, the request may or may not be stored.
+
 ```ts
 // +page.server.ts
 export const load = () => ({ requestId: createOrchestrationRequestId() });
@@ -205,10 +207,12 @@ runtime.register_workflow(Arc::new(crate::service::order_flow::PlaceOrder));
 Keep in mind:
 
 - `build_steps` runs before a request is stored and again on every retry. Check the request there, and give the same steps for the same request.
+- A shared domain function does not check the role of the caller. If the RPC of a domain requires one (`tenant.role`), the RPC of the workflow must require it, too, before it calls `execute`. Otherwise the workflow is a way around the check.
 - Read the results of earlier steps from `ctx.outputs` instead of sharing in-memory state between steps: a resumed run skips completed steps, so shared state would be empty. A step that has nothing to do for a request can return `null`, and its `undo` should check for it.
 - A step knows the ID of the caller (`ctx.caller_user_id`), but not the name or email of the token. Read them from `app.tenant_memberships`.
 - Only what a step writes through `conn` is stored together with its result. Anything else, such as a call to another service, can happen twice.
 - Step names are unique within a workflow, have at most 123 characters, and do not start with `undo:`. Do not rename the steps of a workflow while runs of it are unfinished.
+- Stored requests, step results, and responses outlive a release, and a generated message refuses a field that it does not know. If you remove or rename a field, unfinished runs that stored it are stuck and finished ones no longer return their response. Keep the field and mark it `deprecated` instead. Adding a field is safe, but an older version of the API cannot read what the new one stored until it is replaced.
 - `CreateTodoBatch` is a reference that uses the TODO sample. If your project removed the sample, also remove `CreateTodoBatch` from `rpc.rs`, `engine.rs`, `lib.rs`, `orchestration.proto`, the web helper, and the tests.
 
 To stop a run halfway in a test, rename a table of a later step through `app.admin` and send the request: it returns `unavailable` with the reason `orchestration_in_progress`. Rename the table back, and the same `request_id` finishes the run.
