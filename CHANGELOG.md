@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2] - 2027-01-01
+
+Updates the pinned Rust toolchain to `1.101.0` across all Rust crates, builder images, and CI workflows ([#520](https://github.com/theta-mynd/agent-ready-app-template/issues/520), [#523](https://github.com/theta-mynd/agent-ready-app-template/pull/523)), applies Rust, Bun, AWS CDK, and GitHub Actions dependency updates with regenerated third-party license notices ([#495](https://github.com/theta-mynd/agent-ready-app-template/pull/495)–[#519](https://github.com/theta-mynd/agent-ready-app-template/issues/519), [#522](https://github.com/theta-mynd/agent-ready-app-template/pull/522)), and raises the AWS Standard CDK Vitest timeout to prevent CI flakiness ([#521](https://github.com/theta-mynd/agent-ready-app-template/issues/521), [#524](https://github.com/theta-mynd/agent-ready-app-template/pull/524)).
+
+### Changed
+
+- **Rust `1.101.0` Toolchain Alignment (`apps/api/`, `apps/native/`, `apps/desktop-local/`, `.github/workflows/`, [#520](https://github.com/theta-mynd/agent-ready-app-template/issues/520), [#523](https://github.com/theta-mynd/agent-ready-app-template/pull/523)):**
+  - Bumped the pinned Rust toolchain from `1.100.1` to `1.101.0` across `apps/api/Dockerfile`, the three `rust-toolchain.toml` files (`apps/api`, `apps/native/src-tauri`, `apps/desktop-local/src-tauri`), and the six Rust-running GitHub Actions workflows (`rust-api-ci.yml`, `web-app-ci.yml`, `native-desktop-ci.yml`, `native-mobile-ci.yml`, `desktop-local-ci.yml`, `optional-modules-ci.yml`).
+- **Dependency & GitHub Actions Updates:**
+  - GitHub Actions: updated SHA-pinned `taiki-e/install-action` (`2.91.6` → `2.91.12`, [#502](https://github.com/theta-mynd/agent-ready-app-template/pull/502)).
+  - `apps/api`: updated `base64` (`0.22.1` → `0.23.1`, [#503](https://github.com/theta-mynd/agent-ready-app-template/pull/503)) and consolidated Cargo updates (`tokio` `1.55.0` → `1.55.1`, `uuid` `1.29.3` → `1.30.0`, `thiserror` `2.0.21` → `2.0.27`) with regenerated `apps/api/THIRD_PARTY_LICENSES.txt` ([#519](https://github.com/theta-mynd/agent-ready-app-template/issues/519), [#522](https://github.com/theta-mynd/agent-ready-app-template/pull/522)).
+  - `apps/desktop-local`: updated `@sveltejs/adapter-static` (`4.0.1` → `4.0.2`, [#498](https://github.com/theta-mynd/agent-ready-app-template/pull/498)), `@types/node` (`26.6.11` → `26.6.12`, [#501](https://github.com/theta-mynd/agent-ready-app-template/pull/501)), `tailwind-variants` (`4.1.0` → `4.2.2`, [#507](https://github.com/theta-mynd/agent-ready-app-template/pull/507)), `svelte-check` (`4.8.1` → `4.8.2`, [#510](https://github.com/theta-mynd/agent-ready-app-template/pull/510)), `ast-v8-to-istanbul` (`1.0.8` → `1.1.1`, [#513](https://github.com/theta-mynd/agent-ready-app-template/pull/513)), and Cargo crates (`tokio` `1.55.0` → `1.55.1`, `uuid` `1.29.3` → `1.30.0`) with regenerated `apps/desktop-local/src-tauri/resources/licenses.html` ([#519](https://github.com/theta-mynd/agent-ready-app-template/issues/519), [#522](https://github.com/theta-mynd/agent-ready-app-template/pull/522)).
+  - `apps/web`: updated `acorn` (`8.19.0` → `8.19.2`, [#499](https://github.com/theta-mynd/agent-ready-app-template/pull/499)), `@lucide/svelte` (`1.87.0` → `1.96.0`, [#505](https://github.com/theta-mynd/agent-ready-app-template/pull/505)), `tw-animate-css` (`1.4.0` → `1.5.0`, [#511](https://github.com/theta-mynd/agent-ready-app-template/pull/511)), `@sveltejs/adapter-bun` (`1.0.3` → `1.0.4`, [#515](https://github.com/theta-mynd/agent-ready-app-template/pull/515)), and `postgres` (`4.3.0` → `4.4.0`, [#517](https://github.com/theta-mynd/agent-ready-app-template/pull/517)).
+  - `infra/aws/{light,standard}`: updated `aws-cdk-lib` (`2.279.0` → `2.280.0`, [#495](https://github.com/theta-mynd/agent-ready-app-template/pull/495), [#516](https://github.com/theta-mynd/agent-ready-app-template/pull/516)), `aws-cdk` (`2.1151.0` → `2.1152.0`, [#508](https://github.com/theta-mynd/agent-ready-app-template/pull/508), [#518](https://github.com/theta-mynd/agent-ready-app-template/pull/518)), and `@biomejs/biome` (`2.6.11` → `2.6.12`, [#504](https://github.com/theta-mynd/agent-ready-app-template/pull/504), [#512](https://github.com/theta-mynd/agent-ready-app-template/pull/512)).
+
+### Fixed
+
+- **AWS Standard CDK Test Timeout (`infra/aws/standard/test/`, [#521](https://github.com/theta-mynd/agent-ready-app-template/issues/521), [#524](https://github.com/theta-mynd/agent-ready-app-template/pull/524)):**
+  - Raised the Vitest test timeout to 20 seconds in `stacks.test.ts` and `auth-and-guard.test.ts` (matching `infra/aws/light/test/light.test.ts`) so the initial CDK synth does not exceed the 5000 ms default timeout on CI runners.
+
 ## [0.12.1] - 2027-01-01
 
 Improves developer ergonomics and testability for the `orchestration` ([#489](https://github.com/theta-mynd/agent-ready-app-template/issues/489), [#490](https://github.com/theta-mynd/agent-ready-app-template/pull/490)) and `cache` ([#491](https://github.com/theta-mynd/agent-ready-app-template/issues/491), [#492](https://github.com/theta-mynd/agent-ready-app-template/pull/492)) optional modules.
@@ -566,7 +586,8 @@ First public release establishing both **Light** (`<$10/month`, scale-to-zero) a
   - GitHub Actions workflows for Web App CI (check, unit tests, build, Playwright E2E, Docker), Rust API CI (fmt, clippy, RLS integration tests against PostgreSQL 18), Terraform Validate matrix, Gitleaks secret scanning, and keyless GCP deploys (`deploy-gcp.yml`, `deploy-gcp-standard.yml`).
   - Architecture diagrams (`docs/architecture/gcp/`), OKF v0.3 ADRs (`ADR-0001`, `ADR-0002`), synchronized Japanese documentation (`docs/jp/`), `.github/release.yml`, and repository release policy (`AGENTS.md §7`).
 
-[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.0...v0.11.1
