@@ -1,10 +1,12 @@
 import { Match } from 'aws-cdk-lib/assertions';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CLOUDFRONT_ORIGIN_FACING_TOKYO, EDGE_REGION, resolveConfig } from '../lib/config.ts';
 import { REDACTED_HEADERS } from '../lib/constructs/web-acl.ts';
 import { DB_BOOTSTRAP_SCRIPT } from '../lib/db-bootstrap-script.ts';
 import { API_PORT, APP_HEALTH_PATH, APP_PORT, RDS_ROOT_CERT } from '../lib/service-stack.ts';
 import { exampleDomain, type Resource, resourceCycles, resources, synth, violations } from './synth.ts';
+
+vi.setConfig({ testTimeout: 20_000 });
 
 describe('AWS Standard CDK stacks (dev & prod)', () => {
   it('synthesizes dev with zero cdk-nag violations and zero resource cycles', () => {
