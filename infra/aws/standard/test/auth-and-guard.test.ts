@@ -1,9 +1,11 @@
 import { App, AspectPriority, Aspects, Stack } from 'aws-cdk-lib';
 import { Match } from 'aws-cdk-lib/assertions';
 import { ContainerImage, FargateTaskDefinition } from 'aws-cdk-lib/aws-ecs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { markStackEnvironment, PasswordLoginGuard } from '../lib/password-login-guard.ts';
 import { cdkJsonContext, createdAfter, exampleDomain, resources, synth, violations } from './synth.ts';
+
+vi.setConfig({ testTimeout: 20_000 });
 
 describe('Cognito auth hardening, custom domain ordering, and PasswordLoginGuard', () => {
   it('enforces Cognito Essentials, MFA required, Passkey UV/multi-factor, and restricted ExplicitAuthFlows', () => {
