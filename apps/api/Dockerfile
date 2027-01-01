@@ -3,7 +3,7 @@
 # Build from the repository root so both `proto/` and `apps/api/` are in context:
 #   docker build -f apps/api/Dockerfile -t agent-ready-app-api .
 
-FROM --platform=$BUILDPLATFORM rust:1.100.1-bookworm AS builder
+FROM --platform=$BUILDPLATFORM rust:1.101.0-bookworm AS builder
 
 ARG BUILDARCH
 ARG TARGETARCH
