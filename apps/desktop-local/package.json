@@ -52,7 +52,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@tailwindcss/vite": "^4.3.5",
 		"@tauri-apps/cli": "^2.13.0",
-		"@types/node": "^26.6.11",
+		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^5.1.2",
 		"@vitest/istanbul-lib-coverage": "^2.2.0",
 		"@vitest/istanbul-lib-report": "^2.2.0",
