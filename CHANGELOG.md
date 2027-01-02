@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-02
+
+Converts `apps/api/` into a Cargo workspace so domains can live in their own crates under `apps/api/domains/<name>/` for faster incremental builds — a breaking v0.x change for derived Standard projects ([#529](https://github.com/theta-mynd/agent-ready-app-template/issues/529), [#530](https://github.com/theta-mynd/agent-ready-app-template/pull/530)) — and switches `apps/api/` dev builds to line-tables-only debug information with dependency debuginfo disabled to speed up test linking and halve `target/` size ([#527](https://github.com/theta-mynd/agent-ready-app-template/issues/527), [#528](https://github.com/theta-mynd/agent-ready-app-template/pull/528)).
+
+### Added
+
+- **Standard API Domain Crates & Cargo Workspace (`apps/api/`, `modules/`, `scripts/`, `docs/`, [#529](https://github.com/theta-mynd/agent-ready-app-template/issues/529), [#530](https://github.com/theta-mynd/agent-ready-app-template/pull/530)):**
+  - Converted `apps/api/` into a Cargo workspace keeping the library at the root (`src/`, `tests/`), moving the binary and embedded SQL migrations to `server/` (`api-server`), moving the shared integration test helper to `test-support/` (`api-test-support`), and extracting protobuf codegen into `proto-build/` (`api-proto-build`) so optional domain crates under `apps/api/domains/<name>/` compile independently.
+  - Added the `Domain` extension struct (`routes`, plus `workflows` when the `orchestration` module is installed) and updated `build_router(state, domains)` so domain crate routes inherit the app's user-token auth, body limit, and request tracing middleware; added a **Domain crates** walkthrough and full example in `apps/api/README.md`.
+  - Updated `orchestration` to register domain crate workflows via `OrchestrationRuntime::with_domains` and fail fast at startup if two workflows register the same operation.
+  - Updated `scripts/init.ts`, `scripts/modules.ts`, `apps/web/scripts/test-e2e-standard.ts`, `apps/api/Dockerfile`, `.dockerignore` (tightening `**/*.pem` with `!apps/api/certs/*.pem` and excluding `apps/api/test-reports/`), CI workflows, `README.md` / `docs/ja/README.md`, and `ADR-0004` / `ADR-0009` (+ Japanese mirrors and `docs/adr/log.md`) for the workspace layout.
+
+### Changed
+
+- **Breaking Changes for Derived Standard Projects (`v0.12.2` → `v0.13.0`, [#529](https://github.com/theta-mynd/agent-ready-app-template/issues/529), [#530](https://github.com/theta-mynd/agent-ready-app-template/pull/530)):**
+  - `build_router` now takes `domains: Vec<Domain>` as its second argument (`vec![]` when unused), and `db::MIGRATOR` / `db::run_migrations` moved out of the library (`server/` embeds migrations for `--migrate-only`, and `api-test-support` loads `apps/api/migrations` at runtime via `OnceCell`).
+  - Integration tests now import `api_test_support::TestApp` (and `api_test_support::files` for the `files` module) instead of `mod common;` / `mod files;`.
+  - Each crate's `build.rs` now explicitly lists the `proto/` subdirectories it compiles (`api_proto_build::compile(...)`), and `cargo about generate` targets `--manifest-path server/Cargo.toml`.
+  - `add <module>` now stops before writing anything in projects created with `v0.12.2` or earlier (single-crate `apps/api`) and prints the pinned command `bunx github:theta-mynd/agent-ready-app-template#v0.12.2 add <module>`.
+- **Faster `apps/api/` Dev Builds (`apps/api/Cargo.toml`, `apps/api/README.md`, [#527](https://github.com/theta-mynd/agent-ready-app-template/issues/527), [#528](https://github.com/theta-mynd/agent-ready-app-template/pull/528)):**
+  - Set `[profile.dev] debug = "line-tables-only"` and `[profile.dev.package."*"] debug = false` in `apps/api/Cargo.toml` to cut incremental link times and shrink `target/` by ~50% while preserving file/line numbers in workspace panics and backtraces, and documented `CARGO_PROFILE_DEV_DEBUG=full` and per-dependency `--config` overrides in `apps/api/README.md`.
+
 ## [0.12.2] - 2027-01-01
 
 Updates the pinned Rust toolchain to `1.101.0` across all Rust crates, builder images, and CI workflows ([#520](https://github.com/theta-mynd/agent-ready-app-template/issues/520), [#523](https://github.com/theta-mynd/agent-ready-app-template/pull/523)), applies Rust, Bun, AWS CDK, and GitHub Actions dependency updates with regenerated third-party license notices ([#495](https://github.com/theta-mynd/agent-ready-app-template/pull/495)–[#519](https://github.com/theta-mynd/agent-ready-app-template/issues/519), [#522](https://github.com/theta-mynd/agent-ready-app-template/pull/522)), and raises the AWS Standard CDK Vitest timeout to prevent CI flakiness ([#521](https://github.com/theta-mynd/agent-ready-app-template/issues/521), [#524](https://github.com/theta-mynd/agent-ready-app-template/pull/524)).
@@ -586,7 +608,8 @@ First public release establishing both **Light** (`<$10/month`, scale-to-zero) a
   - GitHub Actions workflows for Web App CI (check, unit tests, build, Playwright E2E, Docker), Rust API CI (fmt, clippy, RLS integration tests against PostgreSQL 18), Terraform Validate matrix, Gitleaks secret scanning, and keyless GCP deploys (`deploy-gcp.yml`, `deploy-gcp-standard.yml`).
   - Architecture diagrams (`docs/architecture/gcp/`), OKF v0.3 ADRs (`ADR-0001`, `ADR-0002`), synchronized Japanese documentation (`docs/jp/`), `.github/release.yml`, and repository release policy (`AGENTS.md §7`).
 
-[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/theta-mynd/agent-ready-app-template/compare/v0.11.1...v0.12.0

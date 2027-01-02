@@ -7,7 +7,7 @@ default-members = [".", "server", "test-support"]
 
 [package]
 name = "agent-ready-app-api"
-version = "0.12.2"
+version = "0.13.0"
 edition = "2021"
 publish = false
 
