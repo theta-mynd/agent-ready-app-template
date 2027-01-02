@@ -41,9 +41,11 @@ scripts/
 apps/api/rust-toolchain.toml
 # Cargo settings of a developer, such as a linker that the builder image does not have.
 apps/api/.cargo/
-# Not part of the binary: a change in these files does not have to build it again.
-apps/api/**/*.md
-apps/api/**/tests/
+# Not part of the binary: a change in these files does not have to build it again. Only these paths:
+# the code can embed other Markdown files with `include_str!`, or have a module named `tests`.
+apps/api/README.md
+apps/api/tests/
+apps/api/domains/*/tests/
 
 # Build artifacts & dependencies
 node_modules/
