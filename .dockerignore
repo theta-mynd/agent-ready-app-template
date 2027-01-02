@@ -52,6 +52,7 @@ node_modules/
 **/node_modules/
 target/
 **/target/
+apps/api/test-reports/
 .svelte-kit/
 build/
 dist/
