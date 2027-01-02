@@ -153,7 +153,7 @@ The local `compose.yaml` PostgreSQL container enables `-c fsync=off -c synchrono
 > opt-level = 3
 > ```
 
-> **Tip (debuggers):** Dev builds keep only line tables, so that tests link fast: panics and backtraces show the file and the line, but a debugger shows no variables. Build with `CARGO_PROFILE_DEV_DEBUG=full cargo build` (or `cargo test`) when you need them.
+> **Tip (debuggers):** Dev builds keep only line tables for the code of the API, and no debug information for its dependencies, so that tests link fast. Panics and backtraces show the file and the line in the code of the API, but not for most frames inside a dependency, and a debugger shows no variables. Build with `CARGO_PROFILE_DEV_DEBUG=full cargo build` (or `cargo test`) when you need the variables of the API. To look inside a dependency, name it: `cargo test --config 'profile.dev.package.axum.debug="full"'`.
 
 For a machine-readable JUnit XML report (`test-reports/api.xml`, git-ignored, configured in [`.config/nextest.toml`](./.config/nextest.toml) with `report-skipped = "ignored"` so `#[ignore]` tests are recorded as `<skipped>`), run the same suite with optional [`cargo-nextest`](https://nexte.st/):
 
