@@ -153,6 +153,8 @@ The local `compose.yaml` PostgreSQL container enables `-c fsync=off -c synchrono
 > opt-level = 3
 > ```
 
+> **Tip (debuggers):** Dev builds keep only line tables, so that tests link fast: panics and backtraces show the file and the line, but a debugger shows no variables. Build with `CARGO_PROFILE_DEV_DEBUG=full cargo build` (or `cargo test`) when you need them.
+
 For a machine-readable JUnit XML report (`test-reports/api.xml`, git-ignored, configured in [`.config/nextest.toml`](./.config/nextest.toml) with `report-skipped = "ignored"` so `#[ignore]` tests are recorded as `<skipped>`), run the same suite with optional [`cargo-nextest`](https://nexte.st/):
 
 ```bash

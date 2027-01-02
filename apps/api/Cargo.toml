@@ -39,3 +39,10 @@ prost-build = "0.14"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 # arat:module:api-dev-dependencies
+
+# Line numbers are enough to read a test failure. To use a debugger, build with CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
