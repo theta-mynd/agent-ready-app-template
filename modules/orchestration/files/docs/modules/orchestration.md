@@ -240,6 +240,6 @@ DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app
 ## Running Tests
 
 ```sh
-# From apps/api/ with local PostgreSQL 18 running
+# From apps/api/ with the local postgres-test (PostgreSQL 18) running
 cargo test --test orchestration_integration
 ```

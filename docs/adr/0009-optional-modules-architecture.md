@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2027-01-02T17:10:00+09:00"
+  at: "2027-01-02T18:16:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -133,7 +133,7 @@ modules/<id>/
 Shared integration files carry unobtrusive comment anchors where optional modules plug in:
 
 - **API (`apps/api/`):** `Cargo.toml`, `build.rs` (the directories of `proto/` that the library compiles), `src/lib.rs` (`AppState`, `Domain`, `build_router`), `server/src/main.rs`, `src/config.rs`, `.env.example`, and `test-support/` (`TestApp` builds `AppState` by itself, so no integration test compiles while a new field is missing there; a module can also add helpers for the tests of the domains that use it). `Domain` is what a crate outside the library adds to the app. The library cannot use such a crate, so a module that takes something from it (`orchestration`: its workflows) adds a field there. `buf.yaml` needs no anchor: it picks up everything under `proto/`.
-- **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml` (including `ci-api-setup` for containers that need initialization such as Valkey cluster mode), and `.github/workflows/web-app-ci.yml` (the service containers, `ci-e2e-setup`, and env of `standard-e2e`). `apps/web/scripts/test-e2e-standard.ts` needs no anchor: in a derived project it starts every service of `compose.yaml`, which has only `postgres` and the services of the modules. In this repository, `--profile standard` also selects `firestore-emulator`, so it starts only `postgres` here.
+- **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml` (including `ci-api-setup` for containers that need initialization such as Valkey cluster mode), and `.github/workflows/web-app-ci.yml` (the service containers, `ci-e2e-setup`, and env of `standard-e2e`). `apps/web/scripts/test-e2e-standard.ts` needs no anchor: in a derived project it starts every service of `compose.yaml`, which has only `postgres`, `postgres-test`, and the services of the modules. In this repository, `--profile standard` also selects `firestore-emulator`, so it starts only `postgres` here.
 - **IaC (`infra/aws/standard/`):** `lib/app.ts` (assembles the stacks; `bin/app.ts` only calls it), `lib/config.ts`, `lib/service-stack.ts` (including `cdk-service-connections` after `apiService` is created), `lib/network-stack.ts` when a module needs a gateway endpoint (`kvs`), and `test/stacks.test.ts`, which checks the exact list of stacks.
 - **Web (`apps/web/`, only when needed by a module):** `.env.example`, `src/env.ts` (`vite dev` passes only the variables declared there to `$app/env/private`), `src/lib/server/standard/api-client.ts` (the client of the RPCs that the module adds), and `src/lib/server/security-headers.ts` (CSP for the bucket of `files`).
 

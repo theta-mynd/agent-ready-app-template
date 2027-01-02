@@ -117,6 +117,30 @@ function collectRustFiles(dir: string): string[] {
 	return out;
 }
 
+type ComposeServices = Record<string, Record<string, unknown>>;
+
+function composeServices(root: string): ComposeServices {
+	const doc = Bun.YAML.parse(readFileSync(join(root, 'compose.yaml'), 'utf8'));
+	return (doc as { services: ComposeServices }).services;
+}
+
+/** The generated Standard `compose.yaml` must keep the services of the template, without profiles. */
+function expectStandardComposeServices(root: string): void {
+	const template = composeServices(REPO_ROOT);
+	const generated = composeServices(root);
+	for (const name of ['postgres', 'postgres-test']) {
+		const { profiles, ...service } = template[name];
+		expect(profiles).toEqual(['standard']);
+		expect(generated[name]).toEqual(service);
+	}
+	// The PostgreSQL of `cargo test` has its own port, and its data in memory, not in a volume.
+	expect(generated['postgres-test']).toMatchObject({
+		ports: ['${COMPOSE_HOST_IP:-127.0.0.1}:${TEST_POSTGRES_PORT:-5433}:5432'],
+		tmpfs: ['/var/lib/postgresql'],
+		volumes: ['./docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro']
+	});
+}
+
 /** Standard hints and READMEs must match the generated profile-less `compose.yaml`. */
 function expectStandardComposeHints(root: string): void {
 	const stdIndex = readFileSync(join(root, 'apps/web/src/lib/server/standard/index.ts'), 'utf8');
@@ -126,11 +150,13 @@ function expectStandardComposeHints(root: string): void {
 		'docker compose up -d'
 	);
 	expect(readFileSync(join(root, 'apps/api/README.md'), 'utf8')).toContain(
-		'docker compose up -d --wait'
+		'docker compose up -d --wait\n'
 	);
-	expect(readFileSync(join(root, 'apps/api/test-support/src/lib.rs'), 'utf8')).toContain(
-		'docker compose up -d --wait'
-	);
+	for (const rel of ['apps/api/README.md', 'apps/api/test-support/src/lib.rs']) {
+		expect(readFileSync(join(root, rel), 'utf8')).toContain(
+			'docker compose up -d --wait postgres-test'
+		);
+	}
 	for (const rel of [
 		'apps/web/src/lib/server/standard/index.ts',
 		'apps/web/README.md',
@@ -139,7 +165,10 @@ function expectStandardComposeHints(root: string): void {
 		'apps/api/test-support/src/lib.rs',
 		'apps/api/tests/rls_integration.rs'
 	]) {
-		expect(readFileSync(join(root, rel), 'utf8')).not.toContain('--profile standard');
+		const text = readFileSync(join(root, rel), 'utf8');
+		expect(text).not.toContain('--profile standard');
+		// What is left of `postgres-test` when the command of `postgres` is replaced first.
+		expect(text).not.toMatch(/ (-d|--wait)-test\b/);
 	}
 }
 
@@ -481,6 +510,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(compose).toContain('-p 127.0.0.1:5432:5432');
 			expect(compose).not.toContain('firestore-emulator');
 			expect(compose).not.toContain('profiles:');
+			expectStandardComposeServices(tempRoot);
 			expectStandardComposeHints(tempRoot);
 
 			// Infra promoted directly under infra/ & renamed
@@ -1182,6 +1212,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(compose).toContain('./docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro');
 			expect(compose).toContain('"${COMPOSE_HOST_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"');
 			expect(compose).not.toContain('profiles:');
+			expectStandardComposeServices(tempRoot);
 			expectStandardComposeHints(tempRoot);
 
 			const envExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');
@@ -1556,6 +1587,7 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(compose).toContain('"${COMPOSE_HOST_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"');
 			expect(compose).not.toContain('cosmos-emulator');
 			expect(compose).not.toContain('profiles:');
+			expectStandardComposeServices(tempRoot);
 			expectStandardComposeHints(tempRoot);
 
 			const envExample = readFileSync(join(tempRoot, 'apps/web/.env.example'), 'utf8');

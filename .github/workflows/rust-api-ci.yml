@@ -56,7 +56,9 @@ jobs:
           POSTGRES_PASSWORD: local-dev-migrator-password
         ports:
           - 5432:5432
+        # In memory, because each test copies a database.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -U migrator -d app"
           --health-interval 5s
           --health-timeout 5s
@@ -144,5 +146,7 @@ jobs:
           DATABASE_URL: postgres://app_user:local-dev-app-password@127.0.0.1:5432/app
           MIGRATOR_DATABASE_URL: postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
+          # This job has one server for everything, unlike compose.yaml.
+          TEST_POSTGRES_PORT: "5432"
           # arat:module:ci-api-test-env
         run: cargo test --workspace --all-targets

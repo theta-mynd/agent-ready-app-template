@@ -43,10 +43,12 @@ use agent_ready_app_api::{build_router, AppState, Domain};
 pub const TEST_JWT_SECRET: &str = "integration-test-internal-api-jwt-secret-32-bytes-minimum";
 
 const MIGRATOR_CONNECT_HINT: &str = concat!(
-    "connect to local PostgreSQL as migrator ",
-    "(start with: docker compose --profile standard up -d --wait postgres)",
+    "connect to the local PostgreSQL of the tests as migrator ",
+    "(start with: docker compose --profile standard up -d --wait postgres-test)",
 );
 
+const TEMPLATE_DB_PREFIX: &str = "test_tpl_";
+const BUILDING_DB_SUFFIX: &str = "_building";
 const SLOT_LOCK_NAMESPACE: i32 = 0x4152_4154;
 const TEMPLATE_LOCK_NAMESPACE: i32 = 0x4152_4155;
 const MAX_TEST_SLOTS: i32 = 1024;
@@ -217,7 +219,7 @@ impl TestApp {
 
         let migrator = migrator().await;
         let schema_hash = compute_schema_hash(&init_sql, migrator);
-        let template_db = format!("test_tpl_{schema_hash:016x}");
+        let template_db = format!("{TEMPLATE_DB_PREFIX}{schema_hash:016x}");
         let base_migrator_url = migrator_database_url();
         let base_app_url = app_database_url();
         let base_auth_url = auth_database_url();
@@ -231,14 +233,12 @@ impl TestApp {
         let mut setup_conn = PgConnection::connect(&base_migrator_url)
             .await
             .expect(MIGRATOR_CONNECT_HINT);
-        let template_key = (schema_hash & 0x7fff_ffff_ffff_ffff) as i64;
         ensure_template_db(
             &mut setup_conn,
             &base_migrator_url,
             &template_db,
             &init_sql,
             migrator,
-            template_key,
         )
         .await;
 
@@ -454,110 +454,174 @@ async fn database_exists(conn: &mut PgConnection, name: &str) -> bool {
         .is_some()
 }
 
+/// The advisory lock of a template, from the schema hash in its name. A test holds it shared while
+/// it copies the template. A run holds it exclusively while it builds or drops the template.
+fn template_lock_key(template_db: &str) -> Option<i64> {
+    let hash = template_db.strip_prefix(TEMPLATE_DB_PREFIX)?;
+    let hash = hash.strip_suffix(BUILDING_DB_SUFFIX).unwrap_or(hash);
+    let hash = u64::from_str_radix(hash, 16).ok()?;
+    // Combine namespace into a single 64-bit key distinct from slot locks.
+    Some(((TEMPLATE_LOCK_NAMESPACE as i64) << 32) ^ ((hash & 0x7fff_ffff_ffff_ffff) as i64))
+}
+
+/// Builds the template unless it exists. Leaves its shared lock on `conn`, so that no other run
+/// drops it before the test has copied it.
 async fn ensure_template_db(
     conn: &mut PgConnection,
     base_migrator_url: &str,
     template_db: &str,
     init_sql: &str,
     migrator: &Migrator,
-    template_key: i64,
 ) {
-    // Combine namespace into a single 64-bit key distinct from slot locks.
-    let lock_key = ((TEMPLATE_LOCK_NAMESPACE as i64) << 32) ^ template_key;
+    let lock_key = template_lock_key(template_db).expect("template name has a schema hash");
+    let mut built = false;
 
-    sqlx::query("SELECT pg_advisory_lock_shared($1)")
-        .bind(lock_key)
-        .execute(&mut *conn)
-        .await
-        .expect("acquire shared template lock");
+    // Between the exclusive lock of the build and the shared lock of the copy, another run can drop
+    // the template, so look again.
+    loop {
+        sqlx::query("SELECT pg_advisory_lock_shared($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
+            .await
+            .expect("acquire shared template lock");
 
-    if database_exists(conn, template_db).await {
-        return;
-    }
-
-    sqlx::query("SELECT pg_advisory_unlock_shared($1)")
-        .bind(lock_key)
-        .execute(&mut *conn)
-        .await
-        .expect("release shared template lock");
-
-    sqlx::query("SELECT pg_advisory_lock($1)")
-        .bind(lock_key)
-        .execute(&mut *conn)
-        .await
-        .expect("acquire exclusive template lock");
-
-    if !database_exists(conn, template_db).await {
-        // Build under another name and rename at the end, so that an interrupted run or a failed
-        // migration never leaves a half-made database that later runs would copy.
-        let building_db = format!("{template_db}_building");
-        for sql in [
-            format!(r#"DROP DATABASE IF EXISTS "{building_db}" WITH (FORCE)"#),
-            format!(r#"CREATE DATABASE "{building_db}""#),
-        ] {
-            sqlx::query(AssertSqlSafe(sql))
-                .execute(&mut *conn)
-                .await
-                .unwrap_or_else(|err| {
-                    panic!("failed to create template database {building_db}: {err}")
-                });
+        if database_exists(conn, template_db).await {
+            break;
         }
 
-        let tpl_url = replace_database_in_url(base_migrator_url, &building_db);
-        let tpl_pool = PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(10))
-            .connect(&tpl_url)
+        sqlx::query("SELECT pg_advisory_unlock_shared($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
             .await
-            .unwrap_or_else(|err| panic!("connect to template database {building_db}: {err}"));
+            .expect("release shared template lock");
 
-        let rewritten_init = replace_database_identifier(init_sql, &building_db);
-        sqlx::raw_sql(AssertSqlSafe(rewritten_init))
-            .execute(&tpl_pool)
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
             .await
-            .unwrap_or_else(|err| {
-                panic!("failed to initialize template database {building_db}: {err}")
-            });
+            .expect("acquire exclusive template lock");
 
-        migrator.run(&tpl_pool).await.unwrap_or_else(|err| {
-            panic!("failed to run migrations on template database {building_db}: {err}")
-        });
+        if !database_exists(conn, template_db).await {
+            build_template_db(conn, base_migrator_url, template_db, init_sql, migrator).await;
+            built = true;
+        }
 
-        tpl_pool.close().await;
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
+            .await
+            .expect("release exclusive template lock");
+    }
 
-        sqlx::query(
-            r#"
-            SELECT pg_terminate_backend(pid)
-            FROM pg_stat_activity
-            WHERE datname = $1
-              AND pid <> pg_backend_pid()
-            "#,
-        )
-        .bind(&building_db)
-        .execute(&mut *conn)
-        .await
-        .expect("terminate leftover connections on template database");
+    if built {
+        drop_unused_templates(conn, template_db).await;
+    }
+}
 
-        let rename_sql = format!(r#"ALTER DATABASE "{building_db}" RENAME TO "{template_db}""#);
-        sqlx::query(AssertSqlSafe(rename_sql))
+async fn build_template_db(
+    conn: &mut PgConnection,
+    base_migrator_url: &str,
+    template_db: &str,
+    init_sql: &str,
+    migrator: &Migrator,
+) {
+    // Build under another name and rename at the end, so that an interrupted run or a failed
+    // migration never leaves a half-made database that later runs would copy.
+    let building_db = format!("{template_db}{BUILDING_DB_SUFFIX}");
+    for sql in [
+        format!(r#"DROP DATABASE IF EXISTS "{building_db}" WITH (FORCE)"#),
+        format!(r#"CREATE DATABASE "{building_db}""#),
+    ] {
+        sqlx::query(AssertSqlSafe(sql))
             .execute(&mut *conn)
             .await
             .unwrap_or_else(|err| {
-                panic!("failed to publish template database {template_db}: {err}")
+                panic!("failed to create template database {building_db}: {err}")
             });
     }
 
-    sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(lock_key)
-        .execute(&mut *conn)
+    let tpl_url = replace_database_in_url(base_migrator_url, &building_db);
+    let tpl_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&tpl_url)
         .await
-        .expect("release exclusive template lock");
+        .unwrap_or_else(|err| panic!("connect to template database {building_db}: {err}"));
 
-    sqlx::query("SELECT pg_advisory_lock_shared($1)")
-        .bind(lock_key)
+    let rewritten_init = replace_database_identifier(init_sql, &building_db);
+    sqlx::raw_sql(AssertSqlSafe(rewritten_init))
+        .execute(&tpl_pool)
+        .await
+        .unwrap_or_else(|err| {
+            panic!("failed to initialize template database {building_db}: {err}")
+        });
+
+    migrator.run(&tpl_pool).await.unwrap_or_else(|err| {
+        panic!("failed to run migrations on template database {building_db}: {err}")
+    });
+
+    tpl_pool.close().await;
+
+    sqlx::query(
+        r#"
+        SELECT pg_terminate_backend(pid)
+        FROM pg_stat_activity
+        WHERE datname = $1
+          AND pid <> pg_backend_pid()
+        "#,
+    )
+    .bind(&building_db)
+    .execute(&mut *conn)
+    .await
+    .expect("terminate leftover connections on template database");
+
+    let rename_sql = format!(r#"ALTER DATABASE "{building_db}" RENAME TO "{template_db}""#);
+    sqlx::query(AssertSqlSafe(rename_sql))
         .execute(&mut *conn)
         .await
-        .expect("re-acquire shared template lock");
+        .unwrap_or_else(|err| panic!("failed to publish template database {template_db}: {err}"));
+}
+
+/// Drops the templates of other schemas, because the server keeps them in memory. Those that
+/// another run is copying or building stay. A run that needs a dropped one later builds it again.
+async fn drop_unused_templates(conn: &mut PgConnection, template_db: &str) {
+    let others: Vec<String> = sqlx::query_scalar(
+        "SELECT datname FROM pg_database WHERE starts_with(datname, $1) AND datname <> $2",
+    )
+    .bind(TEMPLATE_DB_PREFIX)
+    .bind(template_db)
+    .fetch_all(&mut *conn)
+    .await
+    .expect("list template databases");
+
+    for other in others {
+        let Some(lock_key) = template_lock_key(&other) else {
+            continue;
+        };
+        let unused: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(lock_key)
+            .fetch_one(&mut *conn)
+            .await
+            .expect("try to acquire exclusive template lock");
+        if !unused {
+            continue;
+        }
+
+        let drop_sql = format!(r#"DROP DATABASE IF EXISTS "{other}" WITH (FORCE)"#);
+        if let Err(err) = sqlx::query(AssertSqlSafe(drop_sql))
+            .execute(&mut *conn)
+            .await
+        {
+            // Not worth a failed test: the template only takes up memory.
+            eprintln!("failed to drop unused template database {other}: {err}");
+        }
+
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
+            .await
+            .expect("release exclusive template lock");
+    }
 }
 
 async fn create_database_with_retry(conn: &mut PgConnection, create_sql: &str) {
@@ -627,33 +691,36 @@ fn replace_database_in_url(url: &str, database: &str) -> String {
     }
 }
 
-/// Host port of the local PostgreSQL container: `POSTGRES_PORT` (the variable `compose.yaml` publishes
-/// the port with, read from the process environment or `apps/api/.env`), or 5432. Keeps the default
-/// URLs below on this checkout's database when another checkout or worktree owns the default port.
-fn postgres_port() -> u16 {
-    match env_or_dotenv_for_tests("POSTGRES_PORT") {
+/// Host port of the local `postgres-test` container: `TEST_POSTGRES_PORT` (the variable
+/// `compose.yaml` publishes the port with, read from the process environment or `apps/api/.env`), or
+/// 5433. Keeps the default URLs below on this checkout's container when another checkout or worktree
+/// owns the default port.
+fn test_postgres_port() -> u16 {
+    match env_or_dotenv_for_tests("TEST_POSTGRES_PORT") {
         Some(raw) => {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
-                return 5432;
+                return 5433;
             }
             let port = trimmed.parse::<u16>().unwrap_or_else(|err| {
-                panic!("POSTGRES_PORT must be a valid TCP port (1-65535), got {trimmed:?}: {err}")
+                panic!(
+                    "TEST_POSTGRES_PORT must be a valid TCP port (1-65535), got {trimmed:?}: {err}"
+                )
             });
             assert!(
                 port > 0,
-                "POSTGRES_PORT must be a valid TCP port (1-65535), got {trimmed:?}"
+                "TEST_POSTGRES_PORT must be a valid TCP port (1-65535), got {trimmed:?}"
             );
             port
         }
-        None => 5432,
+        None => 5433,
     }
 }
 
 fn local_database_url(user: &str, password: &str) -> String {
     format!(
         "postgres://{user}:{password}@127.0.0.1:{}/app",
-        postgres_port()
+        test_postgres_port()
     )
 }
 

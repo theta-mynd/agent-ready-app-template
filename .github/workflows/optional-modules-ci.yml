@@ -83,7 +83,9 @@ jobs:
           POSTGRES_PASSWORD: local-dev-migrator-password
         ports:
           - 5432:5432
+        # In memory, because each test copies a database.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -U migrator -d app"
           --health-interval 5s
           --health-timeout 5s
@@ -199,6 +201,8 @@ jobs:
       - name: Check Rust API Formatting, Clippy, Licenses, Migrations & Tests
         env:
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
+          # This job has one server for everything, unlike compose.yaml.
+          TEST_POSTGRES_PORT: "5432"
           # Build where rust-cache looks: the temporary project is outside its workspace.
           CARGO_TARGET_DIR: ${{ github.workspace }}/apps/api/target
           FILES_BUCKET_NAME: ${{ matrix.id == 'files' && 'app-files-ci' || '' }}
