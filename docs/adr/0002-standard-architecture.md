@@ -22,7 +22,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini-4"
-  at: "2026-12-30T19:35:00+09:00"
+  at: "2027-01-02T18:16:00+09:00"
 stale_after: "2027-05-28T00:00:00Z"
 sources:
   - id: cloud-run-direct-vpc
@@ -273,6 +273,7 @@ To keep Playwright E2E tests deterministic without automating Google's productio
 Local development supports both Light and Standard architectures from the same root [compose.yaml](../../compose.yaml) without breaking the existing Light Firestore Emulator workflow:
 
 - **Docker Compose (`standard` profile):** Start PostgreSQL 18 locally with `docker compose --profile standard up -d` (while `docker compose up -d` continues to start only the Light Firestore Emulator). On Windows with `wslc` (which lacks a `compose` subcommand), run a standalone `wslc run` container mounting the PostgreSQL init SQL directory.
+- **A second container for `cargo test` (`postgres-test`):** The same profile also starts `postgres-test` on a port of its own (`5433`). Each integration test of `apps/api` copies a database, and on a disk these copies become slower as the schema grows, so this container keeps its data in memory (`tmpfs`). The development container cannot do that: it would lose its data whenever it stops.
 - **Bootstrap init SQL:** Mounted under `/docker-entrypoint-initdb.d/` to create the `auth` and `app` schemas along with least-privilege `auth_user`, `app_user` (`NOSUPERUSER NOBYPASSRLS`), and `migrator` roles matching Cloud SQL production.
 - **Full local fidelity:** Running `apps/web` (`ARCHITECTURE_VARIANT=standard`) against local `apps/api` and local PostgreSQL bypasses only the GCP metadata server OIDC ID token call (Layer 2); Better Auth DB sessions, `x-app-user-token` HMAC verification (Layer 3), and PostgreSQL `FORCE ROW LEVEL SECURITY` (Layer 4) execute identically to production.
 

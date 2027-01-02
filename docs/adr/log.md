@@ -1,6 +1,7 @@
 # Directory Update Log
 
 ## 2027-01-02
+* **Update**: Documented `postgres-test`, a second PostgreSQL 18 in `compose.yaml` that keeps the databases of `cargo test` in memory, in §5.3 of [ADR-0002](0002-standard-architecture.md), and added it to the services of a derived project in [ADR-0009](0009-optional-modules-architecture.md). Updated their synchronized Japanese mirrors ([docs/ja/adr/0002-standard-architecture.md](../ja/adr/0002-standard-architecture.md), [docs/ja/adr/0009-optional-modules-architecture.md](../ja/adr/0009-optional-modules-architecture.md)).
 * **Update**: Aligned the API anchors in [ADR-0009](0009-optional-modules-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0009-optional-modules-architecture.md](../ja/adr/0009-optional-modules-architecture.md)) with `apps/api` as a Cargo workspace: `src/main.rs` moved to `server/src/main.rs` and `tests/common/mod.rs` to `test-support/src/lib.rs`, `build.rs` lists the directories of `proto/` that the library compiles (`api-proto-packages`), `Domain` holds what a domain crate adds to the app (`api-domain-fields`), and modules can add test helpers to `test-support` (`api-test-dependencies`, `api-test-mods`). `add` now stops in projects from `v0.12.2` or earlier, which have `apps/api` as a single crate. Updated the path of the `db::ACQUIRE_TIMEOUT` user in [ADR-0004](0004-aws-standard-architecture.md) and its synchronized Japanese mirror ([docs/ja/adr/0004-aws-standard-architecture.md](../ja/adr/0004-aws-standard-architecture.md)).
 
 ## 2026-12-31

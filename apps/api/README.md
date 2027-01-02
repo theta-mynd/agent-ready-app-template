@@ -224,6 +224,8 @@ docker compose --profile standard up -d --wait postgres
 
 When finished, stop the container from the repository root with `docker compose --profile standard down` (keeps the named volume; add `-v` to wipe data and re-run `docker/postgres/initdb.d/*.sql`).
 
+`cargo test` does not use this container. It has one of its own, `postgres-test` (see [Testing & Verification](#testing--verification)).
+
 ### 2. Run Embedded SQL Migrations (`--migrate-only`)
 
 Migrations run using the schema-owner `migrator` role (and do **not** require `INTERNAL_API_JWT_SECRET`):
@@ -269,14 +271,14 @@ cd apps/api
 cargo test --lib
 
 # Full suite including PostgreSQL RLS integration tests
-# (requires `docker compose --profile standard up -d --wait postgres`)
+# (requires `docker compose --profile standard up -d --wait postgres-test`)
 cargo test
 
-# When PostgreSQL is published on another host port (e.g. a second checkout or worktree),
-# give `cargo test` the same POSTGRES_PORT, in apps/api/.env or in the shell (the shell wins).
+# When `postgres-test` is published on another host port (e.g. a second checkout or worktree),
+# give `cargo test` the same TEST_POSTGRES_PORT, in apps/api/.env or in the shell (the shell wins).
 # `docker compose` does not read apps/api/.env: pass it the port in the shell or in the root .env.
-#   POSTGRES_PORT=55432 docker compose --profile standard up -d --wait postgres
-#   POSTGRES_PORT=55432 cargo test
+#   TEST_POSTGRES_PORT=55433 docker compose --profile standard up -d --wait postgres-test
+#   TEST_POSTGRES_PORT=55433 cargo test
 # (TEST_MIGRATOR_DATABASE_URL / TEST_APP_DATABASE_URL / TEST_AUTH_DATABASE_URL override the full URLs.
 # The tests create and drop `test_*` databases there, so the migrator role must be allowed to create
 # databases and roles.)
@@ -296,9 +298,9 @@ The tests in `tests/` use `api_test_support::TestApp::new().await`, which gives 
 - `app.admin` connects as `migrator` to arrange or inspect rows directly; `app.pool` connects as `app_user` (`NOBYPASSRLS`) and can be closed to simulate a database outage.
 - `api_test_support::logged(work).await` captures tracing events emitted on the current thread at every level without cross-test subscriber interference.
 
-The `test_*` databases stay on the server (about 8 MB each) so that the next run can reuse the template, and every schema change adds a new template. `docker compose --profile standard down -v` removes them together with the local `app` data.
+The `test_*` databases stay on the server (about 8 MB each) so that the next run can reuse the template. After a schema change, the run that builds the new template drops those of other schemas, except the ones that another run is using. `postgres-test` keeps its data in memory, so all these databases are gone when it stops. The development data in `postgres` is not affected.
 
-The local `compose.yaml` PostgreSQL container enables `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500` for fast parallel database copies (local development/test only — never use these flags in production).
+Both PostgreSQL containers of the local `compose.yaml` enable `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500` for fast parallel database copies, and `postgres-test` also `-c file_copy_method=clone` (local development/test only — never use these flags in production).
 
 > **Tip (password hashing in debug tests):** If your derived project adds a CPU-heavy crate such as `argon2`, debug builds run it unoptimized. Add the snippet below to `apps/api/Cargo.toml` to keep integration tests fast without slowing down the whole dependency build:
 >

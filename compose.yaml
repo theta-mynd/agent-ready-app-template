@@ -14,6 +14,8 @@
 #     docker compose --profile standard up -d
 #     # Or start PostgreSQL only:
 #     docker compose --profile standard up -d postgres
+#     # Or only the PostgreSQL of `cargo test` in apps/api (in memory, empty again after a stop):
+#     docker compose --profile standard up -d postgres-test
 #     # Reset PostgreSQL volume (re-runs docker/postgres/initdb.d/*.sql):
 #     docker compose --profile standard down -v
 #   Host bind address & ports:
@@ -21,7 +23,8 @@
 #     COMPOSE_HOST_IP=0.0.0.0) only when another container or host needs to reach them.
 #     Override host ports when the defaults are taken (e.g. by another checkout or worktree):
 #       FIRESTORE_EMULATOR_PORT (default 8080), POSTGRES_PORT (default 5432),
-#       COSMOS_EMULATOR_PORT (default 8081), COSMOS_EXPLORER_PORT (default 1234)
+#       TEST_POSTGRES_PORT (default 5433), COSMOS_EMULATOR_PORT (default 8081),
+#       COSMOS_EXPLORER_PORT (default 1234)
 #     POSTGRES_PORT=55432 docker compose --profile standard up -d postgres
 #     # Or put the variables in a root `.env` file; Compose reads it automatically.
 #   Compose names the project after this directory, so each checkout gets its own
@@ -49,6 +52,7 @@
 #       -v "$PWD/docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro" \
 #       postgres:18-alpine \
 #       postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
+#     # `cargo test` in apps/api uses a second one: --name postgres-test -p 127.0.0.1:5433:5432
 # arat:module:compose-wslc
 
 services:
@@ -119,6 +123,44 @@ services:
     volumes:
       # PostgreSQL 18+ official image stores PGDATA under /var/lib/postgresql/18/docker
       - postgres-data:/var/lib/postgresql
+      - ./docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migrator -d app"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The PostgreSQL of `cargo test` in apps/api. Each test copies a database, so this one keeps its
+  # data in memory. `postgres` cannot: it would lose the development data whenever it stops.
+  postgres-test:
+    image: postgres:18-alpine
+    profiles:
+      - standard
+    # Local development and test speed tuning only — never use in production.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=500
+      # Copies databases faster in memory, but slower on a disk.
+      - -c
+      - file_copy_method=clone
+    ports:
+      - "${COMPOSE_HOST_IP:-127.0.0.1}:${TEST_POSTGRES_PORT:-5433}:5432"
+    environment:
+      # Local development dummy credentials only — never use in production.
+      POSTGRES_DB: app
+      POSTGRES_USER: migrator
+      POSTGRES_PASSWORD: local-dev-migrator-password
+    tmpfs:
+      # PostgreSQL 18+ official image stores PGDATA under /var/lib/postgresql/18/docker
+      - /var/lib/postgresql
+    volumes:
       - ./docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U migrator -d app"]

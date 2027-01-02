@@ -1709,11 +1709,13 @@ function standardComposeYaml(): string {
 #
 # macOS / Linux (Docker Compose):
 #   docker compose up -d
+#   # Or only the PostgreSQL of \`cargo test\` in apps/api (in memory, empty again after a stop):
+#   docker compose up -d postgres-test
 #   # Reset PostgreSQL volume (re-runs docker/postgres/initdb.d/*.sql):
 #   docker compose down -v
 #   # Binds to 127.0.0.1 by default (set COMPOSE_HOST_IP to expose on another interface).
-#   # Host port (override when 5432 is taken, e.g. by another checkout or worktree):
-#   POSTGRES_PORT=55432 docker compose up -d
+#   # Host ports (override when 5432 / 5433 are taken, e.g. by another checkout or worktree):
+#   POSTGRES_PORT=55432 TEST_POSTGRES_PORT=55433 docker compose up -d
 #
 # Windows (WSL Containers / \`wslc\` — standalone \`run\` until compose support lands):
 #   wslc run -d --rm --name postgres -p 127.0.0.1:5432:5432 \\
@@ -1723,6 +1725,7 @@ function standardComposeYaml(): string {
 #     -v "$PWD/docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro" \\
 #     postgres:18-alpine \\
 #     postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
+#   # \`cargo test\` in apps/api uses a second one: --name postgres-test -p 127.0.0.1:5433:5432
 # arat:module:compose-wslc
 
 services:
@@ -1749,6 +1752,42 @@ services:
     volumes:
       # PostgreSQL 18+ official image stores PGDATA under /var/lib/postgresql/18/docker
       - postgres-data:/var/lib/postgresql
+      - ./docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migrator -d app"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The PostgreSQL of \`cargo test\` in apps/api. Each test copies a database, so this one keeps its
+  # data in memory. \`postgres\` cannot: it would lose the development data whenever it stops.
+  postgres-test:
+    image: postgres:18-alpine
+    # Local development and test speed tuning only — never use in production.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=500
+      # Copies databases faster in memory, but slower on a disk.
+      - -c
+      - file_copy_method=clone
+    ports:
+      - "\${COMPOSE_HOST_IP:-127.0.0.1}:\${TEST_POSTGRES_PORT:-5433}:5432"
+    environment:
+      # Local development dummy credentials only — never use in production.
+      POSTGRES_DB: app
+      POSTGRES_USER: migrator
+      POSTGRES_PASSWORD: local-dev-migrator-password
+    tmpfs:
+      # PostgreSQL 18+ official image stores PGDATA under /var/lib/postgresql/18/docker
+      - /var/lib/postgresql
+    volumes:
       - ./docker/postgres/initdb.d:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U migrator -d app"]
@@ -2722,7 +2761,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			writeTextFilePreservingModuleBlocks(composePath, standardComposeYaml())
 		);
 
-		// The generated Standard compose.yaml has a single `postgres` service and no profiles.
+		// The generated Standard compose.yaml has no profiles, so `up -d` starts every service.
 		for (const relPath of [
 			'apps/web/src/lib/server/standard/index.ts',
 			'apps/web/README.md',
@@ -2758,6 +2797,11 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				writeFileSync(
 					fullPath,
 					src
+						// Before the command of `postgres`, which is the start of this one.
+						.replaceAll(
+							'docker compose --profile standard up -d --wait postgres-test',
+							'docker compose up -d --wait postgres-test'
+						)
 						.replaceAll(
 							'docker compose --profile standard up -d --wait postgres',
 							'docker compose up -d --wait'

@@ -196,6 +196,7 @@ Playwright 等の E2E テストで Google 本番 OAuth を自動化せずに正�
 ルートの [compose.yaml](../../../compose.yaml) において、Light 構成の Firestore Emulator 開発体験を壊さずに Standard 構成のローカル PostgreSQL 18 環境を共存させる。
 
 - **Docker Compose（`standard` プロファイル）:** `docker compose --profile standard up -d` で PostgreSQL 18 コンテナを起動する（従来の `docker compose up -d` は Light 用の Firestore Emulator のみを起動）。Windows の `wslc`（`compose` サブコマンドなし）環境では、初期化 SQL ディレクトリをマウントした単発 `wslc run` コマンドを提供する。
+- **`cargo test` 用の 2 つ目のコンテナ（`postgres-test`）:** 同じプロファイルで、別ポート（`5433`）の `postgres-test` も起動する。`apps/api` の結合テストは 1 件ごとにデータベースをコピーし、ディスク上ではスキーマが大きくなるほどコピーが遅くなるため、このコンテナはデータをメモリ（`tmpfs`）に置く。開発用コンテナは、停止のたびにデータが消えてしまうため、同じ形にはできない。
 - **初期化 SQL ブートストラップ:** `/docker-entrypoint-initdb.d/` により、`auth` / `app` スキーマおよび最小権限ロール（`auth_user`、`app_user` `NOSUPERUSER NOBYPASSRLS`、`migrator`）を本番 Cloud SQL と同一構造で自動作成する。
 - **本番同等のローカル検証:** ローカルで `apps/web`（`ARCHITECTURE_VARIANT=standard`）から `apps/api`・PostgreSQL へ接続する場合、バイパスするのは GCP メタデータサーバーからの OIDC ID Token 取得（Layer 2）のみであり、Better Auth DB セッション・`x-app-user-token` 署名検証（Layer 3）・PostgreSQL `FORCE ROW LEVEL SECURITY`（Layer 4）は本番と同一ロジックで動作する。
 
