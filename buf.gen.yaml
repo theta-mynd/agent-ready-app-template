@@ -4,8 +4,8 @@ version: v2
 # - TypeScript (apps/web): Generated with protoc-gen-es v2 into
 #   apps/web/src/lib/gen so @connectrpc/connect v2 and @bufbuild/protobuf v2
 #   can consume the message and service descriptors directly.
-# - Rust (apps/api): Compiled directly from proto/ at build time inside
-#   apps/api/build.rs (via prost-build / Connect RPC codegen), so no
+# - Rust (apps/api): Compiled directly from proto/ at build time by the
+#   build.rs of each crate (via prost-build / Connect RPC codegen), so no
 #   pre-generated Rust stubs need to be emitted by Buf.
 clean: true
 plugins:

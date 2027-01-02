@@ -204,6 +204,12 @@ impl OrchestrationStep for Charge {
 runtime.register_workflow(Arc::new(crate::service::order_flow::PlaceOrder));
 ```
 
+A domain crate ("Domain crates" in `apps/api/README.md`) cannot be named there. It puts its workflows into its `Domain`, from which the server and `TestApp::with_domains` register them:
+
+```rust
+domain.workflows.push(Arc::new(PlaceOrder));
+```
+
 Keep in mind:
 
 - `build_steps` runs before a request is stored and again on every retry. Check the request there, and give the same steps for the same request.

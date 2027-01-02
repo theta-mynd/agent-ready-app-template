@@ -1,0 +1,18 @@
+[package]
+name = "api-server"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "agent-ready-app-api"
+path = "src/main.rs"
+# The library has the same name: `cargo doc` would write the one over the other.
+doc = false
+
+[dependencies]
+agent-ready-app-api = { path = ".." }
+axum = "0.8"
+sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "postgres"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

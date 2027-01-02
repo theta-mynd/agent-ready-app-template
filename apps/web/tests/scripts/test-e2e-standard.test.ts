@@ -786,6 +786,22 @@ describe('parseCargoBinaryPath', () => {
 		);
 	});
 
+	it('picks the workspace package that has the binary, in any order', () => {
+		const library = { name: 'demo-api', targets: [{ name: 'demo_api', kind: ['lib'] }] };
+		const server = { name: 'api-server', targets: [{ name: 'demo-api', kind: ['bin'] }] };
+		const worker = { name: 'worker', targets: [{ name: 'worker', kind: ['bin'] }] };
+		for (const packages of [
+			[library, server],
+			[server, library],
+			[library, worker, { ...server, default_run: 'demo-api' }]
+		]) {
+			const metadata = JSON.stringify({ target_directory: '/repo/apps/api/target', packages });
+			expect(parseCargoBinaryPath(metadata, '/fallback', 'linux')).toBe(
+				join('/repo/apps/api/target', 'debug', 'demo-api')
+			);
+		}
+	});
+
 	it('throws on invalid JSON or empty package list', () => {
 		expect(() => parseCargoBinaryPath('not-json', '/fallback')).toThrow(
 			'Failed to parse cargo metadata JSON'

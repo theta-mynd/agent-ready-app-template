@@ -104,12 +104,13 @@ jobs:
       - name: Check Formatting (cargo fmt)
         if: steps.check-api.outputs.exists == 'true'
         working-directory: apps/api
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Lint with Clippy
         if: steps.check-api.outputs.exists == 'true'
         working-directory: apps/api
-        run: cargo clippy --all-targets -- -D warnings
+        # Without --workspace, a crate that is missing from `default-members` (Cargo.toml) is left out.
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Install cargo-about
         if: steps.check-api.outputs.exists == 'true'
@@ -124,7 +125,7 @@ jobs:
           if [ -f "about.toml" ]; then
             tmp="$(mktemp)"
             trap 'rm -f "$tmp"' EXIT
-            cargo about generate --locked --fail -o "$tmp" about.hbs
+            cargo about generate --locked --fail --manifest-path server/Cargo.toml -o "$tmp" about.hbs
             diff -u THIRD_PARTY_LICENSES.txt "$tmp"
           fi
 
@@ -144,4 +145,4 @@ jobs:
           MIGRATOR_DATABASE_URL: postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app
           INTERNAL_API_JWT_SECRET: ci-test-internal-jwt-secret-minimum-32-bytes
           # arat:module:ci-api-test-env
-        run: cargo test --all-targets
+        run: cargo test --workspace --all-targets

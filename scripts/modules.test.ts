@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -94,6 +95,8 @@ function writeMinimalProject(root: string, files: Record<string, string> = {}, c
 	const infra = { aws: 'infra/lib/app.ts', azure: 'infra/main.bicep', gcp: 'infra/cloud_sql.tf' };
 	const all: Record<string, string> = {
 		'apps/api/Cargo.toml': '[package]\nname = "acme-app-api"\n',
+		'apps/api/server/Cargo.toml': '',
+		'apps/api/test-support/Cargo.toml': '',
 		'apps/web/src/lib/server/standard/index.ts': '',
 		[infra[cloud as keyof typeof infra]]: '',
 		...files
@@ -676,6 +679,23 @@ describe('optional module installation (--with, add, idempotency, fallback)', ()
 		}
 	});
 
+	it('writes nothing into a project whose API is still a single crate', async () => {
+		const projectDir = makeTempDir('arat-proj-single-crate-');
+		try {
+			writeMinimalProject(projectDir);
+			for (const dir of ['server', 'test-support']) {
+				rmSync(join(projectDir, 'apps/api', dir), { recursive: true });
+			}
+			const before = readdirSync(projectDir, { recursive: true });
+			await expect(
+				runAddCli(['files', '--dir', projectDir, '--yes'], REPO_ROOT)
+			).rejects.toThrow('#v0.12.2 add <module>');
+			expect(readdirSync(projectDir, { recursive: true })).toEqual(before);
+		} finally {
+			rmSync(projectDir, { recursive: true, force: true });
+		}
+	});
+
 	it('rejects a manifest that uses an anchor twice or an invalid anchor', () => {
 		const patch = { kind: 'anchor' as const, target: 'apps/api/src/lib.rs', content: 'x' };
 		for (const [anchors, message] of [
@@ -1113,7 +1133,7 @@ describe('real modules/ catalog end-to-end installation', () => {
 		};
 
 		const [current, ...otherCurrent] = planCargoPatches(cargo);
-		expect(otherCurrent).toEqual([]);
+		expect(otherCurrent.filter((patch) => patch.kind !== 'patch')).toEqual([]);
 		expect(current.kind).toBe('patch');
 		expect(current.nextContent?.match(/^chrono\s*=/gm)?.length).toBe(1);
 
@@ -1153,6 +1173,13 @@ describe('real modules/ catalog end-to-end installation', () => {
 				expect(cargo).toContain('aws-sdk-dynamodb');
 				expect(cargo).toContain('redis =');
 				expect(cargo).toContain('aws-sigv4 =');
+				// The API compiles only the directories that its build script lists.
+				const buildRs = readFileSync(join(combinedRoot, 'apps/api/build.rs'), 'utf8');
+				for (const entry of readdirSync(join(combinedRoot, 'proto'), { withFileTypes: true })) {
+					if (entry.isDirectory()) expect(buildRs).toContain(`"${entry.name}",`);
+				}
+				const libRs = readFileSync(join(combinedRoot, 'apps/api/src/lib.rs'), 'utf8');
+				expect(libRs.includes('pub workflows:')).toBe(order.includes('orchestration'));
 				const networkStack = readFileSync(
 					join(combinedRoot, 'infra/lib/network-stack.ts'),
 					'utf8'

@@ -219,13 +219,13 @@ jobs:
           cd "$PROJECT_DIR/apps/api"
           if [ "${{ matrix.id }}" = "files" ] || [ "${{ matrix.id }}" = "kvs" ] || [ "${{ matrix.id }}" = "cache" ]; then
             cargo check
-            cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs
+            cargo about generate --locked --fail --manifest-path server/Cargo.toml -o THIRD_PARTY_LICENSES.txt about.hbs
           fi
-          cargo fmt --check
+          cargo fmt --all --check
           cargo clippy --all-targets -- -D warnings
           tmp="$(mktemp)"
           trap 'rm -f "$tmp"' EXIT
-          cargo about generate --locked --fail -o "$tmp" about.hbs
+          cargo about generate --locked --fail --manifest-path server/Cargo.toml -o "$tmp" about.hbs
           diff -u THIRD_PARTY_LICENSES.txt "$tmp"
           DATABASE_URL="postgres://migrator:local-dev-migrator-password@127.0.0.1:5432/app" \
             cargo run -- --migrate-only

@@ -65,14 +65,15 @@ modules/<id>/
   - `--dry-run` はファイル変更を一切行わずに、新規作成・アンカーパッチ・適用済みスキップ・手動適用フォールバックの内容をプレビューする。
 - **プロジェクトメタデータと既存プロジェクト検出:**
   - `init.ts` / `scaffold.ts` は `{ templateVersion, variant, cloud, name, modules }` を記録した `.arat.json` を書き出す。
-  - `.arat.json` がない既存プロジェクト（`v0.11.x` / `v0.12.0` 由来など）でも、`add.ts` が `apps/api/Cargo.toml` から crate 名、`infra/` からクラウド種別を検出（`--cloud` / `--name` で上書き可）して動作する。クラウドは推測しない。`infra/` がどのクラウドにも一致しない場合は `--cloud` が必須であり、複数に一致する場合（`init` 前のこのリポジトリ）は処理を中止する。これらのプロジェクトにはアンカーもないため、`add.ts` はモジュールのファイルを作成し、共有ファイルの編集はすべて手動適用になる（2.3 のルール 2）。
+  - `.arat.json` がない既存プロジェクト（コミットしていなかった場合など）でも、`add.ts` が `apps/api/Cargo.toml` から crate 名、`infra/` からクラウド種別を検出（`--cloud` / `--name` で上書き可）して動作する。クラウドは推測しない。`infra/` がどのクラウドにも一致しない場合は `--cloud` が必須であり、複数に一致する場合（`init` 前のこのリポジトリ）は処理を中止する。
+  - `v0.12.2` 以前に由来するプロジェクトの `apps/api` は 1 つのクレートで、モジュールが変更する `server/` と `test-support/` のクレートがない。`add.ts` は何も書き込む前に停止し、`v0.12.2` のモジュールを追加するコマンドを表示する。2.3 のルール 2 のままでは、モジュールが途中まで入り、存在しないファイルの手動適用が残るため。
 - **識別子とパスのリライト:** コピーファイルおよびパッチ断片は `scripts/init.ts` と同じ決定的ヘルパーで `agent_ready_app_api`・`agent-ready-app`・CDK の `prefix` / `stackPrefix` を置換する。派生プロジェクトでは `infra/aws/standard/` の内容が `infra/` 直下に置かれる（`promoteInfraDirectory`）ため、`files/` とアンカーのパスにも同じ対応付けを適用する。
 
 ### 2.3 アンカーベースの冪等パッチ適用と推測しないフォールバック
 
 共有統合ファイルに、オプションモジュール差し込み用の控えめなコメントアンカーを配置します。
 
-- **API（`apps/api/`）:** `Cargo.toml`・`src/lib.rs`（`AppState`・`build_router`）・`src/main.rs`・`src/config.rs`・`.env.example`・`tests/common/mod.rs`（`TestApp` が `AppState` を独自に構築するため、新しいフィールドがここにないと結合テストが 1 つもコンパイルできない）。新しい `.proto` ファイルにアンカーは不要（`build.rs` と `buf.yaml` が `proto/` 以下をすべて対象にする）。
+- **API（`apps/api/`）:** `Cargo.toml`・`build.rs`（ライブラリがコンパイルする `proto/` のディレクトリ一覧）・`src/lib.rs`（`AppState`・`Domain`・`build_router`）・`server/src/main.rs`・`src/config.rs`・`.env.example`・`test-support/`（`TestApp` が `AppState` を独自に構築するため、新しいフィールドがここにないと結合テストが 1 つもコンパイルできない。モジュールは、自身を使うドメインのテスト用の補助もここに追加できる）。`Domain` は、ライブラリの外のクレートがアプリに追加するもの。ライブラリからそのクレートは使えないため、そこから何かを受け取るモジュール（`orchestration` のワークフロー）は `Domain` にフィールドを追加する。`buf.yaml` にアンカーは不要（`proto/` 以下をすべて対象にする）。
 - **ローカル & CI:** `compose.yaml`（Docker Compose および Windows `wslc run` コメント）・`.github/workflows/rust-api-ci.yml`（Valkey クラスターモードなど初期化が必要なコンテナ向けの `ci-api-setup` を含む）・`.github/workflows/web-app-ci.yml`（`standard-e2e` のサービスコンテナ・`ci-e2e-setup`・env）。`apps/web/scripts/test-e2e-standard.ts` にアンカーは不要。派生プロジェクトでは `compose.yaml` の全サービス（`postgres` と導入済みモジュールのサービスだけ）を起動する。このリポジトリでは `--profile standard` で `firestore-emulator` も選択されるため、`postgres` だけを起動する。
 - **IaC（`infra/aws/standard/`）:** `lib/app.ts`（スタックを組み立てる。`bin/app.ts` は呼び出すだけ）・`lib/config.ts`・`lib/service-stack.ts`（`apiService` 作成後の `cdk-service-connections` を含む）、モジュールがゲートウェイエンドポイントを必要とする場合（`kvs`）は `lib/network-stack.ts`、スタックの一覧を厳密に検査する `test/stacks.test.ts`。
 - **Web（`apps/web/`、モジュールが必要とする場合のみ）:** `.env.example`・`src/env.ts`（`vite dev` はここで宣言した変数だけを `$app/env/private` に渡す）・`src/lib/server/standard/api-client.ts`（モジュールが追加する RPC のクライアント）・`src/lib/server/security-headers.ts`（`files` のバケット用の CSP）。
@@ -123,7 +124,7 @@ modules/<id>/
   1. すべての `modules/*/module.json` スキーマと、参照アンカーの存在確認。アンカーはこのリポジトリだけでなく、新しく生成した Standard プロジェクトで確認する（2.3 を参照）。
   2. 一時 Standard プロジェクトを **`--with=<id>`** で生成し、未選択モジュールの残骸がないことを確認。
   3. 別の一時 Standard プロジェクトへ後付け **`add <id>`** を実行し、再実行で差分ゼロ（冪等性）になること、アンカー削除時に推測せず手動適用案内を出力することを確認。
-  4. 表示された再生成コマンドを実行してから、`cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・ローカル代替コンテナに対する結合テスト、ライセンス表記と TypeScript スタブの検査、Web フックを持つモジュールの検証、AWS モジュールの `cdk` lint/check/test を実行。
+  4. 表示された再生成コマンドを実行してから、`cargo fmt --all --check`・`cargo clippy --all-targets -- -D warnings`・ローカル代替コンテナに対する結合テスト、ライセンス表記と TypeScript スタブの検査、Web フックを持つモジュールの検証、AWS モジュールの `cdk` lint/check/test を実行。
 
 基盤の PR（`#434`）は、手順 1〜3 をテスト用モジュールで検証します（`Scripts CI` の `bun run test:modules`）。手順 4 を含む実際のモジュールの検証は、`.github/workflows/optional-modules-ci.yml`（`Optional Modules CI`、`#439` で追加）で実行します。
 
@@ -173,7 +174,7 @@ modules/<id>/
   - 陳腐化防止 CI によりアンカー乖離やビルド破損をリリース前に検知できる。
 - **トレードオフ:**
   - Standard の主要ファイル（2.3 の一覧）と `scripts/init.ts` 内の文字列に、小さく明瞭なアンカーコメントを維持する必要がある。
-  - 本 ADR の実装前に生成したプロジェクトにはアンカーがない。`add` はファイルを作成し、それ以外の編集内容を表示する。
+  - `v0.12.2` 以前に由来するプロジェクトは、現在のモジュールを使えない。使えるのは、そのバージョンのモジュールだけ（2.2）。
   - `modules/**` やアンカーファイル変更時のモジュール検証 CI 実行時間が増える（パスフィルターで限定）。
 - **各モジュールの PR で確定する論点:**
   - *（`#439` で確定）* スケールトゥゼロ環境（GCP Cloud Run Standard / Azure `dev`）における `orchestration` の未完了処理は、追加費用 `$0` で同じ `request_id` の次回リクエストにより必ず再開する。リクエストの合間にも CPU が割り当てられるインスタンスでは、定期リカバリワーカー（`ORCHESTRATION_RECOVERY_INTERVAL_SECS`、既定 `30`）も併用する。GCP で再試行なしの自動復旧が必要な場合のみ、`min_instance_count = 1` と `cpu_idle = false` の両方を設定する（最小インスタンスだけでは、リクエストの合間に CPU が割り当てられない）か、定期トリガーを追加する。

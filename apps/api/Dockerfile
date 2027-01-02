@@ -35,14 +35,11 @@ RUN set -eu; \
 
 WORKDIR /workspace/apps/api
 
-# Copy shared Protobuf contracts preserving the `../../proto` layout expected by build.rs.
+# Copy shared Protobuf contracts preserving the `../../proto` layout expected by the build scripts.
 COPY proto /workspace/proto
 
-# Copy crate manifests and build scripts.
-COPY apps/api/Cargo.toml apps/api/Cargo.lock ./
-COPY apps/api/build.rs ./
-COPY apps/api/migrations ./migrations
-COPY apps/api/src ./src
+# Copy the whole Cargo workspace, so that a new crate needs no line here.
+COPY apps/api ./
 
 RUN set -eu; \
     case "${TARGETARCH}" in \
@@ -72,7 +69,7 @@ RUN set -eu; \
     else \
         strip_bin="strip"; \
     fi; \
-    cargo build --release --locked --target "${rust_target}"; \
+    cargo build --release --locked -p api-server --target "${rust_target}"; \
     "${strip_bin}" "/workspace/apps/api/target/${rust_target}/release/agent-ready-app-api"; \
     cp "/workspace/apps/api/target/${rust_target}/release/agent-ready-app-api" /workspace/agent-ready-app-api
 

@@ -88,25 +88,25 @@
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-server-setup",
       "content": "let cache = match config.cache_endpoint.as_deref() {\n    Some(endpoint) => {\n        use agent_ready_app_api::cache::{CacheIamAuth, CacheSettings, CacheStore};\n        let iam_auth = config\n            .cache_cluster_name\n            .clone()\n            .zip(config.cache_iam_user.clone())\n            .map(|(cluster_name, user_id)| CacheIamAuth {\n                cluster_name,\n                user_id,\n                region: config.cache_aws_region.clone(),\n            });\n        let settings =\n            CacheSettings::new(endpoint, config.cache_port, config.cache_tls, iam_auth);\n        let store = CacheStore::from_settings(settings).await?;\n        Arc::new(store)\n    }\n    None => Arc::new(agent_ready_app_api::cache::CacheStore::disabled()),\n};"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-state-init",
       "content": "cache,"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/tests/common/mod.rs",
+      "target": "apps/api/test-support/src/lib.rs",
       "anchor": "arat:module:api-test-setup",
       "content": "let cache = match env_or_dotenv_for_tests(\"CACHE_ENDPOINT\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n{\n    Some(endpoint) => {\n        use agent_ready_app_api::cache::{CacheIamAuth, CacheSettings, CacheStore};\n        let setting = |name| {\n            env_or_dotenv_for_tests(name)\n                .map(|raw| raw.trim().to_string())\n                .filter(|raw| !raw.is_empty())\n        };\n        let port = setting(\"CACHE_PORT\")\n            .map(|raw| raw.parse::<u16>().expect(\"valid CACHE_PORT\"))\n            .unwrap_or(6379);\n        let tls = setting(\"CACHE_TLS\")\n            .map(|raw| matches!(raw.to_ascii_lowercase().as_str(), \"true\" | \"1\"))\n            .unwrap_or(false);\n        let region =\n            setting(\"CACHE_AWS_REGION\").unwrap_or_else(|| \"ap-northeast-1\".to_string());\n        let iam_auth = setting(\"CACHE_CLUSTER_NAME\")\n            .zip(setting(\"CACHE_IAM_USER\"))\n            .map(|(cluster_name, user_id)| CacheIamAuth {\n                cluster_name,\n                user_id,\n                region,\n            });\n        let settings = CacheSettings::new(endpoint, port, tls, iam_auth);\n        let store = CacheStore::from_settings(settings)\n            .await\n            .expect(\"initialize test CacheStore\");\n        Arc::new(store)\n    }\n    None => Arc::new(agent_ready_app_api::cache::CacheStore::disabled()),\n};"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/tests/common/mod.rs",
+      "target": "apps/api/test-support/src/lib.rs",
       "anchor": "arat:module:api-test-state-init",
       "content": "cache,"
     },
@@ -184,7 +184,7 @@
     }
   ],
   "postInstallCommands": [
-    "cd apps/api && cargo check && cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs",
+    "cd apps/api && cargo check && cargo about generate --locked --fail --manifest-path server/Cargo.toml -o THIRD_PARTY_LICENSES.txt about.hbs",
     "cd infra && bun install && bun run lint && bun run check && bun run test"
   ]
 }

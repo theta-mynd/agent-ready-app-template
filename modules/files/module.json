@@ -30,8 +30,8 @@
       "target": "apps/api/src/files/rpc.rs"
     },
     {
-      "source": "apps/api/tests/files/mod.rs",
-      "target": "apps/api/tests/files/mod.rs"
+      "source": "apps/api/test-support/src/files.rs",
+      "target": "apps/api/test-support/src/files.rs"
     },
     {
       "source": "apps/api/tests/files_integration.rs",
@@ -95,7 +95,13 @@
       "target": "apps/api/Cargo.toml",
       "anchor": "arat:module:api-dev-dependencies",
       "dedupeTomlKeys": true,
-      "content": "http = \"1\"\nhyper = { version = \"1\", features = [\"client\", \"http1\"] }\nhyper-util = { version = \"0.1\", features = [\"tokio\"] }"
+      "content": "http = \"1\""
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/build.rs",
+      "anchor": "arat:module:api-proto-packages",
+      "content": "\"files\","
     },
     {
       "kind": "anchor",
@@ -135,31 +141,44 @@
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-server-setup",
       "content": "let files = match config.files_bucket_name.as_deref() {\n    Some(bucket) => {\n        let store = agent_ready_app_api::files::FileStore::from_settings(\n            pool.clone(),\n            agent_ready_app_api::files::FileStoreSettings {\n                bucket: bucket.to_string(),\n                region: config.files_s3_region.clone(),\n                endpoint_url: config.files_s3_endpoint.clone(),\n                public_endpoint_url: config.files_s3_public_endpoint.clone(),\n                force_path_style: config.files_s3_force_path_style,\n                credentials: config.files_s3_credentials.clone(),\n            },\n        )\n        .await?;\n        // Only the local S3 server has its own keys. It starts without a bucket.\n        if config.files_s3_credentials.is_some() && store.ensure_bucket_exists().await.is_err()\n        {\n            tracing::warn!(\n                \"uploads fail until the local S3 server runs and the API is restarted\"\n            );\n        }\n        Some(Arc::new(store))\n    }\n    None => None,\n};"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-state-init",
       "content": "files: files.as_ref().map(Arc::clone),"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-background-tasks",
       "content": "if let Some(store) = files.as_ref() {\n    if config.files_gc_interval_secs > 0 {\n        let _files_gc = agent_ready_app_api::files::spawn_gc_worker(\n            Arc::clone(store),\n            Duration::from_secs(config.files_gc_interval_secs),\n            Duration::from_secs(config.files_gc_min_age_secs),\n        );\n    }\n}"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/tests/common/mod.rs",
+      "target": "apps/api/test-support/Cargo.toml",
+      "anchor": "arat:module:api-test-dependencies",
+      "dedupeTomlKeys": true,
+      "content": "http = \"1\"\nhyper = { version = \"1\", features = [\"client\", \"http1\"] }\nhyper-util = { version = \"0.1\", features = [\"tokio\"] }\nsha2 = \"0.11\"\nuuid = { version = \"1\", features = [\"v4\", \"serde\"] }"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/test-support/src/lib.rs",
+      "anchor": "arat:module:api-test-mods",
+      "content": "pub mod files;"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/test-support/src/lib.rs",
       "anchor": "arat:module:api-test-setup",
       "content": "let files = match env_or_dotenv_for_tests(\"FILES_BUCKET_NAME\")\n    .map(|raw| raw.trim().to_string())\n    .filter(|raw| !raw.is_empty())\n{\n    Some(bucket) => {\n        let setting = |name| {\n            env_or_dotenv_for_tests(name)\n                .map(|raw| raw.trim().to_string())\n                .filter(|raw| !raw.is_empty())\n        };\n        let endpoint_url = setting(\"FILES_S3_ENDPOINT\");\n        let force_path_style = endpoint_url.is_some();\n        Some(Arc::new(\n            agent_ready_app_api::files::FileStore::from_settings(\n                pool.clone(),\n                agent_ready_app_api::files::FileStoreSettings {\n                    bucket,\n                    region: setting(\"FILES_S3_REGION\")\n                        .unwrap_or_else(|| \"ap-northeast-1\".to_string()),\n                    endpoint_url,\n                    public_endpoint_url: None,\n                    force_path_style,\n                    credentials: setting(\"FILES_S3_ACCESS_KEY_ID\")\n                        .zip(setting(\"FILES_S3_SECRET_ACCESS_KEY\")),\n                },\n            )\n            .await\n            .expect(\"initialize test FileStore\"),\n        ))\n    }\n    None => None,\n};"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/tests/common/mod.rs",
+      "target": "apps/api/test-support/src/lib.rs",
       "anchor": "arat:module:api-test-state-init",
       "content": "files,"
     },
@@ -377,7 +396,7 @@
     }
   ],
   "postInstallCommands": [
-    "cd apps/api && cargo check && cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs",
+    "cd apps/api && cargo check && cargo about generate --locked --fail --manifest-path server/Cargo.toml -o THIRD_PARTY_LICENSES.txt about.hbs",
     "cd apps/web && bun install",
     "PATH=\"$PWD/apps/web/node_modules/.bin:$PATH\" bunx @bufbuild/buf generate",
     "cd infra && bun install && bun run lint && bun run check && bun run test"

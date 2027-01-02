@@ -33,6 +33,14 @@ pub struct AppState {
     // arat:module:api-state-fields
 }
 
+/// What a crate outside this one adds to the app. See "Domain crates" in README.md.
+#[derive(Default)]
+pub struct Domain {
+    /// RPC routes. `build_router` puts them behind the same user-token check as its own routes.
+    pub routes: Router<AppState>,
+    // arat:module:api-domain-fields
+}
+
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
@@ -58,7 +66,10 @@ fn request_span(request: &Request) -> Span {
     )
 }
 
-pub fn build_router(state: AppState) -> Router {
+pub fn build_router(state: AppState, domains: Vec<Domain>) -> Router {
+    let domain_routes = domains
+        .into_iter()
+        .fold(Router::new(), |routes, domain| routes.merge(domain.routes));
     let rpc_routes = Router::new()
         .route(
             "/tenant.v1.TenantService/EnsurePersonalTenant",
@@ -113,6 +124,7 @@ pub fn build_router(state: AppState) -> Router {
             post(service::todo::delete_todo),
         )
         // arat:module:api-rpc-routes
+        .merge(domain_routes)
         .layer(middleware::from_fn_with_state(
             state.jwt_verifier.clone(),
             auth::require_user_token,

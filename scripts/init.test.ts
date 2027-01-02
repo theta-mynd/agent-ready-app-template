@@ -128,7 +128,7 @@ function expectStandardComposeHints(root: string): void {
 	expect(readFileSync(join(root, 'apps/api/README.md'), 'utf8')).toContain(
 		'docker compose up -d --wait'
 	);
-	expect(readFileSync(join(root, 'apps/api/tests/common/mod.rs'), 'utf8')).toContain(
+	expect(readFileSync(join(root, 'apps/api/test-support/src/lib.rs'), 'utf8')).toContain(
 		'docker compose up -d --wait'
 	);
 	for (const rel of [
@@ -136,7 +136,7 @@ function expectStandardComposeHints(root: string): void {
 		'apps/web/README.md',
 		'apps/api/.env.example',
 		'apps/api/README.md',
-		'apps/api/tests/common/mod.rs',
+		'apps/api/test-support/src/lib.rs',
 		'apps/api/tests/rls_integration.rs'
 	]) {
 		expect(readFileSync(join(root, rel), 'utf8')).not.toContain('--profile standard');
@@ -389,6 +389,14 @@ describe('scripts/init end-to-end repository transformations', () => {
 	it('scaffolds a clean GCP Standard project that installs without Firestore/AWS SDK and passes check, unit tests, and build', () => {
 		const tempRoot = createTempRepoCopy();
 		try {
+			// A domain crate from before `init`.
+			const invoice = join(tempRoot, 'apps/api/domains/invoice');
+			mkdirSync(join(invoice, 'src'), { recursive: true });
+			writeFileSync(
+				join(invoice, 'Cargo.toml'),
+				'[dependencies]\nagent-ready-app-api = { path = "../.." }\n'
+			);
+			writeFileSync(join(invoice, 'src/lib.rs'), 'use agent_ready_app_api::Domain;\n');
 			runInit({
 				variant: 'standard',
 				cloud: 'gcp',
@@ -655,11 +663,20 @@ describe('scripts/init end-to-end repository transformations', () => {
 			expect(readFileSync(join(tempRoot, 'apps/api/Cargo.toml'), 'utf8')).toContain(
 				'name = "demo-std-app-api"'
 			);
-			expect(readFileSync(join(tempRoot, 'apps/api/Cargo.lock'), 'utf8')).toContain(
-				'name = "demo-std-app-api"'
-			);
+			const apiCargoLock = readFileSync(join(tempRoot, 'apps/api/Cargo.lock'), 'utf8');
+			expect(apiCargoLock).toContain('name = "demo-std-app-api"');
+			expect(apiCargoLock).not.toContain('agent-ready-app-api');
+			// The other crates of the workspace keep their names and follow the library's.
+			const apiServerToml = readFileSync(join(tempRoot, 'apps/api/server/Cargo.toml'), 'utf8');
+			expect(apiServerToml).toContain('name = "api-server"');
+			expect(apiServerToml).toContain('[[bin]]\nname = "demo-std-app-api"');
+			for (const crate of ['server', 'test-support', 'domains/invoice']) {
+				const manifest = readFileSync(join(tempRoot, `apps/api/${crate}/Cargo.toml`), 'utf8');
+				expect(manifest).toContain('\ndemo-std-app-api = { path = "..');
+				expect(manifest).not.toContain('agent-ready-app-api');
+			}
 			// The renamed package's library crate is `demo_std_app_api`; Rust sources must import it by that name.
-			expect(readFileSync(join(tempRoot, 'apps/api/src/main.rs'), 'utf8')).toContain(
+			expect(readFileSync(join(tempRoot, 'apps/api/server/src/main.rs'), 'utf8')).toContain(
 				'use demo_std_app_api::'
 			);
 			expect(readFileSync(join(tempRoot, 'apps/api/tests/rls_integration.rs'), 'utf8')).toContain(
@@ -668,6 +685,10 @@ describe('scripts/init end-to-end repository transformations', () => {
 			for (const file of collectRustFiles(join(tempRoot, 'apps/api'))) {
 				expect(readFileSync(file, 'utf8')).not.toContain('agent_ready_app_api');
 			}
+			const apiReadme = readFileSync(join(tempRoot, 'apps/api/README.md'), 'utf8');
+			expect(apiReadme).toContain('use demo_std_app_api::');
+			expect(apiReadme).toContain('demo-std-app-api = { path = "../.." }');
+			expect(apiReadme).not.toContain('agent_ready_app_api');
 			const apiEnvExample = readFileSync(join(tempRoot, 'apps/api/.env.example'), 'utf8');
 			expect(apiEnvExample).toContain('demo_std_app_api=debug');
 			expect(apiEnvExample).not.toContain('agent_ready_app_api');

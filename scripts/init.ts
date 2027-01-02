@@ -2748,7 +2748,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 
 		for (const relPath of [
 			'apps/api/README.md',
-			'apps/api/tests/common/mod.rs',
+			'apps/api/test-support/src/lib.rs',
 			'apps/api/tests/rls_integration.rs'
 		]) {
 			const fullPath = join(root, relPath);
@@ -3481,6 +3481,23 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 			});
 		}
 
+		// The crates next to the library depend on it by name, and the server names the binary after it.
+		const domainsPath = join(root, 'apps/api/domains');
+		const domains = existsSync(domainsPath) ? readdirSync(domainsPath).sort() : [];
+		for (const dir of ['server', 'test-support', ...domains.map((name) => `domains/${name}`)]) {
+			const relPath = `apps/api/${dir}/Cargo.toml`;
+			const fullPath = join(root, relPath);
+			if (!willKeepApi || !existsSync(fullPath)) continue;
+			addWrite(relPath, `Update Rust API crate name to "${slug}-api"`, () => {
+				const src = readFileSync(fullPath, 'utf8');
+				writeFileSync(
+					fullPath,
+					src.replace(/^(name = ")?agent-ready-app-api\b/gm, `$1${slug}-api`),
+					'utf8'
+				);
+			});
+		}
+
 		const apiCargoLockPath = join(root, 'apps/api/Cargo.lock');
 		if (willKeepApi && existsSync(apiCargoLockPath)) {
 			addWrite(
@@ -3490,7 +3507,7 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 					const src = readFileSync(apiCargoLockPath, 'utf8');
 					writeFileSync(
 						apiCargoLockPath,
-						src.replace(/^name = "agent-ready-app-api"/m, `name = "${slug}-api"`),
+						src.replaceAll('"agent-ready-app-api"', `"${slug}-api"`),
 						'utf8'
 					);
 				}
@@ -3499,8 +3516,8 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 
 		// The library crate name follows the package name, so `use agent_ready_app_api::...` must follow too.
 		const apiRustFiles = willKeepApi
-			? [join(root, 'apps/api/src'), join(root, 'apps/api/tests')].flatMap((dir) =>
-					collectRustFiles(dir)
+			? ['domains', 'server', 'src', 'test-support', 'tests'].flatMap((dir) =>
+					collectRustFiles(join(root, 'apps/api', dir))
 				)
 			: [];
 		for (const rustPath of apiRustFiles) {
@@ -3510,6 +3527,25 @@ export function buildInitPlan(rawOptions: InitOptions): PlannedAction[] {
 				const src = readFileSync(rustPath, 'utf8');
 				writeFileSync(rustPath, src.replaceAll('agent_ready_app_api', `${snake}_api`), 'utf8');
 			});
+		}
+
+		// The README shows how to write a crate that depends on the library.
+		const apiReadmePath = join(root, 'apps/api/README.md');
+		if (willKeepApi && existsSync(apiReadmePath)) {
+			addWrite(
+				'apps/api/README.md',
+				`Update Rust API crate name in the examples to "${slug}-api"`,
+				() => {
+					const src = readFileSync(apiReadmePath, 'utf8');
+					writeFileSync(
+						apiReadmePath,
+						src
+							.replaceAll('agent_ready_app_api', `${snake}_api`)
+							.replaceAll('agent-ready-app-api = {', `${slug}-api = {`),
+						'utf8'
+					);
+				}
+			);
 		}
 
 		const apiEnvExamplePath = join(root, 'apps/api/.env.example');

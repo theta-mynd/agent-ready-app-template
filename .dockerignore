@@ -13,13 +13,14 @@
 **/.env
 **/.env.*
 !**/.env.example
-*.pem
-*.key
-*.p12
-*.pfx
-*credentials*.json
-*-sa-key.json
-*service-account*.json
+**/*.pem
+!apps/api/certs/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*credentials*.json
+**/*-sa-key.json
+**/*service-account*.json
 
 # Terraform & infra
 infra/
@@ -35,6 +36,14 @@ apps/native/
 docs/
 docker/
 scripts/
+
+# The builder image has the pinned Rust. This file would make rustup download rustfmt and clippy, too.
+apps/api/rust-toolchain.toml
+# Cargo settings of a developer, such as a linker that the builder image does not have.
+apps/api/.cargo/
+# Not part of the binary: a change in these files does not have to build it again.
+apps/api/**/*.md
+apps/api/**/tests/
 
 # Build artifacts & dependencies
 node_modules/

@@ -20,7 +20,7 @@ x-adr-deciders:
   - "human:theta"
 generated:
   by: "antigravity/gemini"
-  at: "2026-12-31T21:40:00+09:00"
+  at: "2027-01-02T17:10:00+09:00"
 stale_after: "2027-06-30T00:00:00Z"
 sources:
   - id: issue-434
@@ -124,14 +124,15 @@ modules/<id>/
   - `--dry-run` previews every file creation, anchor patch, already-applied no-op, and missing-anchor manual edit without modifying disk.
 - **Project metadata & legacy detection:**
   - `init.ts` and `scaffold.ts` write a small `.arat.json` recording `{ templateVersion, variant, cloud, name, modules }`.
-  - When `.arat.json` is absent (e.g., projects scaffolded from `v0.11.x` or `v0.12.0`), `add.ts` infers the crate name from `apps/api/Cargo.toml`, the cloud provider from `infra/` (accepting explicit `--cloud` / `--name` overrides), and proceeds without failing. It does not guess the cloud: when `infra/` matches no cloud, `--cloud` is required, and when it matches several (this repository before `init`), it stops. These projects have no anchors, either: `add.ts` creates the files of the module, and every edit of a shared file is a manual edit (2.3, rule 2).
+  - When `.arat.json` is absent (it was not committed, for example), `add.ts` infers the crate name from `apps/api/Cargo.toml`, the cloud provider from `infra/` (accepting explicit `--cloud` / `--name` overrides), and proceeds without failing. It does not guess the cloud: when `infra/` matches no cloud, `--cloud` is required, and when it matches several (this repository before `init`), it stops.
+  - In projects from `v0.12.2` or earlier, `apps/api` is a single crate, without the `server/` and `test-support/` crates that the modules change. `add.ts` stops there before it writes anything, and prints the command that adds the modules of `v0.12.2`. Rule 2 of 2.3 would leave such a project with half of a module, and with manual edits of files that it does not have.
 - **Identifier and path rewriting:** Copied files and patch snippets rewrite template placeholders (`agent_ready_app_api`, `agent-ready-app`, CDK `prefix` / `stackPrefix`) using the same deterministic helpers as `scripts/init.ts`. A derived project has `infra/aws/standard/` directly under `infra/` (`promoteInfraDirectory`), so the same mapping applies to the paths of `files/` and of the anchors.
 
 ### 2.3 Anchor-Based Idempotent Patching & Non-Guessing Fallback
 
 Shared integration files carry unobtrusive comment anchors where optional modules plug in:
 
-- **API (`apps/api/`):** `Cargo.toml`, `src/lib.rs` (`AppState`, `build_router`), `src/main.rs`, `src/config.rs`, `.env.example`, and `tests/common/mod.rs` (`TestApp` builds `AppState` by itself, so no integration test compiles while a new field is missing there). New `.proto` files need no anchor: `build.rs` and `buf.yaml` pick up everything under `proto/`.
+- **API (`apps/api/`):** `Cargo.toml`, `build.rs` (the directories of `proto/` that the library compiles), `src/lib.rs` (`AppState`, `Domain`, `build_router`), `server/src/main.rs`, `src/config.rs`, `.env.example`, and `test-support/` (`TestApp` builds `AppState` by itself, so no integration test compiles while a new field is missing there; a module can also add helpers for the tests of the domains that use it). `Domain` is what a crate outside the library adds to the app. The library cannot use such a crate, so a module that takes something from it (`orchestration`: its workflows) adds a field there. `buf.yaml` needs no anchor: it picks up everything under `proto/`.
 - **Local & CI:** `compose.yaml` (Docker Compose + Windows `wslc run` comment), `.github/workflows/rust-api-ci.yml` (including `ci-api-setup` for containers that need initialization such as Valkey cluster mode), and `.github/workflows/web-app-ci.yml` (the service containers, `ci-e2e-setup`, and env of `standard-e2e`). `apps/web/scripts/test-e2e-standard.ts` needs no anchor: in a derived project it starts every service of `compose.yaml`, which has only `postgres` and the services of the modules. In this repository, `--profile standard` also selects `firestore-emulator`, so it starts only `postgres` here.
 - **IaC (`infra/aws/standard/`):** `lib/app.ts` (assembles the stacks; `bin/app.ts` only calls it), `lib/config.ts`, `lib/service-stack.ts` (including `cdk-service-connections` after `apiService` is created), `lib/network-stack.ts` when a module needs a gateway endpoint (`kvs`), and `test/stacks.test.ts`, which checks the exact list of stacks.
 - **Web (`apps/web/`, only when needed by a module):** `.env.example`, `src/env.ts` (`vite dev` passes only the variables declared there to `$app/env/private`), `src/lib/server/standard/api-client.ts` (the client of the RPCs that the module adds), and `src/lib/server/security-headers.ts` (CSP for the bucket of `files`).
@@ -182,7 +183,7 @@ Because unselected modules are not part of the default build, CI must exercise t
   1. Validates every `modules/*/module.json` schema and checks that all referenced anchors exist in a freshly generated Standard project, not only in this repository (see 2.3).
   2. Initializes a temporary Standard project (for the module's supported cloud), installs the module via **`--with=<id>`**, and asserts zero residual files from unselected modules.
   3. Initializes a separate temporary Standard project, installs the module via post-scaffold **`add <id>`**, re-runs **`add <id>`** to verify zero diff (idempotency), and removes one anchor to verify non-guessing manual fallback output.
-  4. Runs the printed regeneration commands, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, module integration tests (against the local substitute container), the license notice and TypeScript stub checks, web checks when the module ships UI/CSP hooks, and `cdk` lint/check/test for AWS modules.
+  4. Runs the printed regeneration commands, then `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, module integration tests (against the local substitute container), the license notice and TypeScript stub checks, web checks when the module ships UI/CSP hooks, and `cdk` lint/check/test for AWS modules.
 
 The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:modules` in `Scripts CI`). Real-module checks, including step 4, run in `.github/workflows/optional-modules-ci.yml` (`Optional Modules CI`, introduced with `#439`).
 
@@ -232,7 +233,7 @@ The framework PR (`#434`) covers steps 1 to 3 with test modules (`bun run test:m
   - Anti-rot CI catches anchor drift and broken module builds before release.
 - **Trade-offs:**
   - Standard template files (the list in 2.3) and the strings in `scripts/init.ts` must carry small, well-commented anchor markers.
-  - Projects created before this ADR is implemented have no anchors. For them, `add` creates the files and prints the other edits.
+  - Projects from `v0.12.2` or earlier cannot use the current modules, only those of that version (2.2).
   - Running per-module CI verification increases CI minutes when `modules/**` or anchor files change (mitigated by path filters).
 - **Open points to finalize in the PRs of the modules:**
   - *(Settled in `#439`)* On scale-to-zero environments (GCP Cloud Run Standard and Azure `dev`), unfinished `orchestration` work is always guaranteed to resume on the next request with the same `request_id` at `$0` extra cost; instances that get CPU between requests also run the periodic recovery worker (`ORCHESTRATION_RECOVERY_INTERVAL_SECS`, default `30`). Projects that need recovery without a repeated request on GCP set `min_instance_count = 1` and `cpu_idle = false` (a minimum instance alone gets no CPU between requests[^cloud-run-billing]) or add a scheduled trigger.

@@ -41,4 +41,6 @@ PATH="$PWD/apps/web/node_modules/.bin:$PATH" bunx @bufbuild/buf generate
 
 ### Rust (`apps/api/`)
 
-The Rust backend compiles `.proto` files directly from `proto/` at build time in `apps/api/build.rs` (via `prost-build` and `pbjson-build`). `build.rs` automatically discovers every `proto/<name>/<version>/*.proto` file and writes the generated module tree to `OUT_DIR/packages.rs`, which `apps/api/src/proto.rs` includes—adding a new package requires no manual edits to `build.rs` or `proto.rs`. No generated Rust files are committed into the repository.
+The Rust backend compiles `.proto` files directly from `proto/` at build time (via `prost-build` and `pbjson-build` in `apps/api/proto-build/`). Each crate compiles only the directories that its `build.rs` lists, and includes the generated module tree from `OUT_DIR/packages.rs`, as `apps/api/src/proto.rs` does. No generated Rust files are committed into the repository.
+
+**Adding a directory (`proto/<name>/`):** Add `"<name>"` to the list in `apps/api/build.rs`, or to the `build.rs` of the domain crate that implements it ("Domain crates" in [`apps/api/README.md`](../apps/api/README.md)). The build does not warn about a directory that no crate lists: its module is just missing from `proto`. A new version or file in a listed directory needs no edit.
