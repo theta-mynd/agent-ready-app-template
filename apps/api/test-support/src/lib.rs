@@ -1,5 +1,6 @@
-// Every test file compiles its own copy of this module and rarely uses all of it.
-#![allow(dead_code)]
+//! Helpers for the integration tests of the app and of its domain crates.
+
+// arat:module:api-test-mods
 
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
@@ -21,8 +22,10 @@ use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use prost::Message;
 use serde_json::Value;
+use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use tokio::sync::OnceCell;
 use tower::ServiceExt;
 use tracing_subscriber::filter::dynamic_filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
@@ -35,7 +38,7 @@ use agent_ready_app_api::auth::{
 use agent_ready_app_api::connect::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTO, ERROR_REASON_TYPE};
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::proto::common::v1::ErrorReason;
-use agent_ready_app_api::{build_router, db, AppState};
+use agent_ready_app_api::{build_router, AppState, Domain};
 
 pub const TEST_JWT_SECRET: &str = "integration-test-internal-api-jwt-secret-32-bytes-minimum";
 
@@ -195,15 +198,25 @@ impl TestApp {
 
     /// Provisions an isolated test app with an explicit `auto_create_personal_tenant` setting.
     pub async fn new_with_auto_create_personal_tenant(auto_create_personal_tenant: bool) -> Self {
+        Self::start(auto_create_personal_tenant, vec![]).await
+    }
+
+    /// Provisions an isolated test app that serves the given domain crates, like the server.
+    pub async fn with_domains(domains: Vec<Domain>) -> Self {
+        Self::start(true, domains).await
+    }
+
+    async fn start(auto_create_personal_tenant: bool, domains: Vec<Domain>) -> Self {
         listen();
 
         let init_sql_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docker/postgres/initdb.d/01-init.sql");
+            .join("../../../docker/postgres/initdb.d/01-init.sql");
         let init_sql = fs::read_to_string(&init_sql_path).unwrap_or_else(|err| {
             panic!("failed to read {}: {err}", init_sql_path.display());
         });
 
-        let schema_hash = compute_schema_hash(&init_sql);
+        let migrator = migrator().await;
+        let schema_hash = compute_schema_hash(&init_sql, migrator);
         let template_db = format!("test_tpl_{schema_hash:016x}");
         let base_migrator_url = migrator_database_url();
         let base_app_url = app_database_url();
@@ -224,6 +237,7 @@ impl TestApp {
             &base_migrator_url,
             &template_db,
             &init_sql,
+            migrator,
             template_key,
         )
         .await;
@@ -277,14 +291,15 @@ impl TestApp {
 
         // arat:module:api-test-setup
 
-        let router = build_router(AppState {
+        let state = AppState {
             pool: pool.clone(),
             jwt_verifier: Arc::new(
                 JwtVerifier::new(TEST_JWT_SECRET).expect("valid test JWT verifier"),
             ),
             auto_create_personal_tenant,
             // arat:module:api-test-state-init
-        });
+        };
+        let router = build_router(state, domains);
 
         Self {
             admin,
@@ -444,6 +459,7 @@ async fn ensure_template_db(
     base_migrator_url: &str,
     template_db: &str,
     init_sql: &str,
+    migrator: &Migrator,
     template_key: i64,
 ) {
     // Combine namespace into a single 64-bit key distinct from slot locks.
@@ -503,7 +519,7 @@ async fn ensure_template_db(
                 panic!("failed to initialize template database {building_db}: {err}")
             });
 
-        db::run_migrations(&tpl_pool).await.unwrap_or_else(|err| {
+        migrator.run(&tpl_pool).await.unwrap_or_else(|err| {
             panic!("failed to run migrations on template database {building_db}: {err}")
         });
 
@@ -565,12 +581,26 @@ fn is_object_in_use(err: &sqlx::Error) -> bool {
         .is_some_and(|code| code == "55006")
 }
 
-/// Identifies the schema by `01-init.sql` and the migrations compiled into this test binary. The
-/// files on disk can be newer than the binary, and would then name a template they are not in.
-fn compute_schema_hash(init_sql: &str) -> u64 {
+/// The migrations in `apps/api/migrations`, read once in each process. They are not compiled in with
+/// `sqlx::migrate!`: each new one would rebuild this crate and all the tests that use it.
+async fn migrator() -> &'static Migrator {
+    static MIGRATOR: OnceCell<Migrator> = OnceCell::const_new();
+    MIGRATOR
+        .get_or_init(|| async {
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../migrations");
+            Migrator::new(dir.as_path())
+                .await
+                .unwrap_or_else(|err| panic!("failed to read {}: {err}", dir.display()))
+        })
+        .await
+}
+
+/// Identifies the schema by `01-init.sql` and the migrations. Takes them as they were read for the
+/// template: the files can change during a run, and would then name a template they are not in.
+fn compute_schema_hash(init_sql: &str, migrator: &Migrator) -> u64 {
     let mut hasher = DefaultHasher::new();
     init_sql.hash(&mut hasher);
-    for migration in db::MIGRATOR.iter() {
+    for migration in migrator.iter() {
         migration.version.hash(&mut hasher);
         migration.checksum.hash(&mut hasher);
     }

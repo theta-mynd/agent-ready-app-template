@@ -1,24 +1,26 @@
-mod common;
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::extract::{Extension, State};
 use axum::http::StatusCode;
+use axum::routing::post;
+use axum::Json;
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use agent_ready_app_api::auth::AuthenticatedUser;
 use agent_ready_app_api::connect::{ConnectCode, ConnectError};
-use agent_ready_app_api::db;
 use agent_ready_app_api::orchestration::{
     from_payload, run_idempotent_step, run_recovery_pass, DomainRejection, OrchestrationRuntime,
     OrchestrationStep, OrchestrationWorkflow, StepContext, StepError, StepFuture,
     ERROR_REASON_IN_PROGRESS, ERROR_REASON_REQUEST_CONFLICT,
 };
+use agent_ready_app_api::{db, AppState, Domain};
 
-use common::{error_reason, logged, TestApp, TestUser};
+use api_test_support::{error_reason, logged, TestApp, TestUser};
 
 const TEST_OPERATION: &str = "test.v1.three_step";
 
@@ -708,6 +710,54 @@ async fn failure_outside_a_step_is_logged_with_its_run() {
         .unwrap_or_else(|| panic!("no cause in {log}"));
     assert!(line.contains("req-span"), "{line}");
     assert!(line.contains(&tenant_id.to_string()), "{line}");
+}
+
+/// The route of a domain crate that starts the workflow of the same crate.
+async fn run_tracked_workflow(
+    State(state): State<AppState>,
+    Extension(AuthenticatedUser(claims)): Extension<AuthenticatedUser>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, ConnectError> {
+    let tenant = db::resolve_and_authorize_tenant(&state.pool, &claims, "", true).await?;
+    let response = state
+        .orchestration
+        .execute(
+            tenant.id,
+            &claims.sub,
+            "req-domain-1",
+            TEST_OPERATION,
+            &payload,
+        )
+        .await?;
+    Ok(Json(response))
+}
+
+#[tokio::test]
+async fn workflow_of_a_domain_crate_is_registered() {
+    let path = "/tracked.v1.TrackedService/Run";
+    let tracker = StepTracker::new();
+    let mut domain = Domain::default();
+    domain.routes = domain.routes.route(path, post(run_tracked_workflow));
+    domain.workflows.push(Arc::new(TrackedWorkflow {
+        tracker: Arc::clone(&tracker),
+    }));
+    let app = TestApp::with_domains(vec![domain]).await;
+    let user = TestUser::new("user-orch-domain", "orch-domain@example.com");
+
+    let (status, body) = app.call(path, &user, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(tracker.run_count("step_2"), 1);
+}
+
+#[tokio::test]
+#[should_panic(expected = "two workflows have the operation")]
+async fn two_workflows_with_the_same_operation_are_refused() {
+    let domain = || {
+        let mut domain = Domain::default();
+        domain.workflows.push(Arc::new(UnreadableWorkflow));
+        domain
+    };
+    TestApp::with_domains(vec![domain(), domain()]).await;
 }
 
 #[tokio::test]

@@ -18,8 +18,8 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::connect::{ConnectCode, ConnectError, ERROR_REASON_TYPE};
-use crate::db;
 use crate::proto::common::v1::ErrorReason;
+use crate::{db, Domain};
 
 use super::{
     canonical_json, rpc::CreateTodoBatchWorkflow, validate_request_id, DEFAULT_LEASE_DURATION,
@@ -415,14 +415,28 @@ impl OrchestrationRuntime {
         runtime
     }
 
+    /// Registers the workflows of the domain crates.
+    pub fn with_domains(mut self, domains: &[Domain]) -> Self {
+        for workflow in domains.iter().flat_map(|domain| &domain.workflows) {
+            self.register_workflow(Arc::clone(workflow));
+        }
+        self
+    }
+
     pub fn with_lease_duration(mut self, lease_duration: Duration) -> Self {
         self.lease_duration = lease_duration;
         self
     }
 
+    /// Panics if the operation already has a workflow. The requests of one would otherwise run the steps
+    /// of the other.
     pub fn register_workflow(&mut self, workflow: Arc<dyn OrchestrationWorkflow>) {
-        self.workflows
-            .insert(workflow.operation().to_string(), workflow);
+        let operation = workflow.operation().to_string();
+        assert!(
+            !self.workflows.contains_key(&operation),
+            "two workflows have the operation `{operation}`"
+        );
+        self.workflows.insert(operation, workflow);
     }
 
     pub fn pool(&self) -> &PgPool {

@@ -828,7 +828,7 @@ interface CargoMetadata {
 
 /**
  * Parses `cargo metadata --no-deps --format-version 1` output and returns the path to the debug
- * binary for the Rust API package.
+ * binary of the Rust API. The output lists every package of the workspace, also those without one.
  */
 export function parseCargoBinaryPath(
 	metadataJson: string,
@@ -843,11 +843,17 @@ export function parseCargoBinaryPath(
 			`Failed to parse cargo metadata JSON: ${error instanceof Error ? error.message : String(error)}`
 		);
 	}
-	const pkg = metadata.packages?.[0];
+	const packages = metadata.packages ?? [];
+	const binsOf = (pkg: (typeof packages)[number]) =>
+		pkg.targets?.filter((t) => Array.isArray(t.kind) && t.kind.includes('bin')) ?? [];
+	const pkg =
+		packages.find((p) => p.default_run) ??
+		packages.find((p) => binsOf(p).length > 0) ??
+		packages[0];
 	if (!pkg) {
 		throw new Error('cargo metadata returned no packages for apps/api.');
 	}
-	const bins = pkg.targets?.filter((t) => Array.isArray(t.kind) && t.kind.includes('bin')) ?? [];
+	const bins = binsOf(pkg);
 	const binTarget =
 		(pkg.default_run ? bins.find((t) => t.name === pkg.default_run) : undefined) ??
 		bins.find((t) => t.name === pkg.name) ??

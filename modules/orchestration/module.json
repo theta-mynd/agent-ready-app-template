@@ -53,6 +53,12 @@
   "patches": [
     {
       "kind": "anchor",
+      "target": "apps/api/build.rs",
+      "anchor": "arat:module:api-proto-packages",
+      "content": "\"orchestration\","
+    },
+    {
+      "kind": "anchor",
       "target": "apps/api/src/lib.rs",
       "anchor": "arat:module:api-mods",
       "content": "pub mod orchestration;"
@@ -62,6 +68,12 @@
       "target": "apps/api/src/lib.rs",
       "anchor": "arat:module:api-state-fields",
       "content": "pub orchestration: Arc<orchestration::OrchestrationRuntime>,"
+    },
+    {
+      "kind": "anchor",
+      "target": "apps/api/src/lib.rs",
+      "anchor": "arat:module:api-domain-fields",
+      "content": "/// Workflows that the server registers with the orchestration runtime of `AppState`.\npub workflows: Vec<Arc<dyn orchestration::OrchestrationWorkflow>>,"
     },
     {
       "kind": "anchor",
@@ -89,31 +101,31 @@
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-server-setup",
-      "content": "let orchestration = Arc::new(\n    agent_ready_app_api::orchestration::OrchestrationRuntime::with_default_workflows(\n        pool.clone(),\n        Duration::from_millis(config.orchestration_caller_timeout_ms),\n    ),\n);"
+      "content": "let orchestration = Arc::new(\n    agent_ready_app_api::orchestration::OrchestrationRuntime::with_default_workflows(\n        pool.clone(),\n        Duration::from_millis(config.orchestration_caller_timeout_ms),\n    )\n    .with_domains(&domains),\n);"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-state-init",
       "content": "orchestration: Arc::clone(&orchestration),"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/src/main.rs",
+      "target": "apps/api/server/src/main.rs",
       "anchor": "arat:module:api-background-tasks",
       "content": "if config.orchestration_recovery_interval_secs > 0 {\n    let _orchestration_recovery = agent_ready_app_api::orchestration::spawn_recovery_worker(\n        Arc::clone(&orchestration),\n        Duration::from_secs(config.orchestration_recovery_interval_secs),\n    );\n}"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/tests/common/mod.rs",
+      "target": "apps/api/test-support/src/lib.rs",
       "anchor": "arat:module:api-test-setup",
-      "content": "let orchestration = Arc::new(\n    agent_ready_app_api::orchestration::OrchestrationRuntime::with_default_workflows(\n        pool.clone(),\n        agent_ready_app_api::orchestration::DEFAULT_CALLER_TIMEOUT,\n    ),\n);"
+      "content": "let orchestration = Arc::new(\n    agent_ready_app_api::orchestration::OrchestrationRuntime::with_default_workflows(\n        pool.clone(),\n        agent_ready_app_api::orchestration::DEFAULT_CALLER_TIMEOUT,\n    )\n    .with_domains(&domains),\n);"
     },
     {
       "kind": "anchor",
-      "target": "apps/api/tests/common/mod.rs",
+      "target": "apps/api/test-support/src/lib.rs",
       "anchor": "arat:module:api-test-state-init",
       "content": "orchestration,"
     },

@@ -189,7 +189,8 @@ bunx github:theta-mynd/agent-ready-app-template add <module> --yes
 ```
 
 - **Safe on changed projects:** `add` copies the files of the module and inserts its code at the `arat:module:*` comments. When such a comment is missing, or a file already exists with other content, it does not guess: it prints what is left to do and exits with code `2`. Adding a module twice changes nothing.
-- **`.arat.json`:** Standard projects record their template version, cloud, name, and installed modules in this file. Commit it. In an older project without the file, `add` detects these values, or takes `--cloud` and `--name`.
+- **`.arat.json`:** Standard projects record their template version, cloud, name, and installed modules in this file. Commit it. In a project without the file, `add` detects these values, or takes `--cloud` and `--name`.
+- **Projects created with `v0.12.2` or earlier:** Their `apps/api` is a single crate, but the current modules need its `server/` and `test-support/` crates, so `add` stops before it writes anything. Add the modules of that version: `bunx github:theta-mynd/agent-ready-app-template#v0.12.2 add <module>`.
 - **Offline catalog:** The Release archive contains `modules/`, too: `bun /path/to/agent-ready-app-template-${VERSION}-scaffold-source/scripts/add.ts <module>`.
 
 ---

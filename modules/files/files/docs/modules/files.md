@@ -219,11 +219,9 @@ let (record, content) = store.read_bytes(tenant.id, import_file_id, 5 * 1024 * 1
 The module installs helpers for the tests of your own domains. In a test of the API, `store_file` replaces the upload, and `open_link` opens a link of a response like a browser:
 
 ```rust
-// apps/api/tests/projects_integration.rs
-mod common;
-mod files;
-
-use files::{open_link, request_upload, store_file, VALID_PNG};
+// apps/api/tests/projects_integration.rs, or a test of a domain crate
+use api_test_support::files::{open_link, request_upload, store_file, VALID_PNG};
+use api_test_support::{error_reason, TestApp, TestUser};
 
 let cover = store_file(&app, tenant_id, &alice, "avatar", "image/png", "cover.png", VALID_PNG).await;
 let project = json!({ "tenantId": tenant_id, "coverFileId": cover });
@@ -303,7 +301,7 @@ The values in `apps/api/.env.example` and `apps/web/.env.example` work as they a
 ## Post-Install Commands
 
 ```sh
-(cd apps/api && cargo check && cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs)
+(cd apps/api && cargo check && cargo about generate --locked --fail --manifest-path server/Cargo.toml -o THIRD_PARTY_LICENSES.txt about.hbs)
 (cd apps/web && bun install)
 PATH="$PWD/apps/web/node_modules/.bin:$PATH" bunx @bufbuild/buf generate
 (cd infra && bun install && bun run lint && bun run check && bun run test)

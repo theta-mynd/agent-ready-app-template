@@ -1,0 +1,20 @@
+[package]
+name = "api-test-support"
+edition = "2021"
+publish = false
+
+[dependencies]
+agent-ready-app-api = { path = ".." }
+axum = "0.8"
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+http-body-util = "0.1"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+prost = "0.14"
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["migrate", "postgres"] }
+tokio = { version = "1", features = ["sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+# The features of `server`: with fewer, `cargo test -p <crate>` would build its own copy.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# arat:module:api-test-dependencies

@@ -1,8 +1,5 @@
-//! Files for the tests of domains that store file IDs. Add `mod files;` next to `mod common;`.
+//! Files for the tests of domains that store file IDs.
 //! See "Testing a Domain That Stores Files" in `docs/modules/files.md`.
-
-// Every test file compiles its own copy of this module and rarely uses all of it.
-#![allow(dead_code)]
 
 use axum::http::StatusCode;
 use base64::engine::general_purpose::STANDARD;
@@ -18,7 +15,7 @@ use uuid::Uuid;
 use agent_ready_app_api::env_file::env_or_dotenv_for_tests;
 use agent_ready_app_api::files::{FileStore, FileStoreSettings, PutFileInput};
 
-use crate::common::{self, TestApp, TestUser};
+use crate::{logged, TestApp, TestUser};
 
 /// The start of a 1x1 PNG, which is all that the API looks at.
 pub const VALID_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
@@ -44,7 +41,7 @@ pub async fn build_test_store(app: &TestApp) -> Option<FileStore> {
     )
     .await
     .expect("construct FileStore");
-    let (res, log) = common::logged(store.ensure_bucket_exists()).await;
+    let (res, log) = logged(store.ensure_bucket_exists()).await;
     res.unwrap_or_else(|err| panic!("ensure test S3 bucket exists: {err:?}\nlog:\n{log}"));
     Some(store)
 }

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Parses `.env` file content into a key-value map.
 ///
@@ -65,8 +65,8 @@ pub fn lookup_in_file(name: &str, path: &Path) -> Option<String> {
 }
 
 /// Reads `name` from the process environment first, falling back to `.env` in the current
-/// working directory (and `$CARGO_MANIFEST_DIR/.env` when running under Cargo from another
-/// directory, such as `cargo test --manifest-path apps/api/Cargo.toml`) in debug builds.
+/// working directory (and `apps/api/.env` when running from another directory, such as the tests
+/// of a domain crate) in debug builds.
 ///
 /// Process environment variables always take precedence, even if set to an empty string.
 /// Release builds (`#[cfg(not(debug_assertions))]`) skip `.env` file loading entirely so
@@ -116,22 +116,26 @@ where
 }
 
 fn lookup_default_dotenv(name: &str) -> Option<String> {
-    let cwd_env = Path::new(".env");
-    let manifest_env = env::var("CARGO_MANIFEST_DIR")
-        .ok()
-        .map(|dir| Path::new(&dir).join(".env"));
-    lookup_in_candidates(name, cwd_env, manifest_env.as_deref())
+    let [cwd_env, manifest_env] = default_candidates();
+    lookup_in_candidates(name, &cwd_env, &manifest_env)
 }
 
-fn lookup_in_candidates(name: &str, cwd_env: &Path, manifest_env: Option<&Path>) -> Option<String> {
+/// The directory of this crate is known at compile time. At run time, `$CARGO_MANIFEST_DIR` is the
+/// directory of the crate that Cargo runs, which can be another one.
+fn default_candidates() -> [PathBuf; 2] {
+    [
+        PathBuf::from(".env"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(".env"),
+    ]
+}
+
+fn lookup_in_candidates(name: &str, cwd_env: &Path, manifest_env: &Path) -> Option<String> {
     if let Some(value) = lookup_in_file(name, cwd_env) {
         return Some(value);
     }
 
-    if let Some(manifest_path) = manifest_env {
-        if !same_path(cwd_env, manifest_path) {
-            return lookup_in_file(name, manifest_path);
-        }
+    if !same_path(cwd_env, manifest_env) {
+        return lookup_in_file(name, manifest_env);
     }
 
     None
@@ -333,6 +337,17 @@ DUP=second
     }
 
     #[test]
+    fn default_candidates_are_the_cwd_then_the_directory_of_this_crate() {
+        let [cwd_env, manifest_env] = default_candidates();
+        assert_eq!(cwd_env, Path::new(".env"));
+        assert!(
+            manifest_env.with_file_name(".env.example").is_file(),
+            "expected a path next to apps/api/.env.example, got {}",
+            manifest_env.display()
+        );
+    }
+
+    #[test]
     fn candidates_check_cwd_before_manifest_fallback() {
         let cwd_env = temp_env_path("cwd");
         let manifest_env = temp_env_path("manifest");
@@ -340,20 +355,20 @@ DUP=second
         fs::write(&manifest_env, "PORT=8082\nRUST_LOG=debug\n").expect("write manifest .env");
 
         assert_eq!(
-            lookup_in_candidates("PORT", &cwd_env, Some(&manifest_env)).as_deref(),
+            lookup_in_candidates("PORT", &cwd_env, &manifest_env).as_deref(),
             Some("8081")
         );
         assert_eq!(
-            lookup_in_candidates("RUST_LOG", &cwd_env, Some(&manifest_env)).as_deref(),
+            lookup_in_candidates("RUST_LOG", &cwd_env, &manifest_env).as_deref(),
             Some("debug")
         );
         assert_eq!(
-            lookup_in_candidates("MISSING", &cwd_env, Some(&manifest_env)),
+            lookup_in_candidates("MISSING", &cwd_env, &manifest_env),
             None
         );
         // Same path deduplicates cleanly.
         assert_eq!(
-            lookup_in_candidates("PORT", &cwd_env, Some(&cwd_env)).as_deref(),
+            lookup_in_candidates("PORT", &cwd_env, &cwd_env).as_deref(),
             Some("8081")
         );
 

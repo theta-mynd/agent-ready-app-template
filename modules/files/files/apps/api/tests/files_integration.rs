@@ -1,6 +1,3 @@
-mod common;
-mod files;
-
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -19,10 +16,10 @@ use agent_ready_app_api::files::{
     ERROR_REASON_WRONG_TYPE,
 };
 
-use common::{error_reason, TestApp, TestUser};
-use files::{
+use api_test_support::files::{
     build_test_store, http_response, open_link, request_upload, sha256_b64, store_file, VALID_PNG,
 };
+use api_test_support::{error_reason, logged, TestApp, TestUser};
 
 async fn ensure_tenant(app: &TestApp, user: &TestUser) -> Uuid {
     let (status, body) = app
@@ -603,7 +600,7 @@ async fn storage_outage_maps_to_unavailable_without_leaking_endpoint() {
         .unwrap();
 
     let (result, log) =
-        common::logged(dead_store.verify_uploaded_file(tenant_id, upload.file_id, None)).await;
+        logged(dead_store.verify_uploaded_file(tenant_id, upload.file_id, None)).await;
     let err = result.unwrap_err();
     assert_eq!(err.code, ConnectCode::Unavailable);
     assert!(
@@ -838,7 +835,7 @@ async fn put_bytes_and_read_bytes_enforce_policy_isolation_and_limits() {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let (res, log) = common::logged(store.read_bytes(tenant_a, rec.id, 1024)).await;
+        let (res, log) = logged(store.read_bytes(tenant_a, rec.id, 1024)).await;
         assert_eq!(res.unwrap_err().code, ConnectCode::Internal, "{column}");
         assert!(log.contains("does not match"), "{log}");
         let mut tx = db::begin_tenant_tx(&app.pool, tenant_a).await.unwrap();

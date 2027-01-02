@@ -1,0 +1,8 @@
+[package]
+name = "api-proto-build"
+edition = "2021"
+publish = false
+
+[dependencies]
+pbjson-build = "0.9"
+prost-build = "0.14"

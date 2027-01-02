@@ -99,17 +99,21 @@ export const STANDARD_MODULE_ANCHORS: readonly StandardModuleAnchorSpec[] = [
 	{ path: 'apps/api/Cargo.toml', anchor: 'arat:module:api-dependencies' },
 	{ path: 'apps/api/Cargo.toml', anchor: 'arat:module:api-dev-dependencies' },
 	{ path: 'apps/api/about.toml', anchor: 'arat:module:api-accepted-licenses' },
+	{ path: 'apps/api/build.rs', anchor: 'arat:module:api-proto-packages' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-mods' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-state-fields' },
+	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-domain-fields' },
 	{ path: 'apps/api/src/lib.rs', anchor: 'arat:module:api-rpc-routes' },
 	{ path: 'apps/api/src/config.rs', anchor: 'arat:module:api-config-fields' },
 	{ path: 'apps/api/src/config.rs', anchor: 'arat:module:api-config-parse' },
 	{ path: 'apps/api/src/config.rs', anchor: 'arat:module:api-config-init' },
-	{ path: 'apps/api/src/main.rs', anchor: 'arat:module:api-server-setup' },
-	{ path: 'apps/api/src/main.rs', anchor: 'arat:module:api-state-init' },
-	{ path: 'apps/api/src/main.rs', anchor: 'arat:module:api-background-tasks' },
-	{ path: 'apps/api/tests/common/mod.rs', anchor: 'arat:module:api-test-setup' },
-	{ path: 'apps/api/tests/common/mod.rs', anchor: 'arat:module:api-test-state-init' },
+	{ path: 'apps/api/server/src/main.rs', anchor: 'arat:module:api-server-setup' },
+	{ path: 'apps/api/server/src/main.rs', anchor: 'arat:module:api-state-init' },
+	{ path: 'apps/api/server/src/main.rs', anchor: 'arat:module:api-background-tasks' },
+	{ path: 'apps/api/test-support/Cargo.toml', anchor: 'arat:module:api-test-dependencies' },
+	{ path: 'apps/api/test-support/src/lib.rs', anchor: 'arat:module:api-test-mods' },
+	{ path: 'apps/api/test-support/src/lib.rs', anchor: 'arat:module:api-test-setup' },
+	{ path: 'apps/api/test-support/src/lib.rs', anchor: 'arat:module:api-test-state-init' },
 	{ path: 'apps/api/.env.example', anchor: 'arat:module:api-env' },
 	{ path: 'apps/web/src/env.ts', anchor: 'arat:module:web-env-vars' },
 	{
@@ -659,6 +663,13 @@ export function detectStandardProject(
 	if (!hasApi || !hasStandardWeb) {
 		throw new Error(
 			`Optional modules require a Standard project (expected apps/api/Cargo.toml and apps/web/src/lib/server/standard under ${root}).`
+		);
+	}
+
+	// The modules change these crates, and their tests need them. Stop before half of a module is written.
+	if (!['server', 'test-support'].every((dir) => existsSync(join(root, 'apps/api', dir)))) {
+		throw new Error(
+			`The modules of this version need the crates apps/api/server and apps/api/test-support, which are not in ${root}. For a project that was created with v0.12.2 or earlier, add the modules of that version: bunx github:theta-mynd/agent-ready-app-template#v0.12.2 add <module>`
 		);
 	}
 

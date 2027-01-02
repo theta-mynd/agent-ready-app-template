@@ -1,7 +1,6 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use sqlx::migrate::Migrator;
 use sqlx::{PgPool, Postgres, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
@@ -21,9 +20,6 @@ pub const MAX_EMAIL_CHARS: usize = 254;
 /// `apps/web/src/lib/server/standard/api-client.ts`: a caller that gives up first cancels the
 /// request, so an outage would look like a timeout there and leave no log here.
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(8);
-
-/// SQL migrations embedded at compile time from `apps/api/migrations/`.
-pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct TenantRecord {
@@ -188,10 +184,6 @@ pub fn is_unique_violation(err: &sqlx::Error) -> bool {
     err.as_database_error()
         .and_then(|db_err| db_err.code())
         .is_some_and(|code| code == "23505")
-}
-
-pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
-    MIGRATOR.run(pool).await
 }
 
 pub async fn ensure_personal_tenant(

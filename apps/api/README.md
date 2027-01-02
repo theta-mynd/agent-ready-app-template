@@ -23,7 +23,7 @@ Implements **Connect RPC** (`application/json` and `application/proto`) over **A
 | `POST /todo.v1.TodoService/ToggleTodo` | `x-app-user-token` | Toggles task completion within the caller's authorized tenant |
 | `POST /todo.v1.TodoService/DeleteTodo` | `x-app-user-token` | Deletes a task within the caller's authorized tenant |
 
-Protobuf definitions live in [`../../proto/`](../../proto/) and are compiled by `build.rs` using `prost-build` + `pbjson-build`.
+Protobuf definitions live in [`../../proto/`](../../proto/) and are compiled at build time using `prost-build` + `pbjson-build`. Each crate compiles only the directories of `proto/` that its `build.rs` lists: add a new one to [`build.rs`](./build.rs), or to the `build.rs` of its [domain crate](#domain-crates).
 
 ## Security & Tenant RLS Model
 
@@ -44,6 +44,159 @@ Handlers return `ConnectError` (`src/connect.rs`), which is sent as a Connect er
 
 `db::ACQUIRE_TIMEOUT` must stay below the web app's 10-second call timeout (`DEFAULT_API_CALL_TIMEOUT_MS`). Otherwise the web app gives up first and reports an outage as a timeout.
 
+## Crates
+
+`apps/api` is a Cargo workspace. Run the commands of this README here, in its root: they cover every crate except `proto-build`. CI also covers that one, with `--workspace`.
+
+| Directory | Package | Contents |
+| :--- | :--- | :--- |
+| `src/`, `tests/` | The library | The router, authentication, tenants, errors, database helpers, and the services in `src/service/` |
+| `server/` | `api-server` | The binary: startup, command-line modes, the embedded SQL migrations, and the list of domain crates |
+| `test-support/` | `api-test-support` | The [shared helper](#shared-integration-test-helper-test-support) of the integration tests |
+| `proto-build/` | `api-proto-build` | What the `build.rs` of a crate calls to compile directories of `proto/` |
+| `domains/<name>/` | `<name>` | Optional: a [domain crate](#domain-crates) |
+
+## Domain crates
+
+A domain starts as a module in `src/service/`, like `todo`. A small app needs nothing else.
+
+After a change in `src/`, Cargo compiles the whole library again, and everything that uses it. After a change in a domain crate, it compiles only that crate and the server. Move domains into crates of their own when these builds take too long. An example with eight domains and 37,000 lines of Rust, on 16 arm64 cores: after a change of one line, `cargo clippy --all-targets` took 1 s instead of 10 s, building the tests of that domain 3 s instead of 10 s, and building the server 5 s instead of 10 s.
+
+A domain crate can use the library, but the library cannot use a domain crate: Cargo does not allow two packages to depend on each other. Keep what several domains need in the library.
+
+### 1. Write the Crate
+
+The example adds the domain `invoice`. Its contract is in `../../proto/invoice/v1/` and its SQL migration in `migrations/`, next to those of the library. The crate itself has four files.
+
+`domains/invoice/Cargo.toml`:
+
+```toml
+[package]
+name = "invoice"
+edition = "2021"
+publish = false
+
+[dependencies]
+agent-ready-app-api = { path = "../.." }
+axum = "0.8"
+pbjson = "0.9"
+prost = "0.14"
+serde = "1"
+sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
+
+[build-dependencies]
+api-proto-build = { path = "../../proto-build" }
+
+[dev-dependencies]
+api-test-support = { path = "../../test-support" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+The generated code needs `pbjson`, `prost`, and `serde`. It also needs `pbjson-types = "0.9"` when the contract uses a type of `google.protobuf`, such as `Timestamp`.
+
+`domains/invoice/build.rs`:
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    api_proto_build::compile(&["invoice"])
+}
+```
+
+`domains/invoice/src/lib.rs`:
+
+```rust
+use axum::body::Bytes;
+use axum::extract::{Extension, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
+use axum::routing::post;
+
+use agent_ready_app_api::auth::AuthenticatedUser;
+use agent_ready_app_api::connect::{ConnectCodec, ConnectError};
+use agent_ready_app_api::{db, AppState, Domain};
+
+use crate::proto::invoice::v1::{ListInvoicesRequest, ListInvoicesResponse};
+
+pub mod proto {
+    include!(concat!(env!("OUT_DIR"), "/packages.rs"));
+}
+
+pub fn domain() -> Domain {
+    let mut domain = Domain::default();
+    domain.routes = domain.routes.route(
+        "/invoice.v1.InvoiceService/ListInvoices",
+        post(list_invoices),
+    );
+    domain
+}
+
+async fn list_invoices(
+    State(state): State<AppState>,
+    Extension(AuthenticatedUser(claims)): Extension<AuthenticatedUser>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ConnectError> {
+    let codec = ConnectCodec::from_headers(&headers)?;
+    let req: ListInvoicesRequest = codec.decode(&body)?;
+
+    let tenant = db::resolve_and_authorize_tenant(
+        &state.pool,
+        &claims,
+        &req.tenant_id,
+        state.auto_create_personal_tenant,
+    )
+    .await?;
+    let mut tx = db::begin_tenant_tx(&state.pool, tenant.id).await?;
+
+    let numbers =
+        sqlx::query_scalar("SELECT number FROM app.invoices WHERE tenant_id = $1 ORDER BY number")
+            .bind(tenant.id)
+            .fetch_all(&mut *tx)
+            .await?;
+
+    tx.commit().await?;
+
+    codec.encode_response(&ListInvoicesResponse { numbers })
+}
+```
+
+`domains/invoice/tests/invoice_integration.rs`, with the [shared helper](#shared-integration-test-helper-test-support):
+
+```rust
+use axum::http::StatusCode;
+use serde_json::json;
+
+use api_test_support::{TestApp, TestUser};
+
+const LIST_INVOICES: &str = "/invoice.v1.InvoiceService/ListInvoices";
+
+#[tokio::test]
+async fn a_new_tenant_has_no_invoices() {
+    let app = TestApp::with_domains(vec![invoice::domain()]).await;
+    let user = TestUser::new("user-1", "user@example.com");
+
+    let (status, body) = app.call(LIST_INVOICES, &user, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({}));
+}
+```
+
+### 2. Add It to the App
+
+1. In `Cargo.toml`, add `"domains/*"` to both `members` and `default-members`. Once is enough for all domain crates. Without it, the server still builds, but `cargo test` and `cargo clippy` leave the crate out.
+2. In `server/Cargo.toml`, add the dependency `invoice = { path = "../domains/invoice" }`.
+3. In `server/src/main.rs`, add the line `invoice::domain(),` to the list in `domains()`.
+
+Its routes now have the same user-token check, body limit, and request log as those of the library. `cargo test -p invoice` builds and runs only the tests of this crate. `cargo test` runs the tests of all crates.
+
+Keep in mind:
+
+- When a domain needs another feature of a crate that the library also uses, enable it in `apps/api/Cargo.toml`, not in the domain crate. Otherwise, Cargo compiles that crate and the library twice: with the feature, and without it for the other crates.
+- Start from `Domain::default()`, as in the example. The crate then still compiles when `Domain` gets another field.
+- When a `.proto` file imports another package, the crate gets Rust types of its own for that package, and not those of the library.
+- A crate logs under its own name. Set `RUST_LOG=agent_ready_app_api=debug,invoice=debug` to see the debug logs of both.
+
 ## Local Development
 
 ### Prerequisites
@@ -54,7 +207,7 @@ Handlers return `ConnectError` (`src/connect.rs`), which is sent as a Connect er
 
 ### Pinned Toolchain Updates
 
-Dependabot monitors [`Dockerfile`](./Dockerfile) under the `docker` ecosystem, but does not update `rust-toolchain.toml` or GitHub Actions `toolchain:` inputs. When upgrading Rust, bump all of the following together and re-verify `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`:
+Dependabot monitors [`Dockerfile`](./Dockerfile) under the `docker` ecosystem, but does not update `rust-toolchain.toml` or GitHub Actions `toolchain:` inputs. When upgrading Rust, bump all of the following together and re-verify `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`:
 
 - [`apps/api/rust-toolchain.toml`](./rust-toolchain.toml), `apps/native/src-tauri/rust-toolchain.toml`, and `apps/desktop-local/src-tauri/rust-toolchain.toml`
 - `FROM rust:<version>-bookworm` in [`apps/api/Dockerfile`](./Dockerfile)
@@ -129,18 +282,19 @@ cargo test
 # databases and roles.)
 
 # Formatting & lint checks
-cargo fmt --check
+cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-### Shared Integration Test Helper (`tests/common/mod.rs`)
+### Shared Integration Test Helper (`test-support/`)
 
-Integration tests use `common::TestApp::new().await`, which gives every parallel test its own empty, freshly migrated PostgreSQL database (`test_<slot>`) cloned from a schema-hashed template database via `CREATE DATABASE ... STRATEGY FILE_COPY`:
+The tests in `tests/` use `api_test_support::TestApp::new().await`, which gives every parallel test its own empty, freshly migrated PostgreSQL database (`test_<slot>`) cloned from a schema-hashed template database via `CREATE DATABASE ... STRATEGY FILE_COPY`:
 
+- `TestApp::with_domains(vec![..]).await` does the same and adds [domain crates](#domain-crates) to the router.
 - `app.call(path, &user, json)` / `app.call_proto(path, &user, &req)` send signed requests through the real Axum router.
-- `common::error_reason(&body)` returns the reason of a refusal (`.with_reason(..)`), or `None`. Check it together with the status: several refusals share one code.
+- `api_test_support::error_reason(&body)` returns the reason of a refusal (`.with_reason(..)`), or `None`. Check it together with the status: several refusals share one code.
 - `app.admin` connects as `migrator` to arrange or inspect rows directly; `app.pool` connects as `app_user` (`NOBYPASSRLS`) and can be closed to simulate a database outage.
-- `common::logged(work).await` captures tracing events emitted on the current thread at every level without cross-test subscriber interference.
+- `api_test_support::logged(work).await` captures tracing events emitted on the current thread at every level without cross-test subscriber interference.
 
 The `test_*` databases stay on the server (about 8 MB each) so that the next run can reuse the template, and every schema change adds a new template. `docker compose --profile standard down -v` removes them together with the local `app` data.
 
@@ -167,12 +321,15 @@ For an opt-in machine-readable coverage summary (`target/llvm-cov/coverage-summa
 
 ```bash
 mkdir -p target/llvm-cov
-cargo llvm-cov --all-targets --json --summary-only --output-path target/llvm-cov/coverage-summary.json
+cargo llvm-cov --workspace --ignore-filename-regex 'proto-build|test-support' --all-targets \
+  --json --summary-only --output-path target/llvm-cov/coverage-summary.json
 ```
 
-Pass `--lib` instead of `--all-targets` to measure unit tests only without PostgreSQL. For line-level LCOV output next to the summary, follow up with `cargo llvm-cov report --lcov --output-path target/llvm-cov/lcov.info`, which reuses the previous run without rerunning the tests (`--output-path` cannot be passed twice to one command). The pinned stable toolchain ([`rust-toolchain.toml`](./rust-toolchain.toml)) reports line, region, and function coverage; branch coverage (`--branch` / `-Z coverage-options=branch`) requires a nightly Rust toolchain.
+Without `--workspace`, the report has only the library: no server and no [domain crates](#domain-crates). The pattern leaves out the helpers of the build and the tests.
 
-For opt-in **branch coverage** without changing [`rust-toolchain.toml`](./rust-toolchain.toml) or `Cargo.lock`, install the tested dated nightly toolchain once (~650 MB) and run `cargo-llvm-cov` with a separate `CARGO_LLVM_COV_TARGET_DIR` (~700 MB under git-ignored `target/`) so switching between stable and nightly does not rebuild dependencies:
+Pass `--lib` instead of `--all-targets` to measure unit tests only without PostgreSQL. For line-level LCOV output next to the summary, follow up with `cargo llvm-cov report --workspace --ignore-filename-regex 'proto-build|test-support' --lcov --output-path target/llvm-cov/lcov.info`, which reuses the previous run without rerunning the tests (`--output-path` cannot be passed twice to one command). The pinned stable toolchain ([`rust-toolchain.toml`](./rust-toolchain.toml)) reports line, region, and function coverage; branch coverage (`--branch` / `-Z coverage-options=branch`) requires a nightly Rust toolchain.
+
+For opt-in **branch coverage** without changing [`rust-toolchain.toml`](./rust-toolchain.toml) or `Cargo.lock`, install the tested dated nightly toolchain once (~650 MB) and run `cargo-llvm-cov` with a separate `CARGO_LLVM_COV_TARGET_DIR` (~900 MB under git-ignored `target/`) so switching between stable and nightly does not rebuild dependencies:
 
 ```bash
 # One-time setup
@@ -181,10 +338,12 @@ rustup toolchain install nightly-2026-12-01 --profile minimal --component llvm-t
 # Run branch coverage and write non-clobbering JSON + LCOV next to the stable reports
 mkdir -p target/llvm-cov
 CARGO_LLVM_COV_TARGET_DIR=target/llvm-cov-nightly \
-  cargo +nightly-2026-12-01 llvm-cov --branch --all-targets --json --summary-only \
+  cargo +nightly-2026-12-01 llvm-cov --branch --workspace \
+    --ignore-filename-regex 'proto-build|test-support' --all-targets --json --summary-only \
     --output-path target/llvm-cov/branch-summary.json
 CARGO_LLVM_COV_TARGET_DIR=target/llvm-cov-nightly \
-  cargo +nightly-2026-12-01 llvm-cov report --lcov \
+  cargo +nightly-2026-12-01 llvm-cov report --workspace \
+    --ignore-filename-regex 'proto-build|test-support' --lcov \
     --output-path target/llvm-cov/lcov-branch.info
 ```
 
@@ -192,22 +351,22 @@ Pass `--lib` instead of `--all-targets` to measure unit tests only without Postg
 
 ## Third-Party Licenses
 
-Third-party license notices for the compiled Rust crates are generated with [`cargo-about`](https://embarkstudios.github.io/cargo-about/) using [`about.toml`](./about.toml) and [`about.hbs`](./about.hbs), committed at [`THIRD_PARTY_LICENSES.txt`](./THIRD_PARTY_LICENSES.txt), and copied into the runtime container image at `/licenses/THIRD_PARTY_LICENSES.txt` by [`Dockerfile`](./Dockerfile).
+Third-party license notices for the compiled Rust crates are generated with [`cargo-about`](https://embarkstudios.github.io/cargo-about/) using [`about.toml`](./about.toml) and [`about.hbs`](./about.hbs) for the package that is shipped (`server/`), committed at [`THIRD_PARTY_LICENSES.txt`](./THIRD_PARTY_LICENSES.txt), and copied into the runtime container image at `/licenses/THIRD_PARTY_LICENSES.txt` by [`Dockerfile`](./Dockerfile).
 
 - **Regenerating and verifying locally:** use cargo-about **0.9.2**, the version CI installs (another version can generate different output and fail the CI drift check). Its binary needs the `cli` feature: `cargo install --locked --features cli cargo-about@0.9.2`.
 
   ```bash
   cd apps/api
-  cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs
+  cargo about generate --locked --fail --manifest-path server/Cargo.toml -o THIRD_PARTY_LICENSES.txt about.hbs
 
   # Drift check
   tmp="$(mktemp)" && trap 'rm -f "$tmp"' EXIT
-  cargo about generate --locked --fail -o "$tmp" about.hbs
+  cargo about generate --locked --fail --manifest-path server/Cargo.toml -o "$tmp" about.hbs
   diff -u THIRD_PARTY_LICENSES.txt "$tmp"
   ```
 
 - **After dependency updates:** whenever `Cargo.lock` changes (including Dependabot `cargo` pull requests), regenerate `THIRD_PARTY_LICENSES.txt` with the command above and commit it in the same change.
-- **CI enforcement:** [`.github/workflows/rust-api-ci.yml`](../../.github/workflows/rust-api-ci.yml) runs `cargo about generate --locked --fail` and fails if any dependency introduces an unapproved SPDX license (outside `accepted` in `about.toml`) or if `THIRD_PARTY_LICENSES.txt` drifts out of sync with `Cargo.lock`.
+- **CI enforcement:** [`.github/workflows/rust-api-ci.yml`](../../.github/workflows/rust-api-ci.yml) runs the same command and fails if any dependency introduces an unapproved SPDX license (outside `accepted` in `about.toml`) or if `THIRD_PARTY_LICENSES.txt` drifts out of sync with `Cargo.lock`.
 - **Coverage boundary:**
   - **Covered:** Compiled Rust crates in `apps/api` across `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` targets (`/licenses/THIRD_PARTY_LICENSES.txt`), and web npm dependencies via `apps/web/build/licenses.txt` in [`apps/web`](../web/README.md).
   - **Not covered:** Base container image OS packages shipped in `gcr.io/distroless/cc-debian12:nonroot` (such as `glibc`, `libgcc`, and `ca-certificates`) or OS-provided WebView runtimes for the desktop wrapper. Derived projects distributing container images should decide whether to collect or mirror base-image notices separately.

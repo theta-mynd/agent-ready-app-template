@@ -1,5 +1,3 @@
-mod common;
-
 use axum::http::StatusCode;
 use prost::Message;
 use serde_json::json;
@@ -14,7 +12,7 @@ use agent_ready_app_api::proto::todo::v1::{
     ToggleTodoRequest, ToggleTodoResponse, UpdateTodoRequest, UpdateTodoResponse,
 };
 
-use common::{logged, TestApp, TestUser};
+use api_test_support::{logged, TestApp, TestUser};
 
 #[tokio::test]
 async fn postgres_rls_and_connect_rpc_end_to_end() {

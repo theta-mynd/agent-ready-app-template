@@ -1,5 +1,3 @@
-mod common;
-
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -13,7 +11,7 @@ use agent_ready_app_api::connect::ERROR_REASON_TYPE;
 use agent_ready_app_api::db::{self, CreateTenantError};
 use agent_ready_app_api::proto::common::v1::ErrorReason;
 
-use common::{error_reason, TestApp, TestUser};
+use api_test_support::{error_reason, TestApp, TestUser};
 
 fn assert_error_reason(body: &Value, expected_reason: &str) {
     assert_eq!(

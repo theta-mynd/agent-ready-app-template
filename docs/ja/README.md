@@ -189,7 +189,8 @@ bunx github:theta-mynd/agent-ready-app-template add <module> --yes
 ```
 
 - **変更済みのプロジェクトでも安全:** `add` はモジュールのファイルをコピーし、`arat:module:*` コメントの位置にコードを挿入します。コメントが見つからない場合や、同じファイルが別の内容で存在する場合は推測せず、残りの作業を表示して終了コード `2` で終了します。同じモジュールを 2 回追加しても、差分は発生しません。
-- **`.arat.json`:** Standard プロジェクトは、テンプレートのバージョン・クラウド・名前・導入済みモジュールをこのファイルに記録します。コミットしてください。このファイルがない古いプロジェクトでは、`add` がこれらの値を検出します（`--cloud` と `--name` でも指定可能）。
+- **`.arat.json`:** Standard プロジェクトは、テンプレートのバージョン・クラウド・名前・導入済みモジュールをこのファイルに記録します。コミットしてください。このファイルがないプロジェクトでは、`add` がこれらの値を検出します（`--cloud` と `--name` でも指定可能）。
+- **`v0.12.2` 以前で作成したプロジェクト:** `apps/api` が 1 つのクレートですが、現在のモジュールは `server/` と `test-support/` のクレートを必要とするため、`add` は何も書き込む前に停止します。そのバージョンのモジュールを追加してください: `bunx github:theta-mynd/agent-ready-app-template#v0.12.2 add <module>`。
 - **オフラインのカタログ:** Release アーカイブにも `modules/` が含まれます: `bun /path/to/agent-ready-app-template-${VERSION}-scaffold-source/scripts/add.ts <module>`。
 
 ---

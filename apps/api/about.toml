@@ -1,6 +1,6 @@
 # cargo-about configuration for apps/api (Rust Connect RPC API binary).
 # Regenerate notices with:
-#   cargo about generate --locked --fail -o THIRD_PARTY_LICENSES.txt about.hbs
+#   cargo about generate --locked --fail --manifest-path server/Cargo.toml -o THIRD_PARTY_LICENSES.txt about.hbs
 
 # Cover both amd64 and arm64 Linux container targets so generated notices are
 # byte-for-byte identical on macOS developer machines and Ubuntu CI runners.

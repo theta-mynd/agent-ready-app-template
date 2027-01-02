@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -11,7 +12,17 @@ use tracing_subscriber::EnvFilter;
 use agent_ready_app_api::auth::JwtVerifier;
 use agent_ready_app_api::cli::{parse_cli_args, CliMode, CreateTenantArgs};
 use agent_ready_app_api::config::AppConfig;
-use agent_ready_app_api::{build_router, db, env_file, AppState, SERVICE_NAME};
+use agent_ready_app_api::{build_router, db, env_file, AppState, Domain, SERVICE_NAME};
+
+/// SQL migrations embedded at compile time from `apps/api/migrations/`.
+static MIGRATOR: Migrator = sqlx::migrate!("../migrations");
+
+/// What the domain crates add to the app, one entry for each crate (README.md, "Domain crates").
+#[rustfmt::skip] // Keeps one crate per line, so that branches that each add a crate merge easily.
+fn domains() -> Vec<Domain> {
+    vec![
+    ]
+}
 
 fn init_tracing() {
     let filter = env_file::env_or_dotenv("RUST_LOG")
@@ -76,7 +87,7 @@ async fn run_migrate_only() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&database_url)
         .await?;
 
-    db::run_migrations(&pool).await?;
+    MIGRATOR.run(&pool).await?;
     pool.close().await;
 
     tracing::info!(
@@ -125,6 +136,8 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&config.database_url)
         .await?;
 
+    let domains = domains();
+
     // arat:module:api-server-setup
 
     let state = AppState {
@@ -136,7 +149,7 @@ async fn run_server() -> Result<(), Box<dyn std::error::Error>> {
 
     // arat:module:api-background-tasks
 
-    let app = build_router(state);
+    let app = build_router(state, domains);
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr).await?;
 

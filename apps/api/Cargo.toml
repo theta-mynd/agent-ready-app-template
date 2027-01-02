@@ -1,3 +1,10 @@
+# A new crate goes into both lists (README.md, "Domain crates"). `proto-build` is only in the first:
+# as a default member, it would give the dependencies that it shares with the app other features, and
+# `cargo build` and `cargo test -p <crate>` would each build their own copy of them and of this crate.
+[workspace]
+members = ["server", "test-support", "proto-build"]
+default-members = [".", "server", "test-support"]
+
 [package]
 name = "agent-ready-app-api"
 version = "0.12.2"
@@ -27,15 +34,14 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 # arat:module:api-dependencies
 
 [build-dependencies]
-pbjson-build = "0.9"
-prost-build = "0.14"
+api-proto-build = { path = "proto-build" }
 
 [dev-dependencies]
+api-test-support = { path = "test-support" }
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 # arat:module:api-dev-dependencies
